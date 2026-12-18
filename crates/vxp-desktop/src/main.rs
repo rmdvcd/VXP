@@ -5,7 +5,7 @@ use tauri::Manager;
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            configure_web_assets(app)?;
+            configure_web_assets(app.handle())?;
             if std::env::var("VXP_DISABLE_SERVER").as_deref() != Ok("true") {
                 tauri::async_runtime::spawn(async {
                     if let Err(error) = vxp_server::run_from_env().await {

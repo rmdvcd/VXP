@@ -12,6 +12,7 @@ services:
     working_dir: /workspace/apps/web
     volumes:
       - .:/workspace
+      - /workspace/apps/web/node_modules
     command: sh -c "npm install --no-audit --no-fund && npm run dev -- --port 5173"
     ports:
       - "5173:5173"

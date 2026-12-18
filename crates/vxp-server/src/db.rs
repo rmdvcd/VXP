@@ -470,6 +470,7 @@ impl Database {
             return Err(AppError::Validation("Un dispositivo solo puede ser reader u operator".into()));
         }
         let device_token = random_token();
+        let device_token_hash = hash_token(&device_token);
         let credentials = DeviceCredentials {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),
@@ -478,7 +479,7 @@ impl Database {
         };
         self.conn.execute(
             "INSERT INTO devices (id, name, token_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![credentials.id, credentials.name, hash_token(&device_token), credentials.role, Utc::now().timestamp_millis()],
+            params![credentials.id, credentials.name, device_token_hash, credentials.role, Utc::now().timestamp_millis()],
         )?;
         self.conn.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
         Ok(credentials)

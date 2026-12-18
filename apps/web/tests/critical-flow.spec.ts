@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test';
 test('critical product and sale flow', async ({ page }) => {
   await page.goto('/acceso');
   const setupButton = page.getByRole('button', { name: 'Crear administrador' });
+  const loginButton = page.getByRole('button', { name: 'Entrar', exact: true });
+  await expect(setupButton.or(loginButton)).toBeVisible();
   if (await setupButton.isVisible()) {
     await page.getByLabel('Usuario').fill('admin');
     await page.getByLabel('Contraseña').fill('clave-segura-123');
@@ -10,7 +12,7 @@ test('critical product and sale flow', async ({ page }) => {
   } else {
     await page.getByLabel('Usuario').fill('admin');
     await page.getByLabel('Contraseña').fill('clave-segura-123');
-    await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+    await loginButton.click();
   }
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: /tu negocio está al día/i })).toBeVisible();
