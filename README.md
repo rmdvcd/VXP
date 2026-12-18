@@ -65,5 +65,6 @@ Todavía deben completarse las compilaciones de Tauri, Android e iOS, las prueba
 - [Plan de arquitectura](docs/ARQUITECTURA.md)
 - [Guía para agente en Windows 11, Docker Desktop y Android](AGENTE.md)
 - [Capturas y evidencia](capturas/README.md)
+- [Identidad visual de VXP](packages/design/README.md)
 
 Los documentos de `docs/` describen la propuesta y sus decisiones; este README indica el estado real de la implementación.
