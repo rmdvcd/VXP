@@ -1,0 +1,16 @@
+# Versiones instaladas (2026-12-18)
+
+node: v26.15.0
+npm: 12.2.3
+git: git version 2.56.1.windows.2
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo: cargo 1.100.1 (3acc79c0c 2026-11-05)
+java: openjdk 25.0.5.1 2026-11-17 LTS
+javac: javac 25.0.5.1
+docker: Docker version 29.10.2, build 57d3ebd
+adb: Android Debug Bridge version 1.0.41
+gradle: WARNING: A restricted method in java.lang.System has been called
+tauri-cli:
+tauri-cli 2.13.1
+java 17:
+openjdk version "17.0.20.1" 2026-08-18 LTS

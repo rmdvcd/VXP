@@ -1,0 +1,10 @@
+npm notice run vxp-web@0.1.0 npx
+npm notice run ^"playwright^" test
+[WebServer] npm notice run vxp-web@0.1.0 dev
+[WebServer] npm notice run vite dev --host 0.0.0.0 --port 5173
+
+Running 1 test using 1 worker
+
+  ✓  1 tests\critical-flow.spec.ts:3:1 › critical product and sale flow (4.0s)
+
+  1 passed (8.4s)

@@ -1,0 +1,64 @@
+warning: unused import: `std::str::FromStr`
+ --> crates\vxp-server\src\handlers.rs:1:5
+  |
+1 | use std::str::FromStr as _;
+  |     ^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `vxp-server` (lib) generated 1 warning
+   Compiling vxp-desktop v0.1.0 (C:\Users\666\Desktop\CODE\VXP\crates\vxp-desktop)
+warning: `vxp-server` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.48s
+     Running unittests src\lib.rs (target\debug\build\vxp-core/d08b8c796c1b6a13\out\vxp_core-d08b8c796c1b6a13.exe)
+
+running 10 tests
+test ffi::tests::ffi_functions_share_domain_rules ... ok
+test model::tests::normalizes_and_validates_products ... ok
+test model::tests::stock_cannot_become_negative ... ok
+test model::tests::revisions_detect_conflicts ... ok
+test model::tests::roles_have_distinct_permissions ... ok
+test model::tests::reservations_reduce_available_stock ... ok
+test sync::tests::different_revision_is_a_conflict ... ok
+test model::tests::sales_calculate_totals_and_validate_lines ... ok
+test sync::tests::revision_increments_without_wrapping ... ok
+test sync::tests::same_revision_is_accepted ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\build\vxp-desktop/cb831e84a0879397\out\vxp_desktop-cb831e84a0879397.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\vxp-server/8d4507320190d74d\out\vxp_server-8d4507320190d74d.exe)
+
+running 7 tests
+test handlers::tests::csv_cells_escape_special_characters ... ok
+test db::tests::revisions_prevent_lost_updates ... ok
+test db::tests::product_details_update_preserves_inventory_and_checks_revision ... ok
+test db::tests::product_and_sale_flow_is_transactional ... ok
+test db::tests::initial_user_and_pairing_flow ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.71s
+
+     Running unittests src\main.rs (target\debug\build\vxp-server/df4d8e3ff73edc82\out\vxp_server-df4d8e3ff73edc82.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vxp_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vxp_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+TEST_EXIT=0

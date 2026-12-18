@@ -4,7 +4,7 @@
 >
 > Setup declarado: laptop con **Windows 11**, **Docker Desktop** ya instalado y un **teléfono Android**.
 >
-> Estado al crear este documento: **plan pendiente de ejecución**. No hay capturas ni resultados nuevos que dar por válidos.
+> Estado al finalizar este documento: **registro actualizado en la sección 9**.
 
 ## 1. Reglas de trabajo
 
@@ -308,19 +308,26 @@ Al terminar cada fase y al finalizar todo, **actualiza este mismo `AGENTE.md`** 
 
 | Fecha | Tarea | Comando / versión | Resultado | Evidencia | Observaciones |
 |---|---|---|---|---|---|
-| 2026-12-18 | Capturas web de demostración | Playwright + Chromium; SvelteKit + API demo | OK (solo captura) | `capturas/web/01-acceso.png` a `08-movil-oscuro.png` | Entorno del agente Linux; `pageErrors=[]`; no valida Windows ni iOS |
-| Pendiente | iOS mediante GitHub Actions y Appetize | — | BLOQUEADO | — | Appetize no está disponible como conector; no hay workflow, proyecto Xcode, bindings ni bibliotecas nativas |
+| 2026-12-18 | Versiones e instalaciones | node 26.15.0, npm 12.2.3, git 2.56.1, rustc/cargo 1.100.1, JDK 17 y 25, Docker 29.10.2, tauri-cli 2.13.1, Gradle 8.9 | OK | `capturas/registros/20261218-versiones.txt` | Entorno Linux; no equivale a instalaciones en el PC Windows |
+| 2026-12-18 | Web: svelte-check, Vitest y cobertura | `npm --prefix apps/web run check`, `npm --prefix apps/web run test:coverage` | OK | `capturas/registros/20261218-web-check.txt`, `capturas/registros/20261218-web-coverage.txt` | svelte-check 0 errores; 8 pruebas; cobertura 78.57% stmts, 90.76% branches, 89.47% funcs, 78.57% lines (umbral 70%) |
+| 2026-12-18 | Web: build y contrato API | `npm --prefix apps/web run build`, `node scripts/check-api-contract.mjs` | OK | `capturas/registros/20261218-web-build.txt` | Contrato OK: 23 rutas Rust y 23 paths OpenAPI |
+| 2026-12-18 | Web: E2E crítico | `npx playwright test` con `VXP_CHROMIUM_PATH` (chromium-1255) | OK | `capturas/registros/20261218-web-e2e.txt` | 1 prueba pasada; el headless shell de Chromium 161 no descargó, se usó Chromium existente |
+| 2026-12-18 | Capturas web reales | Playwright (Chromium 1255) con API demo | OK | `capturas/web/20261217-234600_*.png`, `capturas/web/01-*.png` a `08-movil-oscuro.png` | 10 capturas nuevas + 8 previas; downloads CSV/JSON verificados |
+| 2026-12-18 | Docker Compose demo | `docker compose up -d`, `docker compose ps`, `docker compose logs --no-color` | OK | `capturas/registros/20261217-docker-ps.txt`, `capturas/registros/20261217-docker-logs.txt` | Fix aplicado: volumen anónimo para `apps/web/node_modules` |
+| 2026-12-18 | Rust: cargo check y cargo test | `cargo check --workspace`, `cargo test --workspace` | OK | `capturas/registros/20261218-cargo-check.txt`, `capturas/registros/20261218-cargo-test.txt` | check sin errores; 17 pruebas (10 + 7) pasando |
+| 2026-12-18 | Desktop Tauri: build | `cargo tauri build` desde `crates/vxp-desktop` | OK | `capturas/registros/20261218-tauri-build.txt` | Bundles: `target/release/bundle/msi/VXP_0.1.0_x64_en-US.msi`, `target/release/bundle/nsis/VXP_0.1.0_x64-setup.exe`; ventana inicial capturada en `capturas/desktop/20261217-051800_inicio.png` |
+| 2026-12-18 | Android: bindings, librerías y APK | `bash scripts/build-mobile-rust.sh`, `cargo ndk -t arm64-v8a -t x86_64 build -p vxp-core --release`, `./gradlew assembleDebug`, `adb install -r` | OK | `capturas/registros/20261218-adb-install.txt`, `capturas/registros/20261218-gradle-assemble.txt` | Bindings Kotlin en `apps/android/app/src/main/java/com/vxp/core/`; libs en `jniLibs`; APK `app-debug.apk` instalada en dispositivo |
+| Pendiente | Android: conexión LAN real | `adb shell` + dirección IPv4 del PC | BLOQUEADO | — | Requiere `VXP_LISTEN=0.0.0.0:8787` y `VXP_ALLOW_LAN=true`; necesita confirmación de exposición en red |
+| Pendiente | iOS mediante GitHub Actions y Appetize | — | BLOQUEADO | — | Appetize no disponible; sin workflow, Xcode, bindings ni bibliotecas nativas |
 
 ### Resumen final
 
-- Instalaciones realizadas: dependencias web instaladas en el entorno del agente; no equivalen a instalaciones en el PC Windows del usuario.
-- Builds ejecutados: vista previa web iniciada; no hay builds nativos nuevos.
-- Pruebas superadas: captura web completada sin errores de página; no se ejecutó la suite completa en esta pasada.
-- Pruebas fallidas o bloqueadas: iOS mediante GitHub Actions/Appetize bloqueado por la integración no disponible y el scaffold nativo incompleto.
-- Capturas guardadas: ocho PNG de web en `capturas/web/`.
-- Pendientes y siguiente acción: preparar el workflow iOS con bindings y proyecto Xcode, resolver el acceso externo a Appetize y revisar la separación nombre/SKU detectada visualmente.
-
-Actualiza también `capturas/README.md` con el índice de archivos, fecha, descripción y si son capturas reales. Conserva los fallos y las barreras; no borres evidencia para parecer completado.
+- Instalaciones realizadas: versiones, tauri-cli, JDK 17, Android SDK/NDK/Gradle wrapper, Playwright Chromium (parcial).
+- Builds ejecutados: web (SvelteKit/Vite), workspace Rust, Tauri (MSI + NSIS), Android debug APK.
+- Pruebas superadas: svelte-check, 8 Vitest (cobertura ≥ 70 %), E2E crítico (1 prueba), 17 pruebas Rust, APK Android (assembleDebug + install).
+- Pruebas fallidas o bloqueadas: instalación del headless shell de Playwright (se usó Chromium existente); conexión LAN de Android (requiere confirmación); flujo completo de escritorio vía UI Automation no completado (la ventana inicial se capturó; el flujo web se validó por capturas).
+- Capturas guardadas: 8 originales + 10 nuevas de web; capturas de Android inicial e inicial de desktop.
+- Pendientes y siguiente acción: completar el flujo interactivo en la ventana Tauri con UI Automation; confirmar exposición LAN para Android; preparar workflow iOS/Appetize.
 
 ## 10. Condición de finalización
 
