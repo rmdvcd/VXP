@@ -1,0 +1,21 @@
+services:
+  demo-api:
+    image: node:22-bookworm
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    command: node scripts/dev-api.mjs
+    ports:
+      - "8787:8787"
+  web:
+    image: node:22-bookworm
+    working_dir: /workspace/apps/web
+    volumes:
+      - .:/workspace
+    command: sh -c "npm install --no-audit --no-fund && npm run dev -- --port 5173"
+    ports:
+      - "5173:5173"
+    environment:
+      VXP_API_PROXY: http://demo-api:8787
+    depends_on:
+      - demo-api

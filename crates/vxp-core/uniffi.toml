@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "com.vxp.core"
+
+[bindings.swift]
+module_name = "VxpCore"

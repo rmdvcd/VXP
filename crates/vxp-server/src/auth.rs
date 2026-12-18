@@ -1,0 +1,165 @@
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use chrono::{Duration, Utc};
+use rand::{rngs::OsRng, RngCore};
+use sha2::{Digest, Sha256};
+use vxp_core::model::Role;
+
+use crate::{db::Database, error::{AppError, AppResult}};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthUser {
+    pub id: String,
+    pub username: String,
+    pub role: Role,
+}
+
+pub fn hash_password(password: &str) -> AppResult<String> {
+    if password.chars().count() < 12 {
+        return Err(AppError::Validation(
+            "La contraseña debe tener al menos 12 caracteres".into(),
+        ));
+    }
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|error| AppError::Internal(error.to_string()))
+}
+
+pub fn verify_password(password: &str, encoded: &str) -> bool {
+    let Ok(hash) = PasswordHash::new(encoded) else {
+        return false;
+    };
+    Argon2::default()
+        .verify_password(password.as_bytes(), &hash)
+        .is_ok()
+}
+
+pub fn random_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn hash_token(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
+    let token = random_token();
+    let expires_at = (Utc::now() + Duration::hours(12)).timestamp();
+    db.conn()
+        .execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![hash_token(&token), user_id, expires_at],
+        )?;
+    Ok(token)
+}
+
+pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<AuthUser> {
+    let token = authorization
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|value| !value.is_empty())
+        .ok_or(AppError::Unauthorized)?;
+    let token_hash = hash_token(token);
+    let now = Utc::now().timestamp();
+
+    let user = db
+        .conn()
+        .query_row(
+            "SELECT u.id, u.username, u.role
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+            rusqlite::params![token_hash, now],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(AppError::from)?;
+
+    if let Some((id, username, role)) = user {
+        return Ok(AuthUser {
+            id,
+            username,
+            role: parse_role(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?,
+        });
+    }
+
+    // Un dispositivo emparejado tiene acceso de lectura hasta que el usuario
+    // inicie sesión con sus credenciales. Nunca se eleva por poseer el QR.
+    let device = db
+        .conn()
+        .query_row(
+            "SELECT id, name, role FROM devices
+             WHERE token_hash = ?1 AND revoked_at IS NULL",
+            rusqlite::params![token_hash],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((id, username, role)) = device {
+        return Ok(AuthUser {
+            id,
+            username,
+            role: parse_role(&role).ok_or_else(|| AppError::Internal("Rol de dispositivo desconocido".into()))?,
+        });
+    }
+
+    Err(AppError::Unauthorized)
+}
+
+pub fn require_role(user: &AuthUser, allowed: &[Role]) -> AppResult<()> {
+    if allowed.contains(&user.role) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+fn parse_role(value: &str) -> Option<Role> {
+    match value {
+        "admin" => Some(Role::Admin),
+        "manager" => Some(Role::Manager),
+        "operator" => Some(Role::Operator),
+        "reader" => Some(Role::Reader),
+        _ => None,
+    }
+}
+
+use rusqlite::OptionalExtension;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_are_hashed_and_verified() {
+        let encoded = hash_password("una-clave-segura-de-prueba").unwrap();
+        assert_ne!(encoded, "una-clave-segura-de-prueba");
+        assert!(verify_password("una-clave-segura-de-prueba", &encoded));
+        assert!(!verify_password("incorrecta", &encoded));
+        assert!(hash_password("corta").is_err());
+    }
+
+    #[test]
+    fn tokens_are_random_and_hashed() {
+        let first = random_token();
+        let second = random_token();
+        assert_ne!(first, second);
+        assert_ne!(hash_token(&first), first);
+    }
+}
