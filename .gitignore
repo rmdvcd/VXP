@@ -1,0 +1,31 @@
+# JavaScript / Svelte
+node_modules/
+apps/web/node_modules/
+apps/web/.svelte-kit/
+apps/web/build/
+apps/web/.vercel/
+apps/web/.netlify/
+coverage/
+playwright-report/
+test-results/
+
+# Rust / Tauri
+target/
+**/target/
+*.rs.bk
+
+# Native mobile
+apps/android/.gradle/
+apps/android/local.properties
+apps/android/app/build/
+apps/android/build/
+apps/ios/.build/
+apps/ios/Pods/
+*.xcuserstate
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

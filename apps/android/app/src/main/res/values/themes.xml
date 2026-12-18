@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Vxp" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0D5078</item>
+        <item name="android:navigationBarColor">#F3F6FA</item>
+        <item name="android:statusBarColor">#F3F6FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

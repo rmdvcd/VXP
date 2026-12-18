@@ -1,0 +1,15 @@
+[package]
+name = "vxp-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+vxp-server = { path = "../vxp-server" }
+tauri = { version = "2", features = [] }
+serde_json = "1"
