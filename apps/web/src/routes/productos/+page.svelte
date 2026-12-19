@@ -107,7 +107,7 @@
 <section class="card">
   <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} placeholder="Buscar por nombre, SKU o categoría" aria-label="Buscar productos" /></div><span class="badge badge-primary">{filtered.length} resultados</span></div>
   {#if loading}
-    <div class="stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
+    <div class="vxp-stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
   {:else if filtered.length}
     <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Existencias</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       {#each filtered as product (product.id)}

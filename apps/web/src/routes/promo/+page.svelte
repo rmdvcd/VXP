@@ -18,6 +18,7 @@
 <div class="promo-page">
   <nav class="promo-nav" aria-label="Navegación del sitio"><a class="brand" href="/promo"><span class="brand-mark">V</span><span><strong>VXP</strong><small>Ventas e inventario</small></span></a><div class="promo-nav-links"><a href="#funciones">Funciones</a><a href="#arquitectura">Arquitectura</a><a href="#descargar">Descargar</a><a class="button button-primary button-small" href="/acceso">Abrir VXP <Icon name="arrow" size={16} /></a></div></nav>
 
+  <main id="contenido">
   <header class="promo-hero">
     <div class="promo-hero-grid">
       <div class="parallax-layer" style={`transform:translateY(${scrollY * 0.025}px)`}><p class="eyebrow">Tu negocio, bajo control</p><h1>Menos planillas.<br /><span>Más claridad.</span></h1><p>VXP reúne productos, existencias, ventas y reportes en una aplicación portable que trabaja contigo, incluso sin conexión a Internet.</p><div class="promo-buttons"><a class="button button-primary" href="#descargar">Descargar para tu equipo <Icon name="download" size={18} /></a><a class="button button-secondary" href="#funciones">Conocer VXP</a></div><p class="small" style="margin-top:1rem">Desktop · Web · Android · iOS · 0 USD/mes</p></div>
@@ -30,6 +31,8 @@
   <section class="promo-section" id="arquitectura"><p class="eyebrow">Diseñado para trabajar cerca</p><h2>Una app principal. Todas tus vistas.</h2><p>El desktop concentra la información. El navegador y los dispositivos móviles se conectan por la misma LAN, sin enviar tus datos a la nube.</p><div class="promo-diagram"><div class="diagram-node"><strong>VXP Desktop</strong><small>Rust · SQLite · aplicación principal</small></div><div class="diagram-node"><strong>Vistas conectadas</strong><small>Navegador · Android · iOS</small></div><div class="diagram-node"><strong>Tu red local</strong><small>QR · sesiones · control de roles</small></div></div><img src="/images/vxp-architecture.svg" alt="Diagrama de arquitectura de VXP: desktop Rust, SQLite y clientes web y móviles en LAN" style="width:100%;margin-top:2rem;border-radius:1rem" /></section>
 
   <section class="promo-section" id="descargar"><div class="promo-cta"><p class="eyebrow" style="color:#a4d5f2">Empieza hoy</p><h2>Tu próximo pedido de inventario está más cerca</h2><p>Descarga las compilaciones locales desde el repositorio o genera el binario con un solo comando. Sin tarjeta, sin relay y sin servicios de pago.</p><a class="button" href="https://github.com/rmdvcd/VXP" target="_blank" rel="noreferrer">Ver repositorio y guía de instalación <Icon name="arrow" size={18} /></a></div></section>
+
+  </main>
 
   <footer class="promo-footer"><span>© 2026 VXP · Proyecto de código abierto</span><span>Privado por diseño · Disponible en español</span></footer>
 </div>

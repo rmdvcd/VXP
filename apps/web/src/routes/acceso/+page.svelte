@@ -40,7 +40,7 @@
 
 <svelte:head><title>{mode === 'setup' ? 'Configurar' : 'Entrar'} · VXP</title></svelte:head>
 
-<div class="auth-page">
+<main class="auth-page">
   <section class="auth-visual" aria-label="Presentación de VXP">
     <a class="brand" href="/promo"><span class="brand-mark">V</span><span><strong>VXP</strong><small>Ventas e inventario</small></span></a>
     <div>
@@ -82,4 +82,4 @@
       <p class="auth-switch muted">¿Solo quieres conocer VXP? <a href="/promo">Ver el sitio promocional</a></p>
     </div>
   </section>
-</div>
+</main>

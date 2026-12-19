@@ -522,15 +522,15 @@ async fn openapi() -> Json<serde_json::Value> {
 }
 
 fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUser> {
-    authenticate(db, bearer(headers))
+    authenticate(db, authorization(headers))
+}
+
+fn authorization(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION)?.to_str().ok()
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
+    authorization(headers)?.strip_prefix("Bearer ")
 }
 
 fn user_response(user: UserRecord) -> AppResult<UserResponse> {
@@ -590,11 +590,28 @@ fn csv_response(filename: &str, body: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
 
     #[test]
     fn csv_cells_escape_special_characters() {
         assert_eq!(csv_cell("simple"), "simple");
         assert_eq!(csv_cell("a,b"), "\"a,b\"");
         assert_eq!(csv_cell("a\"b"), "\"a\"\"b\"");
+    }
+
+    #[test]
+    fn bearer_token_authorizes_session() {
+        let mut db = Database::in_memory().unwrap();
+        let user = db
+            .create_user("admin", hash_password("ClavePrueba-2026!").unwrap(), "admin")
+            .unwrap();
+        let token = create_session(&mut db, &user.id).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        let authenticated = authorize(&db, &headers).unwrap();
+        assert_eq!(authenticated.username, "admin");
     }
 }

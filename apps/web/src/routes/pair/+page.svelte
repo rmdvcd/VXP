@@ -30,15 +30,15 @@
 
 <svelte:head><title>Emparejar dispositivo · VXP</title></svelte:head>
 
-<div class="auth-form-side" style="min-height:100vh">
+<main class="auth-form-side" style="min-height:100vh">
   <section class="auth-form">
     <a class="brand" href="/promo" style="padding:0 0 1.5rem"><span class="brand-mark">V</span><span><strong>VXP</strong><small>Emparejamiento</small></span></a>
     {#if credentials}
-      <span class="state-icon text-success"><Icon name="qr" /></span><p class="eyebrow">Dispositivo conectado</p><h2>{credentials.name} está emparejado</h2><p>Guarda esta credencial en tu app móvil. No la compartas por canales públicos.</p><div class="code-box">{credentials.token}</div><p class="field-hint">Rol asignado: {credentials.role}. Para operaciones de venta, inicia sesión con un usuario autorizado.</p><a class="button button-primary button-full" href="/acceso" style="margin-top:1rem">Ir al acceso de usuario</a>
+      <span class="state-icon text-success"><Icon name="qr" /></span><p class="eyebrow">Dispositivo conectado</p><h1 style="font-size:1.5rem">{credentials.name} está emparejado</h1><p>Guarda esta credencial en tu app móvil. No la compartas por canales públicos.</p><div class="code-box">{credentials.token}</div><p class="field-hint">Rol asignado: {credentials.role}. Para operaciones de venta, inicia sesión con un usuario autorizado.</p><a class="button button-primary button-full" href="/acceso" style="margin-top:1rem">Ir al acceso de usuario</a>
     {:else}
-      <span class="state-icon"><Icon name="qr" /></span><p class="eyebrow">Nuevo dispositivo</p><h2>Confirma el emparejamiento</h2><p>Introduce un nombre reconocible para este teléfono o tablet.</p>
+      <span class="state-icon"><Icon name="qr" /></span><p class="eyebrow">Nuevo dispositivo</p><h1 style="font-size:1.5rem">Confirma el emparejamiento</h1><p>Introduce un nombre reconocible para este teléfono o tablet.</p>
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <form on:submit|preventDefault={submit}><div class="field"><label for="device-name">Nombre del dispositivo</label><input id="device-name" bind:value={name} required placeholder="Ej. iPhone de Ana" /></div><div class="field"><label for="device-role">Permisos iniciales</label><select id="device-role" bind:value={role}><option value="reader">Solo lectura</option><option value="operator">Operador</option></select></div>{#if !token}<p class="form-error">Falta el token del enlace QR.</p>{/if}<button class="button button-primary button-full" type="submit" disabled={loading || !token || !name}>{loading ? 'Emparejando…' : 'Confirmar dispositivo'}</button></form>
     {/if}
   </section>
-</div>
+</main>

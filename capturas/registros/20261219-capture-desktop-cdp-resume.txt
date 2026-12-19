@@ -1,0 +1,26 @@
+{
+  "stamp": "20261218-190744",
+  "cdp": "http://127.0.0.1:9222",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "steps": [
+    "captura 20261218-190744_resumen-claro.png",
+    "producto creado: Té verde escritorio / DESK-001 / stock 5 / umbral 4",
+    "producto editado y guardado",
+    "stock ajustado +1: 6 uds visibles",
+    "captura 20261218-190744_productos.png",
+    "venta registrada: 3 uds de Té verde escritorio",
+    "descuento de stock verificado: 3 uds",
+    "captura 20261218-190744_ventas.png",
+    "reportes: producto con stock bajo visible",
+    "descarga vxp-productos.csv",
+    "descarga vxp-productos.json",
+    "descarga vxp-ventas.csv",
+    "descarga vxp-ventas.json",
+    "captura 20261218-190744_reportes.png",
+    "captura 20261218-190744_resumen-oscuro.png",
+    "captura 20261218-190744_ajustes-oscuro.png",
+    "captura 20261218-190744_resumen-final.png"
+  ],
+  "url": "http://127.0.0.1:8787/"
+}

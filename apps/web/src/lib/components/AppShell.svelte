@@ -30,7 +30,7 @@
 <a class="skip-link" href="#main-content">Saltar al contenido</a>
 <div class="app-shell">
   <aside class="sidebar" aria-label="Navegación principal">
-    <a class="brand" href="/" aria-label="VXP, ir al resumen">
+    <a class="brand" href="/">
       <span class="brand-mark">V</span>
       <span><strong>VXP</strong><small>Ventas e inventario</small></span>
     </a>

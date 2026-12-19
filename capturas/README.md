@@ -4,7 +4,7 @@ Este directorio se reserva para la ejecución descrita en [`../AGENTE.md`](../AG
 
 ## Índice
 
-Capturas reales generadas el 2026-12-18 en el entorno del agente. La ejecución web no reportó errores de página (`pageErrors=[]`); esto no equivale a una auditoría completa de pruebas o accesibilidad.
+Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. La ejecución web y de escritorio no reportó errores de página (`pageErrors=[]`); esto no equivale a una auditoría completa de pruebas o accesibilidad.
 
 ### Web (`capturas/web/`)
 
@@ -33,19 +33,59 @@ Capturas reales generadas el 2026-12-18 en el entorno del agente. La ejecución 
 | Archivo | Descripción |
 |---|---|
 | [20261217-051500_inicio.png](android/20261217-051500_inicio.png) | Pantalla inicial de la app Android instalada (scaffold de conexión/listado). |
+| [20261218-183119_lan-conectado.png](android/20261218-183119_lan-conectado.png) | App conectada por LAN a `http://10.154.59.76:8787`; muestra dos productos. Token oculto. |
+| [20261218-191919_uso.gif](android/20261218-191919_uso.gif) | GIF real de la app Android: pulsación de «Conectar y cargar productos» y listado. Token oculto en todos los frames. |
 
 ### Desktop (`capturas/desktop/`)
 
 | Archivo | Descripción |
 |---|---|
 | [20261217-051800_inicio.png](desktop/20261217-051800_inicio.png) | Ventana inicial del desktop Tauri. |
+| [20261218-190744_resumen-inicial-oscuro.png](desktop/20261218-190744_resumen-inicial-oscuro.png) | Resumen inicial en la ventana Tauri, tema oscuro. |
+| [20261218-190744_productos.png](desktop/20261218-190744_productos.png) | Productos tras crear, editar y ajustar stock. |
+| [20261218-190744_ventas.png](desktop/20261218-190744_ventas.png) | Ventas recientes tras registrar una venta. |
+| [20261218-190744_reportes.png](desktop/20261218-190744_reportes.png) | Reportes con stock bajo y botones de exportación. |
+| [20261218-190744_resumen-oscuro.png](desktop/20261218-190744_resumen-oscuro.png) | Resumen en tema oscuro. |
+| [20261218-190744_ajustes-oscuro.png](desktop/20261218-190744_ajustes-oscuro.png) | Ajustes con QR de emparejamiento en tema oscuro. |
+| [20261218-190744_resumen-final.png](desktop/20261218-190744_resumen-final.png) | Resumen final en la ventana Tauri, tema claro. |
+| [20261218-190744_ventana-tauri.png](desktop/20261218-190744_ventana-tauri.png) | Captura real de la ventana Tauri con barra de título (PrintWindow). |
+| [20261218-190744_uso.gif](desktop/20261218-190744_uso.gif) | GIF real de uso de la ventana Tauri: navegación y cambio de tema (52 frames). |
+
+## Registros y pruebas (`capturas/registros/`)
+
+| Archivo | Descripción |
+|---|---|
+| [20261218-versiones.txt](registros/20261218-versiones.txt) | Versiones de herramientas instaladas. |
+| [20261218-web-check.txt](registros/20261218-web-check.txt) | Resultado de `svelte-check`. |
+| [20261218-web-coverage.txt](registros/20261218-web-coverage.txt) | Resultado de Vitest y cobertura. |
+| [20261218-web-build.txt](registros/20261218-web-build.txt) | Build web. |
+| [20261218-api-contract.txt](registros/20261218-api-contract.txt) | Contrato de API (23 rutas Rust y 23 paths OpenAPI). |
+| [20261218-web-e2e.txt](registros/20261218-web-e2e.txt) | Resultado del E2E crítico. |
+| [20261218-cargo-check.txt](registros/20261218-cargo-check.txt) | `cargo check --workspace` inicial. |
+| [20261218-cargo-test.txt](registros/20261218-cargo-test.txt) | `cargo test --workspace` inicial. |
+| [20261218-tauri-build.txt](registros/20261218-tauri-build.txt) | Build de Tauri y bundles MSI/NSIS inicial. |
+| [20261218-gradle-assemble.txt](registros/20261218-gradle-assemble.txt) | Build del APK Android. |
+| [20261218-adb-install.txt](registros/20261218-adb-install.txt) | Instalación del APK en el dispositivo. |
+| [20261218-build-mobile-rust.txt](registros/20261218-build-mobile-rust.txt) | Generación de bindings UniFFI. |
+| [20261217-docker-ps.txt](registros/20261217-docker-ps.txt) | Contenedores Docker de la demo. |
+| [20261217-docker-logs.txt](registros/20261217-docker-logs.txt) | Logs de los contenedores de la demo. |
+| [20261219-cargo-check-final.txt](registros/20261219-cargo-check-final.txt) | `cargo check --workspace` final. |
+| [20261219-cargo-test-final.txt](registros/20261219-cargo-test-final.txt) | `cargo test --workspace` final (18 pruebas, incluida la regresión de autenticación). |
+| [20261219-tauri-build-final.txt](registros/20261219-tauri-build-final.txt) | Build final de Tauri sin puerto de depuración. |
+| [20261219-desktop-flow-result.json](registros/20261219-desktop-flow-result.json) | Resultado del flujo real en la ventana Tauri. |
+| [20261219-capture-desktop-cdp-resume.txt](registros/20261219-capture-desktop-cdp-resume.txt) | Log del flujo de escritorio por CDP. |
+| [20261219-record-desktop-gif.txt](registros/20261219-record-desktop-gif.txt) | Log de la grabación del GIF de escritorio. |
+| [20261219-gif-desktop-result.json](registros/20261219-gif-desktop-result.json) | Metadatos de los frames del GIF de escritorio. |
+| [20261219-android-lan.txt](registros/20261219-android-lan.txt) | Evidencia de la conexión Android por LAN (sin token). |
+| [20261219-wcag-axe.json](registros/20261219-wcag-axe.json) | Auditoría WCAG 2.2 AA con axe-core: 0 violaciones en 16 vistas/temas/tamaños. |
 
 ## Pendientes
 
 - iOS mediante GitHub Actions y Appetize: no hay proyecto Xcode generado, bindings UniFFI ni bibliotecas nativas; además no hay un workflow de GitHub Actions configurado.
 - Appetize: no está disponible como conector en esta sesión; no se simulará una ejecución.
-- Capturas Android/desktop completas: el flujo interactivo en la ventana Tauri no se completó con automatización; el flujo web sí se validó por capturas reales.
-- Conexión LAN de Android: requiere `VXP_LISTEN=0.0.0.0:8787` y `VXP_ALLOW_LAN=true`, y necesita confirmación de exposición en red.
+- Accesibilidad: auditoría WCAG 2.2 AA automatizada completada con 0 violaciones en 16 vistas/temas/tamaños (`capturas/registros/20261219-wcag-axe.json`). Puede quedar una revisión manual adicional si se desea.
+- Visual: corregida la separación entre nombre y SKU y el solapamiento de tarjetas causado por daisyUI `.stack` en la web; los bundles Tauri se recompilaron con la corrección.
+- La app Android es un scaffold de conexión/listado; no implementa CRUD, ventas, QR ni sincronización completa.
 
 ## Convenciones
 

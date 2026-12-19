@@ -98,7 +98,7 @@
   <section class="card">
     <div class="section-header"><div><p class="eyebrow">Nueva operación</p><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
     <form on:submit|preventDefault={submitSale}>
-      <div class="stack" style="gap:1rem">
+      <div class="vxp-stack" style="gap:1rem">
         {#each lines as line, index (index)}
           <fieldset style="border:1px solid var(--border);border-radius:.75rem;padding:1rem;margin:0">
             <legend class="small" style="padding:0 .4rem">Línea {index + 1}</legend>
@@ -120,7 +120,7 @@
   <section class="card">
     <div class="section-header"><div><p class="eyebrow">Historial</p><h2>Ventas recientes</h2></div><span class="badge badge-primary">{sales.length}</span></div>
     {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
-      <div class="stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="card card-flat" style="padding:.85rem"><div class="row-between"><div><strong>#{sale.id.slice(0, 8)}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p></article>{/each}</div>
+      <div class="vxp-stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="card card-flat" style="padding:.85rem"><div class="row-between"><div><strong>#{sale.id.slice(0, 8)}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p></article>{/each}</div>
     {:else}<div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Sin ventas todavía</h3><p>Las operaciones confirmadas aparecerán aquí.</p></div>{/if}
   </section>
 </div>

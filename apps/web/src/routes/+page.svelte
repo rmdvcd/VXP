@@ -65,11 +65,11 @@
       {/if}
     </section>
 
-    <div class="stack">
+    <div class="vxp-stack">
       <section class="card">
         <div class="section-header"><div><p class="eyebrow">Inventario</p><h2>Stock que necesita atención</h2></div><a href="/productos">Ver productos</a></div>
         {#if lowStock.length}
-          <div class="stack" style="gap:.75rem">{#each lowStock as product (product.id)}<a class="row-between" href="/productos" style="color:inherit"><span><strong>{product.name}</strong><small class="muted">{product.sku}</small></span><span class="badge badge-warning">{availableStock(product)} uds.</span></a>{/each}</div>
+          <div class="vxp-stack" style="gap:.75rem">{#each lowStock as product (product.id)}<a class="row-between" href="/productos" style="color:inherit"><span class="product-line"><strong>{product.name}</strong><small class="muted">{product.sku}</small></span><span class="badge badge-warning">{availableStock(product)} uds.</span></a>{/each}</div>
         {:else}
           <div class="empty-state" style="padding:1rem 0"><span class="state-icon" style="margin-bottom:.5rem"><Icon name="box" /></span><h3>Sin alertas</h3><p class="small">Todos los productos tienen existencias suficientes.</p></div>
         {/if}

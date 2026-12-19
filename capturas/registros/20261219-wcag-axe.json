@@ -1,0 +1,274 @@
+{
+  "promo-light-1280": {
+    "url": "http://127.0.0.1:5173/promo",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 31,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "VXP · Ventas e inventario portable",
+      "lang": "es"
+    }
+  },
+  "acceso-login-light-1280": {
+    "url": "http://127.0.0.1:5173/acceso",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 33,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Entrar · VXP",
+      "lang": "es"
+    }
+  },
+  "pair-sin-token-light-1280": {
+    "url": "http://127.0.0.1:5173/pair",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 32,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Emparejar dispositivo · VXP",
+      "lang": "es"
+    }
+  },
+  "keyboard": {
+    "tag": "A",
+    "text": "Saltar al contenido",
+    "className": "skip-link",
+    "top": 16,
+    "visible": true
+  },
+  "resumen-light-1280": {
+    "url": "http://127.0.0.1:5173/",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 34,
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "nodes": 14
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Resumen · VXP",
+      "lang": "es"
+    }
+  },
+  "productos-light-1280": {
+    "url": "http://127.0.0.1:5173/productos",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 38,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Productos · VXP",
+      "lang": "es"
+    }
+  },
+  "ventas-light-1280": {
+    "url": "http://127.0.0.1:5173/ventas",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 36,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Ventas · VXP",
+      "lang": "es"
+    }
+  },
+  "reportes-light-1280": {
+    "url": "http://127.0.0.1:5173/reportes",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 38,
+    "incomplete": [
+      {
+        "id": "aria-prohibited-attr",
+        "nodes": 1
+      },
+      {
+        "id": "color-contrast",
+        "nodes": 13
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Reportes · VXP",
+      "lang": "es"
+    }
+  },
+  "ajustes-light-1280": {
+    "url": "http://127.0.0.1:5173/ajustes",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 39,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Ajustes · VXP",
+      "lang": "es"
+    }
+  },
+  "resumen-dark-1280": {
+    "url": "http://127.0.0.1:5173/",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 35,
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "nodes": 13
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Resumen · VXP",
+      "lang": "es"
+    }
+  },
+  "productos-dark-1280": {
+    "url": "http://127.0.0.1:5173/productos",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 38,
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "nodes": 1
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Productos · VXP",
+      "lang": "es"
+    }
+  },
+  "reportes-dark-1280": {
+    "url": "http://127.0.0.1:5173/reportes",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 38,
+    "incomplete": [
+      {
+        "id": "aria-prohibited-attr",
+        "nodes": 1
+      },
+      {
+        "id": "color-contrast",
+        "nodes": 14
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Reportes · VXP",
+      "lang": "es"
+    }
+  },
+  "ajustes-dark-1280": {
+    "url": "http://127.0.0.1:5173/ajustes",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 39,
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "nodes": 1
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "title": "Ajustes · VXP",
+      "lang": "es"
+    }
+  },
+  "resumen-light-390": {
+    "url": "http://127.0.0.1:5173/",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 34,
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "nodes": 12
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "title": "Resumen · VXP",
+      "lang": "es"
+    }
+  },
+  "productos-light-390": {
+    "url": "http://127.0.0.1:5173/productos",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 37,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "title": "Productos · VXP",
+      "lang": "es"
+    }
+  },
+  "ventas-light-390": {
+    "url": "http://127.0.0.1:5173/ventas",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 36,
+    "incomplete": [],
+    "overflow": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "title": "Ventas · VXP",
+      "lang": "es"
+    }
+  },
+  "reportes-light-390": {
+    "url": "http://127.0.0.1:5173/reportes",
+    "violations": [],
+    "violationCount": 0,
+    "passes": 38,
+    "incomplete": [
+      {
+        "id": "aria-prohibited-attr",
+        "nodes": 1
+      },
+      {
+        "id": "color-contrast",
+        "nodes": 13
+      }
+    ],
+    "overflow": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "title": "Reportes · VXP",
+      "lang": "es"
+    }
+  },
+  "pageErrors": [],
+  "consoleErrors": [],
+  "axeVersion": "4.14.1",
+  "timestamp": "2026-12-19T01:06:18.136Z",
+  "method": "Playwright Chromium 1255 + axe-core inyectado; WCAG 2.0/2.1/2.2 A+AA y best-practice"
+}

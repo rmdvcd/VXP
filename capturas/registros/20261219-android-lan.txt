@@ -1,0 +1,16 @@
+Prueba de conexión Android por LAN (2026-12-18/19)
+
+- Dispositivo ADB: 4bc9f8f3 (modelo 23021RAAEG).
+- PC: IPv4 10.154.59.76, máscara 255.255.255.0.
+- Teléfono: ruta 10.154.59.0/24 por rndis0, IP 10.154.59.241.
+- Servidor Rust iniciado con VXP_LISTEN=0.0.0.0:8787 y VXP_ALLOW_LAN=true.
+- Aviso del servidor: API expuesta en LAN sin TLS; usada solo en red de prueba.
+- Prueba desde el teléfono:
+  adb shell curl -s http://10.154.59.76:8787/healthz
+  -> {"database":"ok","status":"ok", ...}
+- App Android: URL http://10.154.59.76:8787 y token de sesión de prueba.
+- Resultado: la app mostró los productos AND-001 (7 disponibles) y DESK-001 (3 disponibles, stock bajo).
+- Capturas:
+  capturas/android/20261218-183119_lan-conectado.png (token oculto)
+  capturas/android/20261218-191919_uso.gif (token oculto)
+- El servidor se detuvo al terminar la prueba. La app Android es un scaffold de conexión/listado; no implementa CRUD, ventas, QR ni sincronización completa.
