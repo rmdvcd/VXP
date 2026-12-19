@@ -4,7 +4,7 @@
 >
 > Setup declarado: laptop con **Windows 11**, **Docker Desktop** ya instalado y un **teléfono Android**.
 >
-> Estado al finalizar este documento: **registro actualizado en la sección 9**.
+> Estado del documento: **guía de ejecución y registro por fase**. Los resultados se limitan a la evidencia indicada y no se extienden a iOS sin evidencia propia.
 
 ## 1. Reglas de trabajo
 
@@ -31,7 +31,7 @@ Mantén esta estructura dentro del repo:
 | `capturas/registros/` | Logs de consola sanitizados en `.txt`, si son útiles. |
 | `capturas/.tmp/` | Temporal y material en bruto; está ignorado y no debe publicarse. |
 
-Nombra los archivos con fecha y descripción, por ejemplo `20261218-030500_productos.png`. Guarda las capturas finales en las carpetas anteriores y actualiza `capturas/README.md` con un índice y enlaces. Los videos en bruto y archivos grandes deben quedar en `.tmp/` o fuera del repo; solo se conservan los artefactos finales necesarios y optimizados.
+Nombra los archivos con fecha y descripción, por ejemplo `20261218-030500_productos.png`. Las capturas web numéricas existentes se conservan como excepción documentada en `capturas/README.md`. Guarda las capturas finales en las carpetas anteriores y actualiza `capturas/README.md` con un índice y enlaces. Los videos en bruto y archivos grandes deben quedar en `.tmp/` o fuera del repo; solo se conservan los artefactos finales necesarios y optimizados.
 
 ## 3. Preparación inicial — PowerShell
 
@@ -219,14 +219,11 @@ $env:VXP_LISTEN = '0.0.0.0:8787'
 $env:VXP_ALLOW_LAN = 'true'
 ```
 
-La política TLS local sigue pendiente: HTTP en una red no confiable no está autorizado por esta guía. Obtén la IPv4 del PC con `ipconfig` y usa `http://<IPv4-del-PC>:8787` en Android, nunca `localhost` desde el teléfono.
+El servidor admite TLS opcional con `VXP_TLS_CERT` y `VXP_TLS_KEY`, que deben configurarse juntos. El procedimiento de certificados y la política TLS local siguen pendientes: HTTP en una red no confiable no está autorizado por esta guía. Obtén la IPv4 del PC con `ipconfig` y usa `http://<IPv4-del-PC>:8787` en Android cuando no uses TLS, nunca `localhost` desde el teléfono.
 
 ## 7. Android y núcleo Rust/UniFFI
 
-Hay dos brechas que deben resolverse o documentarse antes de compilar:
-
-- No hay wrapper Gradle (`gradlew`) en el scaffold.
-- Faltan los bindings `com.vxp.core` y las bibliotecas nativas generadas. `scripts/build-mobile-rust.sh` es Bash y solo imprime instrucciones para copiar las librerías; no las copia automáticamente.
+La base ya incluye el wrapper Gradle (`gradlew`), los bindings `com.vxp.core` y las librerías Android por ABI en el árbol del repositorio. `scripts/build-mobile-rust.sh` es Bash: compila la biblioteca host y genera bindings Kotlin/Swift; no compila ni copia las librerías nativas para cada ABI. La evidencia de builds y conexión LAN está registrada en la sección 9 y no equivale a una ejecución nueva de esta PR.
 
 ### 7.1 Generar bindings
 
@@ -290,6 +287,7 @@ Para un GIF real, graba el uso efectivo de la app y conviértelo con una herrami
 | Versiones e instalaciones | Salida de versiones y rutas | `[x]` OK (`capturas/registros/20261218-versiones.txt`) |
 | `svelte-check`, Vitest y cobertura ≥ 70 % | Reporte de `test:coverage` | `[x]` OK (8 pruebas, cobertura ≥ 78.57 %) |
 | Build web y E2E crítico | Salida de build y Playwright | `[x]` OK (build y 1 prueba E2E) |
+| Contrato OpenAPI y rutas Rust | Salida de `check-api-contract.mjs` | `[x]` OK (23 rutas Rust y 23 paths OpenAPI; `capturas/registros/20261218-api-contract.txt`) |
 | Rust `cargo check` y `cargo test` | Logs sanitizados | `[x]` OK (check y 18 pruebas: 10 + 8; incluye regresión de autenticación) |
 | Desktop Tauri: productos, stock, venta, reportes, CSV/JSON | Ventana real y capturas | `[x]` OK (flujo completo en ventana real; capturas, ventana y GIF) |
 | Web secundaria y responsive | Capturas de escritorio/móvil y temas | `[x]` OK (capturas reales desktop/móvil y temas) |
@@ -302,7 +300,7 @@ No marques una casilla si la funcionalidad no existe todavía en el scaffold; an
 
 ## 9. Actualización obligatoria de este documento
 
-Al terminar cada fase y al finalizar todo, **actualiza este mismo `AGENTE.md`** con una tabla real. No crees un informe separado en su lugar. Reemplaza la fila `Pendiente de ejecución` por una fila por fase o comando y completa el resumen final.
+Al terminar cada fase y al finalizar todo, **actualiza este mismo `AGENTE.md`** con una tabla real. No crees un informe separado en su lugar. Actualiza o añade una fila por fase o comando y completa el resumen final.
 
 ### Registro de ejecución
 
@@ -324,17 +322,19 @@ Al terminar cada fase y al finalizar todo, **actualiza este mismo `AGENTE.md`** 
 | 2026-12-19 | Corrección visual nombre/SKU y colisión `.stack` de daisyUI | Edición de `apps/web/src/routes/+page.svelte` y `apps/web/src/app.css`; renombrado de `.stack` a `.vxp-stack` en 4 vistas | OK | `capturas/web/20261219-resumen-stock-bajo.png` | Separación nombre/SKU corregida; solapamiento de tarjetas por daisyUI `.stack` eliminado |
 | 2026-12-19 | Auditoría WCAG 2.2 AA automatizada | Playwright Chromium 1255 + axe-core inyectado en 16 vistas/temas/tamaños | OK | `capturas/registros/20261219-wcag-axe.json`, `capturas/web/20261219-resumen-stock-bajo.png` | 0 violaciones WCAG 2.0/2.1/2.2 A+AA y best-practice; teclado OK; sin desbordamiento horizontal en móvil tras la corrección |
 | 2026-12-19 | Rebuild final de Tauri (web + bundles) | `npm --prefix apps/web run build` y `cargo tauri build` | OK | `target/release/bundle/msi/VXP_0.1.0_x64_en-US.msi`, `target/release/bundle/nsis/VXP_0.1.0_x64-setup.exe` | Bundles actualizados con las correcciones web |
-| Pendiente | iOS mediante GitHub Actions y Appetize | — | BLOQUEADO | — | Appetize no disponible; sin workflow, Xcode, bindings ni bibliotecas nativas |
+| 2026-12-19 | Revisión web adicional y capturas regeneradas | svelte-check; Vitest; Vite; OpenAPI; Playwright | OK | `capturas/web/01-acceso.png` a `08-movil-oscuro.png`; `capturas/registros/20261219-e2e-auth-race.txt` | 0 errores/advertencias; 8 tests; cobertura 78,57 % statements/lines, 90,76 % branches y 89,47 % functions; build correcto; 23 rutas API; E2E final 1/1; `pageErrors=[]` |
+| 2026-12-19 | E2E crítico inicial | Playwright | FALLO corregido; ejecución final OK | `capturas/registros/20261219-e2e-auth-race.txt` | Carrera de autenticación en la prueba; se añadió la espera y la ejecución final pasó 1/1 |
+| Pendiente | iOS mediante GitHub Actions y Appetize | — | BLOQUEADO | — | No hay workflow de GitHub Actions ni evidencia de tests iOS; Appetize no está disponible como conector. Los archivos Swift/UniFFI no equivalen a una compilación iOS |
 
 ### Resumen final
 
-- Instalaciones realizadas: versiones, tauri-cli, JDK 17, Android SDK/NDK/Gradle wrapper, Playwright Chromium (parcial).
-- Builds ejecutados: web (SvelteKit/Vite), workspace Rust, Tauri final (MSI + NSIS), Android debug APK.
-- Pruebas superadas: svelte-check, 8 Vitest (cobertura ≥ 70 %), E2E crítico (1 prueba), 18 pruebas Rust, APK Android (assembleDebug + install), flujo completo de escritorio y conexión LAN de Android.
-- Pruebas fallidas o bloqueadas: instalación del headless shell de Playwright (se usó Chromium existente); iOS mediante GitHub Actions/Appetize bloqueado. Las demás auditorías pasaron: WCAG 0 violaciones en 16 vistas/temas/tamaños y corrección visual de nombre/SKU y tarjetas.
-- Capturas guardadas: web (8 originales + 10 nuevas), Android (inicial, LAN con token oculto y GIF real) y desktop (inicial, flujo completo, ventana real y GIF real).
-- Pendientes y siguiente acción: preparar workflow iOS con bindings y proyecto Xcode y resolver Appetize. La auditoría WCAG automatizada y la corrección visual de nombre/SKU quedaron completas; queda una revisión manual puntual de contrastes si se desea.
+- Instalaciones realizadas: versiones, tauri-cli, JDK 17, Android SDK/NDK/Gradle wrapper y Playwright Chromium (parcial). En la revisión web adicional se instalaron dependencias web y Chromium temporal en el entorno del agente Linux.
+- Builds ejecutados: web (SvelteKit/Vite), workspace Rust, Tauri final (MSI + NSIS) y Android debug APK. La revisión web adicional también ejecutó un build de producción web; los builds nativos registrados pertenecen a la base y no se atribuyen a esta PR.
+- Pruebas superadas: svelte-check (0 errores/advertencias en la revisión web), 8 Vitest (cobertura ≥ 70 %), E2E crítico (1 prueba), contrato API 23/23, 18 pruebas Rust, APK Android (assembleDebug + install), flujo completo de escritorio y conexión LAN de Android.
+- Pruebas fallidas o bloqueadas: la primera E2E de la revisión web falló por una carrera de autenticación en la prueba y se corrigió; la instalación del headless shell de Playwright falló y se usó Chromium existente; iOS mediante GitHub Actions/Appetize sigue BLOQUEADO. La auditoría WCAG automatizada registró 0 violaciones en 16 vistas/temas/tamaños, pero no sustituye una revisión manual completa.
+- Capturas guardadas: web (19 archivos indexados; las ocho capturas numéricas se regeneraron en página completa), Android (inicial, LAN con token oculto y GIF real) y desktop (inicial, flujo completo, ventana real y GIF real).
+- Pendientes y siguiente acción: preparar workflow iOS con proyecto Xcode y resolver Appetize; hacer una revisión manual adicional de teclado, foco, etiquetas y contraste. La corrección visual de nombre/SKU y tarjetas está registrada, pero no se afirma certificación de accesibilidad ni tests iOS.
 
 ## 10. Condición de finalización
 
-La tarea solo se puede dar por terminada cuando las instalaciones y pruebas ejecutadas estén registradas, las capturas reales estén en las carpetas del repo y este documento refleje resultados y pendientes. Si algo quedó bloqueado, el informe debe decir `BLOQUEADO` y explicar el motivo, no declarar éxito.
+Una fase se puede marcar como terminada cuando sus instalaciones y pruebas ejecutadas estén registradas, las capturas reales estén en las carpetas del repo y este documento refleje resultados y pendientes. El MVP completo permanece abierto mientras queden fases nativas bloqueadas. Si algo quedó bloqueado, el informe debe decir `BLOQUEADO` y explicar el motivo, no declarar éxito.

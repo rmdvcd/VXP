@@ -15,6 +15,7 @@
 
   $: days = lastSevenDays(sales);
   $: maxRevenue = Math.max(...days.map((day) => day.total), 1);
+  $: chartLabel = days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ');
 
   onMount(() => { void load(); });
 
@@ -78,14 +79,14 @@
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 {#if loading}<div class="stats-grid">{#each Array(4) as _}<span class="skeleton" style="height:120px"></span>{/each}</div>{:else if summary}
   <section class="stats-grid" aria-label="Resumen de reportes">
-    <article class="card stat-card"><span class="stat-label">Ingresos de hoy</span><strong class="stat-value">{formatMoney(summary.revenue_today_cents)}</strong><span class="stat-note">{summary.sales_today} ventas registradas</span></article>
-    <article class="card stat-card"><span class="stat-label">Valor de inventario</span><strong class="stat-value">{formatMoney(summary.inventory_value_cents)}</strong><span class="stat-note">{summary.products} productos activos</span></article>
-    <article class="card stat-card"><span class="stat-label">Alertas activas</span><strong class="stat-value">{summary.low_stock}</strong><span class="stat-note">Productos con stock bajo</span></article>
-    <article class="card stat-card"><span class="stat-label">Operaciones</span><strong class="stat-value">{sales.length}</strong><span class="stat-note">Ventas en el historial</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label">Ingresos de hoy</span><strong class="stat-value">{formatMoney(summary.revenue_today_cents)}</strong><span class="stat-note">{summary.sales_today} ventas registradas</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label">Valor de inventario</span><strong class="stat-value">{formatMoney(summary.inventory_value_cents)}</strong><span class="stat-note">{summary.products} productos activos</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label">Alertas activas</span><strong class="stat-value">{summary.low_stock}</strong><span class="stat-note">Productos con stock bajo</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label">Operaciones</span><strong class="stat-value">{sales.length}</strong><span class="stat-note">Ventas en el historial</span></article>
   </section>
 
   <div class="dashboard-grid">
-    <section class="card"><div class="section-header"><div><p class="eyebrow">Últimos 7 días</p><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label="Gráfica de ingresos de los últimos siete días">{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div><p class="field-hint">Pasa el cursor sobre una barra para ver el total en centavos convertidos a dólares.</p></section>
-    <section class="card"><div class="section-header"><div><p class="eyebrow">Reposición</p><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><span class="state-icon"><Icon name="box" /></span><h3>Todo en orden</h3><p>No hay productos por debajo del umbral configurado.</p></div>{/if}</section>
+    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Últimos 7 días</p><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos siete días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div><p class="field-hint">Pasa el cursor sobre una barra para ver el total en centavos convertidos a dólares.</p></section>
+    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Reposición</p><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><span class="state-icon"><Icon name="box" /></span><h3>Todo en orden</h3><p>No hay productos por debajo del umbral configurado.</p></div>{/if}</section>
   </div>
 {/if}

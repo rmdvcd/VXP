@@ -95,7 +95,7 @@
 {#if success}<p class="form-success" role="status">{success}</p>{/if}
 
 <div class="dashboard-grid">
-  <section class="card">
+  <section class="vxp-card">
     <div class="section-header"><div><p class="eyebrow">Nueva operación</p><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
     <form on:submit|preventDefault={submitSale}>
       <div class="vxp-stack" style="gap:1rem">
@@ -117,10 +117,10 @@
     </form>
   </section>
 
-  <section class="card">
+  <section class="vxp-card">
     <div class="section-header"><div><p class="eyebrow">Historial</p><h2>Ventas recientes</h2></div><span class="badge badge-primary">{sales.length}</span></div>
     {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
-      <div class="vxp-stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="card card-flat" style="padding:.85rem"><div class="row-between"><div><strong>#{sale.id.slice(0, 8)}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p></article>{/each}</div>
+      <div class="vxp-stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p></article>{/each}</div>
     {:else}<div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Sin ventas todavía</h3><p>Las operaciones confirmadas aparecerán aquí.</p></div>{/if}
   </section>
 </div>
