@@ -4,7 +4,7 @@ Este directorio se reserva para la ejecución descrita en [`../AGENTE.md`](../AG
 
 ## Índice
 
-Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. La ejecución web y de escritorio registrada no reportó errores de página (`pageErrors=[]`). Las ocho capturas web numéricas se regeneraron el 2026-12-19 con `fullPage: true`; las demás imágenes conservan su evidencia original. Esto no equivale a una auditoría completa de pruebas, una certificación de accesibilidad o evidencia de tests iOS.
+**Evidencia histórica de la base (PR #5), no del refactor actual.** Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. La ejecución web y de escritorio registrada no reportó errores de página (`pageErrors=[]`). Las ocho capturas web numéricas se regeneraron el 2026-12-19 con `fullPage: true`; las demás imágenes conservan su evidencia original. Las capturas Desktop muestran el POS que esta rama retira y no representan la nueva ventana de conexiones. Esto no equivale a una certificación de accesibilidad o evidencia de tests iOS.
 
 ### Web (`capturas/web/`)
 
@@ -85,14 +85,14 @@ Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. L
 | [20261219-wcag-axe.json](registros/20261219-wcag-axe.json) | Auditoría WCAG 2.2 AA con axe-core: 0 violaciones en 16 vistas/temas/tamaños. |
 | [20261219-e2e-auth-race.txt](registros/20261219-e2e-auth-race.txt) | Fallo inicial E2E por carrera de autenticación, corrección y ejecución final 1/1; registro sanitizado. |
 
-## Pendientes
+## Pendientes del refactor actual
 
-- iOS mediante GitHub Actions: no hay workflow de GitHub Actions ni evidencia de tests iOS. Los archivos Swift/UniFFI de la base no equivalen a una compilación iOS.
-- Appetize: no está disponible como conector en esta sesión; no se simulará una ejecución.
-- Accesibilidad: la auditoría WCAG 2.2 AA automatizada registrada completó con 0 violaciones en 16 vistas/temas/tamaños (`capturas/registros/20261219-wcag-axe.json`); queda una revisión manual adicional de teclado, foco, etiquetas y contraste.
-- Visual: la base corrigió la separación entre nombre y SKU y el solapamiento de tarjetas causado por daisyUI `.stack`; su rebuild Tauri está registrado. Esta PR no regenera los bundles nativos.
-- Capturas Android/desktop: las imágenes incluidas son evidencia de la base y no las regenera esta PR.
-- La app Android es un scaffold de conexión/listado; no implementa CRUD, ventas, QR ni sincronización completa.
+- **Rust/Tauri:** se instaló un Cargo temporal fuera del repo, pero crates.io falló con `SSL unexpected eof`; no se regeneró el lock ni se ejecutó `cargo check/test`, y Desktop no se compiló.
+- **Android:** no hay JDK/Android SDK/ADB disponible; no se compiló ni instaló el APK nuevo, ni se ejecutó el scanner QR o el backend primario.
+- **iOS:** no hay Xcode/simulador/dispositivo; no se ejecutó XCTest ni se compiló el `.app`. Se añadieron workflows, pero su configuración no es evidencia de éxito.
+- **Appetize:** el conector no está disponible y no se realizó ninguna subida; el workflow manual está documentado para ambas plataformas.
+- **Accesibilidad:** la auditoría histórica de 0 violaciones en 16 vistas/temas/tamaños (`capturas/registros/20261219-wcag-axe.json`) no certifica la nueva interfaz. Queda revisión manual y automatizada del Desktop/nativo.
+- **Capturas:** no se generaron capturas nuevas. Las imágenes históricas de Desktop muestran el POS retirado y deben etiquetarse como tal.
 
 ## Convenciones
 

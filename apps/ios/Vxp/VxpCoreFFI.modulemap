@@ -1,4 +1,0 @@
-module VxpCoreFFI {
-    header "VxpCoreFFI.h"
-    export *
-}

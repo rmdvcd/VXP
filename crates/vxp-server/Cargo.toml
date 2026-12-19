@@ -5,15 +5,21 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+default = ["static-web", "tls"]
+static-web = ["tower-http/fs"]
+tls = ["axum-server/tls-rustls"]
+
 [dependencies]
 vxp-core = { path = "../vxp-core" }
 axum = "0.8"
-axum-server = { version = "0.7", features = ["tls-rustls"] }
+axum-server = { version = "0.7", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
-tower-http = { version = "0.6", features = ["fs", "trace"] }
+tower-http = { version = "0.6", features = ["trace", "cors"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+url = "2"
 chrono.workspace = true
 thiserror.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }

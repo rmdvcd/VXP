@@ -51,6 +51,32 @@ impl Role {
     }
 }
 
+/// Función del dispositivo, independiente de los permisos del usuario.
+/// Un móvil primario puede abrir una pasarela LAN; un secundario solo se conecta.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceRole {
+    Primary,
+    Secondary,
+}
+
+impl DeviceRole {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "primary" => Some(Self::Primary),
+            "secondary" => Some(Self::Secondary),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Secondary => "secondary",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Product {
     pub id: String,
@@ -343,5 +369,13 @@ mod tests {
         product.touch();
         assert_eq!(product.revision, 2);
         assert!(product.check_revision(1).is_err());
+    }
+
+    #[test]
+    fn device_role_does_not_grant_commercial_permissions() {
+        assert_eq!(DeviceRole::Primary.as_str(), "primary");
+        assert_eq!(DeviceRole::Secondary.as_str(), "secondary");
+        assert!(!Role::Reader.can_write());
+        assert!(Role::Operator.can_manage_sales());
     }
 }

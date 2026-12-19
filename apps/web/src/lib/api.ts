@@ -1,9 +1,6 @@
 import { browser } from '$app/environment';
 import type {
   AuthResponse,
-  Device,
-  DeviceCredentials,
-  PairingChallenge,
   Product,
   ProductInput,
   Sale,
@@ -13,9 +10,25 @@ import type {
   SyncChanges,
   User
 } from './types';
+import {
+  cacheGet,
+  cachedGet,
+  clearOfflineData,
+  enqueueMutation,
+  enqueueOperation,
+  flushPendingOperations,
+  operationForSync,
+  pendingCount,
+  rememberProductId,
+  removeOperation,
+  type FlushResult,
+  type PendingOperation
+} from './offline';
 
 const TOKEN_KEY = 'vxp.session.token';
 const USER_KEY = 'vxp.session.user';
+const configuredBaseUrl = import.meta.env.VXP_API_BASE_URL as string | undefined;
+const API_BASE_URL = (configuredBaseUrl || '').replace(/\/$/, '');
 
 export class ApiError extends Error {
   status: number;
@@ -27,13 +40,11 @@ export class ApiError extends Error {
   }
 }
 
+function apiUrl(path: string): string { return `${API_BASE_URL}${path}`; }
+
 export function getToken(): string | null {
   if (!browser) return null;
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
 }
 
 export function getStoredUser(): User | null {
@@ -41,9 +52,7 @@ export function getStoredUser(): User | null {
   try {
     const value = localStorage.getItem(USER_KEY);
     return value ? (JSON.parse(value) as User) : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 export function saveSession(session: AuthResponse): void {
@@ -56,58 +65,104 @@ export function clearSession(): void {
   if (!browser) return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  clearOfflineData();
+}
+
+function authHeaders(): Headers {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return headers;
+}
+
+async function responseError(response: Response): Promise<ApiError> {
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  const message =
+    typeof data === 'object' && data && 'error' in data
+      ? String(data.error)
+      : `La solicitud falló (${response.status})`;
+  return new ApiError(message, response.status);
+}
+
+function isOfflineMutation(path: string, options: RequestInit): boolean {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method === 'POST' && (path === '/api/products' || path === '/api/sales' || /\/stock$/.test(path))) return true;
+  if ((method === 'PUT' || method === 'DELETE') && /^\/api\/products\/[^/]+/.test(path)) return true;
+  return false;
+}
+
+function offlineMutation<T>(path: string, options: RequestInit): T {
+  const method = (options.method || 'POST').toUpperCase() as PendingOperation['method'];
+  let body: Record<string, unknown> = {};
+  if (options.body) {
+    try { body = JSON.parse(String(options.body)) as Record<string, unknown>; }
+    catch { throw new ApiError('El cuerpo de la operación no es JSON válido.', 0); }
+  }
+  if (method === 'DELETE') {
+    const expected = new URLSearchParams(path.split('?')[1] || '').get('expected_revision');
+    if (expected) body.expected_revision = Number(expected);
+  }
+  const operation = enqueueOperation(method, path.split('?')[0], body);
+  try {
+    return enqueueMutation(operation) as T;
+  } catch (cause) {
+    removeOperation(operation.id);
+    const message = cause instanceof Error ? cause.message : 'No se pudo guardar la operación offline.';
+    throw new ApiError(message, 0);
+  }
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
-  if (options.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = (options.method || 'GET').toUpperCase();
 
   let response: Response;
   try {
-    response = await fetch(path, { ...options, headers });
+    response = await fetch(apiUrl(path), { ...options, headers });
   } catch {
-    throw new ApiError('No se pudo conectar con el servidor VXP. Comprueba que la app desktop esté abierta.', 0);
+    if (isOfflineMutation(path, options)) return offlineMutation<T>(path, options);
+    if (method === 'GET') {
+      const cached = cachedGet(path);
+      if (cached !== undefined) return cached as T;
+    }
+    throw new ApiError('No se pudo conectar con el móvil primario. La operación quedará pendiente si es compatible.', 0);
   }
 
   if (response.status === 204) return undefined as T;
+  if (!response.ok) throw await responseError(response);
   const text = await response.text();
   let data: unknown = null;
   if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = text;
-    }
+    try { data = JSON.parse(text); } catch { data = text; }
   }
-  if (!response.ok) {
-    const message =
-      typeof data === 'object' && data && 'error' in data
-        ? String(data.error)
-        : `La solicitud falló (${response.status})`;
-    throw new ApiError(message, response.status);
-  }
+  if (method === 'GET') cacheGet(path, data);
   return data as T;
 }
 
 async function requestBlob(path: string): Promise<Blob> {
-  const headers = new Headers();
-  const token = getToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(path, { headers });
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw new ApiError(data?.error || 'No se pudo generar la exportación', response.status);
+  try {
+    const response = await fetch(apiUrl(path), { headers: authHeaders() });
+    if (!response.ok) throw await responseError(response);
+    return await response.blob();
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status !== 0) throw cause;
+    throw new ApiError('No se pudo conectar para exportar; abre Reportes con datos en caché.', 0);
   }
-  return response.blob();
 }
 
 export const authStatus = () => request<{ needs_setup: boolean }>('/api/auth/status');
-export const login = (username: string, password: string) =>
-  request<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+export const gatewayHealth = () => request<{ status: string }>('/healthz');
+export const login = (username: string, password: string, deviceToken?: string) =>
+  request<AuthResponse>('/api/auth/login', {
+    method: 'POST', body: JSON.stringify({ username, password, device_token: deviceToken || undefined })
+  });
 export const setup = (username: string, password: string) =>
   request<AuthResponse>('/api/auth/setup', { method: 'POST', body: JSON.stringify({ username, password }) });
 export const logout = () => request<void>('/api/auth/logout', { method: 'POST' });
@@ -132,25 +187,43 @@ export const getSummary = () => request<Summary>('/api/reports/summary');
 export const getLowStock = () => request<Product[]>('/api/reports/low-stock');
 export const getSyncChanges = (since = 0) => request<SyncChanges>(`/api/sync/changes?since=${since}`);
 
-export const listDevices = () => request<Device[]>('/api/devices');
-export const revokeDevice = (id: string) => request<void>(`/api/devices/${id}`, { method: 'DELETE' });
-export const createPairing = (baseUrl: string) =>
-  request<PairingChallenge>('/api/pairing/challenge', {
-    method: 'POST',
-    body: JSON.stringify({ base_url: baseUrl })
-  });
-export const completePairing = (token: string, name: string, role: 'reader' | 'operator') =>
-  request<DeviceCredentials>('/api/pairing/complete', {
-    method: 'POST',
-    body: JSON.stringify({ token, name, role })
-  });
+export function pendingOfflineCount(): number { return pendingCount(); }
 
-export const listUsers = () => request<User[]>('/api/users');
-export const createUser = (username: string, password: string, role: User['role']) =>
-  request<User>('/api/users', { method: 'POST', body: JSON.stringify({ username, password, role }) });
+let syncInFlight: Promise<FlushResult> | null = null;
 
-async function downloadFile(path: string, filename: string): Promise<void> {
-  const blob = await requestBlob(path);
+export function syncPendingOperations(): Promise<FlushResult> {
+  // El layout y Ajustes pueden recibir el mismo evento `online`. Comparte la
+  // ejecución para no enviar dos veces la misma operación de la cola.
+  if (syncInFlight) return syncInFlight;
+  if (!pendingCount()) return Promise.resolve({ synced: 0, remaining: 0 });
+
+  const running = flushPendingOperations(async (operation) => {
+    const mapped = operationForSync(operation);
+    const path = mapped.method === 'DELETE' && mapped.body.expected_revision !== undefined
+      ? `${mapped.path}?expected_revision=${encodeURIComponent(String(mapped.body.expected_revision))}`
+      : mapped.path;
+    const headers = authHeaders();
+    if (mapped.method !== 'DELETE') headers.set('Content-Type', 'application/json');
+    const response = await fetch(apiUrl(path), {
+      method: mapped.method,
+      headers,
+      body: mapped.method === 'DELETE' ? undefined : JSON.stringify(mapped.body)
+    });
+    if (!response.ok) throw await responseError(response);
+    if (mapped.method === 'POST' && mapped.path === '/api/products') {
+      const created = await response.json() as Product;
+      if (created.id) rememberProductId(operation.id, created.id);
+    }
+  }).finally(() => {
+    syncInFlight = null;
+  });
+  syncInFlight = running;
+  // La caché sigue disponible para consultas y exportaciones offline. Una
+  // próxima lectura en línea la actualiza con el estado autoritativo.
+  return running;
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -161,16 +234,49 @@ async function downloadFile(path: string, filename: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+async function downloadFile(path: string, filename: string): Promise<void> {
+  downloadBlob(await requestBlob(path), filename);
+}
+
+function csvCell(value: unknown): string {
+  const text = String(value ?? '');
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function offlineExport(kind: 'products' | 'sales', format: 'csv' | 'json'): void {
+  const path = kind === 'products' ? '/api/products' : '/api/sales';
+  const value = cachedGet(path) as Product[] | Sale[] | undefined;
+  if (!value) throw new ApiError('No hay datos en caché para exportar offline.', 0);
+  const filename = `vxp-${kind === 'products' ? 'productos' : 'ventas'}.${format}`;
+  if (format === 'json') {
+    downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), filename);
+    return;
+  }
+  if (kind === 'products') {
+    const products = value as Product[];
+    const rows = products.map((product) => [product.id, product.sku, product.name, product.category, product.price_cents, product.stock_on_hand, product.stock_reserved, product.revision]);
+    const header = 'id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision';
+    downloadBlob(new Blob([[header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n')], { type: 'text/csv' }), filename);
+  } else {
+    const sales = value as Sale[];
+    const rows = sales.map((sale) => [sale.id, sale.created_at, sale.total_cents, sale.lines.length]);
+    const header = 'id,fecha,total_centavos,lineas';
+    downloadBlob(new Blob([[header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n')], { type: 'text/csv' }), filename);
+  }
+}
+
 export async function downloadCsv(kind: 'products' | 'sales'): Promise<void> {
-  await downloadFile(
-    `/api/export/${kind}.csv`,
-    `vxp-${kind === 'products' ? 'productos' : 'ventas'}.csv`
-  );
+  try { await downloadFile(`/api/export/${kind}.csv`, `vxp-${kind === 'products' ? 'productos' : 'ventas'}.csv`); }
+  catch (cause) {
+    if (cause instanceof ApiError && cause.status === 0) offlineExport(kind, 'csv');
+    else throw cause;
+  }
 }
 
 export async function downloadJson(kind: 'products' | 'sales'): Promise<void> {
-  await downloadFile(
-    `/api/export/${kind}.json`,
-    `vxp-${kind === 'products' ? 'productos' : 'ventas'}.json`
-  );
+  try { await downloadFile(`/api/export/${kind}.json`, `vxp-${kind === 'products' ? 'productos' : 'ventas'}.json`); }
+  catch (cause) {
+    if (cause instanceof ApiError && cause.status === 0) offlineExport(kind, 'json');
+    else throw cause;
+  }
 }

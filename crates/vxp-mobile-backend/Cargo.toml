@@ -1,0 +1,25 @@
+[package]
+name = "vxp-mobile-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "vxp_mobile_backend"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+vxp-server = { path = "../vxp-server", default-features = false }
+axum = "0.8"
+uniffi.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+thiserror.workspace = true
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]

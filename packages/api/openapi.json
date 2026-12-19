@@ -3,119 +3,761 @@
   "info": {
     "title": "VXP API",
     "version": "0.1.0",
-    "description": "API local de ventas, inventario, roles y sincronización LAN de VXP."
+    "description": "API del backend autoritativo del móvil primario: usuarios, conexiones y operaciones MVP de productos, stock, ventas y reportes."
   },
-  "servers": [{ "url": "/" }],
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
   "paths": {
     "/healthz": {
       "get": {
         "summary": "Estado de la aplicación y SQLite",
-        "responses": { "200": { "description": "Servicio operativo" } }
+        "responses": {
+          "200": {
+            "description": "Servicio operativo"
+          }
+        }
       }
     },
     "/api/auth/status": {
       "get": {
         "summary": "Indica si falta configurar el primer usuario",
-        "responses": { "200": { "description": "Estado de instalación" } }
+        "responses": {
+          "200": {
+            "description": "Estado de instalación"
+          }
+        }
       }
     },
     "/api/auth/setup": {
       "post": {
-        "summary": "Crea el primer administrador; solo disponible sin usuarios",
+        "summary": "Crea el primer administrador; device_token opcional vincula la sesión a la conexión",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/Credentials" }
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
             }
           }
         },
         "responses": {
-          "201": { "description": "Usuario y sesión creados" },
-          "409": { "description": "La instalación ya está configurada" }
+          "201": {
+            "description": "Usuario y sesión creados"
+          },
+          "409": {
+            "description": "La instalación ya está configurada"
+          }
         }
       }
     },
     "/api/auth/login": {
       "post": {
-        "summary": "Inicia sesión",
+        "summary": "Inicia una sesión de usuario; device_token solo vincula la conexión emparejada",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/Credentials" }
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
             }
           }
         },
-        "responses": { "200": { "description": "Sesión creada" }, "401": { "description": "Credenciales inválidas" } }
+        "responses": {
+          "200": {
+            "description": "Sesión creada"
+          },
+          "401": {
+            "description": "Credenciales inválidas"
+          }
+        }
       }
     },
     "/api/auth/logout": {
-      "post": { "summary": "Cierra la sesión actual", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "Sesión cerrada" } } }
+      "post": {
+        "summary": "Cierra la sesión actual",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sesión cerrada"
+          }
+        }
+      }
     },
     "/api/me": {
-      "get": { "summary": "Usuario actual", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Usuario actual" } } }
+      "get": {
+        "summary": "Usuario actual",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usuario actual"
+          }
+        }
+      }
     },
     "/api/products": {
       "get": {
         "summary": "Lista productos",
-        "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "name": "search", "in": "query", "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Lista de productos" } }
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de productos"
+          }
+        }
       },
       "post": {
         "summary": "Crea un producto",
-        "security": [{ "bearerAuth": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductInput" } } } },
-        "responses": { "201": { "description": "Producto creado" }, "403": { "description": "Rol insuficiente" } }
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Producto creado"
+          },
+          "403": {
+            "description": "Rol insuficiente"
+          }
+        }
       }
     },
     "/api/products/{id}": {
-      "get": { "summary": "Obtiene un producto", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Producto" }, "404": { "description": "No encontrado" } } },
-      "put": { "summary": "Actualiza un producto con revisión optimista", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductInput" } } } }, "responses": { "200": { "description": "Producto actualizado" }, "409": { "description": "Conflicto de revisión" } } },
-      "delete": { "summary": "Desactiva un producto", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "expected_revision", "in": "query", "required": true, "schema": { "type": "integer" } }], "responses": { "204": { "description": "Producto desactivado" }, "409": { "description": "Conflicto de revisión" } } }
+      "get": {
+        "summary": "Obtiene un producto",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Producto"
+          },
+          "404": {
+            "description": "No encontrado"
+          }
+        }
+      },
+      "put": {
+        "summary": "Actualiza un producto con revisión optimista",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Producto actualizado"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Desactiva un producto",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Producto desactivado"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
+          }
+        }
+      }
     },
     "/api/products/{id}/stock": {
       "post": {
         "summary": "Registra un movimiento de stock",
-        "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StockInput" } } } },
-        "responses": { "200": { "description": "Producto actualizado" }, "409": { "description": "Conflicto de revisión" } }
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Producto actualizado"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
+          }
+        }
       }
     },
     "/api/sales": {
-      "get": { "summary": "Lista ventas", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Lista de ventas" } } },
-      "post": { "summary": "Registra una venta y desconta existencias", "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SaleInput" } } } }, "responses": { "201": { "description": "Venta registrada" } } }
+      "get": {
+        "summary": "Lista ventas",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de ventas"
+          }
+        }
+      },
+      "post": {
+        "summary": "Registra una venta y desconta existencias",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Venta registrada"
+          }
+        }
+      }
     },
-    "/api/reports/summary": { "get": { "summary": "Indicadores del día e inventario", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Resumen" } } } },
-    "/api/reports/low-stock": { "get": { "summary": "Productos con stock bajo", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Productos" } } } },
-    "/api/export/products.csv": { "get": { "summary": "Exporta productos CSV", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Archivo CSV" } } } },
-    "/api/export/sales.csv": { "get": { "summary": "Exporta ventas CSV", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Archivo CSV" } } } },
-    "/api/export/products.json": { "get": { "summary": "Exporta productos JSON", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Archivo JSON", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } } },
-    "/api/export/sales.json": { "get": { "summary": "Exporta ventas JSON", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Archivo JSON", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } } },
-    "/api/sync/changes": { "get": { "summary": "Cambios desde una marca de tiempo Unix en milisegundos", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "since", "in": "query", "schema": { "type": "integer", "format": "int64" } }], "responses": { "200": { "description": "Cambios y fecha del servidor" } } } },
-    "/api/pairing/challenge": { "post": { "summary": "Crea un token QR de corta duración", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Desafío de emparejamiento" } } } },
-    "/api/pairing/complete": { "post": { "summary": "Canjea el token por credenciales de dispositivo", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairingComplete" } } } }, "responses": { "200": { "description": "Dispositivo emparejado" } } } },
-    "/api/devices": { "get": { "summary": "Lista dispositivos", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Dispositivos" } } } },
-    "/api/devices/{id}": { "delete": { "summary": "Revoca un dispositivo", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "204": { "description": "Dispositivo revocado" } } } },
+    "/api/reports/summary": {
+      "get": {
+        "summary": "Indicadores del día e inventario",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumen"
+          }
+        }
+      }
+    },
+    "/api/reports/low-stock": {
+      "get": {
+        "summary": "Productos con stock bajo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Productos"
+          }
+        }
+      }
+    },
+    "/api/export/products.csv": {
+      "get": {
+        "summary": "Exporta productos CSV",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archivo CSV"
+          }
+        }
+      }
+    },
+    "/api/export/sales.csv": {
+      "get": {
+        "summary": "Exporta ventas CSV",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archivo CSV"
+          }
+        }
+      }
+    },
+    "/api/export/products.json": {
+      "get": {
+        "summary": "Exporta productos JSON",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archivo JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/sales.json": {
+      "get": {
+        "summary": "Exporta ventas JSON",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archivo JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/changes": {
+      "get": {
+        "summary": "Cambios desde una marca de tiempo Unix en milisegundos",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cambios y fecha del servidor"
+          }
+        }
+      }
+    },
+    "/api/pairing/challenge": {
+      "post": {
+        "summary": "Crea una invitación de un solo uso para el panel Desktop",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Desafío de emparejamiento; url es un enlace nativo vxp://pair, no una ruta web"
+          }
+        }
+      }
+    },
+    "/api/pairing/complete": {
+      "post": {
+        "summary": "Registra un dispositivo primary/secondary; no concede permisos comerciales",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingComplete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dispositivo emparejado"
+          }
+        }
+      }
+    },
+    "/api/devices": {
+      "get": {
+        "summary": "Lista conexiones; exclusivamente para administración Desktop con usuario administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispositivos"
+          }
+        }
+      }
+    },
+    "/api/devices/{id}": {
+      "delete": {
+        "summary": "Revoca una conexión y sus sesiones; requiere usuario administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dispositivo revocado"
+          }
+        }
+      }
+    },
     "/api/users": {
-      "get": { "summary": "Lista usuarios", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Usuarios" } } },
-      "post": { "summary": "Crea un usuario", "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserInput" } } } }, "responses": { "201": { "description": "Usuario creado" } } }
+      "get": {
+        "summary": "Lista usuarios para el panel Desktop; requiere administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usuarios"
+          }
+        }
+      },
+      "post": {
+        "summary": "Crea un usuario comercial desde el panel Desktop; requiere administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Usuario creado"
+          }
+        }
+      }
     },
-    "/api/openapi.json": { "get": { "summary": "Documento OpenAPI", "responses": { "200": { "description": "OpenAPI 3.1" } } } }
+    "/api/openapi.json": {
+      "get": {
+        "summary": "Documento OpenAPI",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1"
+          }
+        }
+      }
+    }
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "token" }
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "token"
+      }
     },
     "schemas": {
-      "Credentials": { "type": "object", "required": ["username", "password"], "properties": { "username": { "type": "string" }, "password": { "type": "string", "format": "password", "minLength": 12 } } },
-      "ProductInput": { "type": "object", "required": ["sku", "name", "price_cents", "stock_on_hand", "low_stock_threshold"], "properties": { "sku": { "type": "string" }, "name": { "type": "string" }, "category": { "type": ["string", "null"] }, "price_cents": { "type": "integer" }, "stock_on_hand": { "type": "integer" }, "low_stock_threshold": { "type": "integer" }, "expected_revision": { "type": ["integer", "null"] } } },
-      "StockInput": { "type": "object", "required": ["delta", "reason", "expected_revision"], "properties": { "delta": { "type": "integer" }, "reason": { "type": "string" }, "expected_revision": { "type": "integer" } } },
-      "SaleInput": { "type": "object", "required": ["lines"], "properties": { "lines": { "type": "array", "items": { "type": "object", "required": ["product_id", "quantity", "unit_price_cents"], "properties": { "product_id": { "type": "string" }, "quantity": { "type": "integer" }, "unit_price_cents": { "type": "integer" } } } } } },
-      "PairingComplete": { "type": "object", "required": ["token", "name"], "properties": { "token": { "type": "string" }, "name": { "type": "string" }, "role": { "type": "string", "enum": ["reader", "operator"], "default": "reader" } } },
-      "UserInput": { "type": "object", "required": ["username", "password", "role"], "properties": { "username": { "type": "string" }, "password": { "type": "string", "format": "password" }, "role": { "type": "string", "enum": ["admin", "manager", "operator", "reader"] } } }
+      "Credentials": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 12
+          },
+          "device_token": {
+            "type": "string",
+            "description": "Token de conexión emitido al emparejar; nunca se usa como bearer comercial"
+          }
+        }
+      },
+      "ProductInput": {
+        "type": "object",
+        "required": [
+          "sku",
+          "name",
+          "price_cents",
+          "stock_on_hand",
+          "low_stock_threshold"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "type": "integer"
+          },
+          "stock_on_hand": {
+            "type": "integer"
+          },
+          "low_stock_threshold": {
+            "type": "integer"
+          },
+          "expected_revision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "StockInput": {
+        "type": "object",
+        "required": [
+          "delta",
+          "reason",
+          "expected_revision"
+        ],
+        "properties": {
+          "delta": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "type": "integer"
+          }
+        }
+      },
+      "SaleInput": {
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "product_id",
+                "quantity",
+                "unit_price_cents"
+              ],
+              "properties": {
+                "product_id": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "unit_price_cents": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PairingComplete": {
+        "type": "object",
+        "required": [
+          "token",
+          "name"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "default": "secondary",
+            "description": "Función de conexión, independiente del rol comercial del usuario"
+          }
+        }
+      },
+      "UserInput": {
+        "type": "object",
+        "required": [
+          "username",
+          "password",
+          "role"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "format": "password"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "manager",
+              "operator",
+              "reader"
+            ]
+          }
+        }
+      }
     }
   }
 }

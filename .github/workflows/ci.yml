@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  web:
+    name: Web, contrato y E2E
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies
+        run: npm --prefix apps/web ci --no-audit --no-fund
+      - name: Svelte and TypeScript checks
+        run: npm --prefix apps/web run check
+      - name: Unit tests and coverage
+        run: npm --prefix apps/web run test:coverage
+      - name: Production build
+        run: npm --prefix apps/web run build
+      - name: OpenAPI contract
+        run: node scripts/check-api-contract.mjs
+      - name: Install Chromium
+        working-directory: apps/web
+        run: npx playwright install chromium
+      - name: Critical browser flow
+        run: npm --prefix apps/web run test:e2e
+
+  rust:
+    name: Rust workspace and FFI tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Check workspace
+        run: cargo check --workspace
+      - name: Test domain, server and mobile adapter
+        run: cargo test --workspace
+      - name: Check OpenAPI routes
+        run: node scripts/check-api-contract.mjs
+
+  android:
+    name: Android bindings, unit tests and APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vxp-android-debug
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  ios:
+    name: iOS simulator, XCTest and App bundle
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ios-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vxp-ios-simulator
+          path: apps/ios/Vxp-app.zip
+          retention-days: 7

@@ -6,7 +6,8 @@ license.workspace = true
 authors.workspace = true
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+name = "vxp_core"
+crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
 serde.workspace = true

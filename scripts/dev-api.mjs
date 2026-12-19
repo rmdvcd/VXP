@@ -62,10 +62,16 @@ async function body(request) {
 function authorized(request) {
   const value = request.headers.authorization || '';
   const valueToken = value.startsWith('Bearer ') ? value.slice(7) : '';
-  if (!valueToken) return null;
-  if (sessions.has(valueToken)) return sessions.get(valueToken);
-  for (const device of devices.values()) if (device.token === valueToken && !device.revoked) return { id: device.id, username: device.name, role: device.role };
-  return null;
+  if (!valueToken || !sessions.has(valueToken)) return null;
+  const session = sessions.get(valueToken);
+  if (session.deviceId) {
+    const device = devices.get(session.deviceId);
+    if (!device || device.revoked) {
+      sessions.delete(valueToken);
+      return null;
+    }
+  }
+  return session.user;
 }
 function requireRole(user, roles) {
   if (!user) throw Object.assign(new Error('No autenticado'), { status: 401 });
@@ -92,9 +98,17 @@ const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://localhost');
   const route = url.pathname;
   try {
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS'
+      });
+      return response.end();
+    }
     if (route === '/healthz') return json(response, 200, { status: 'ok', database: 'ok (demo)', time: now() });
     if (route === '/api/openapi.json') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       return response.end(fs.readFileSync(path.join(root, 'packages/api/openapi.json')));
     }
     if (route === '/api/auth/status') return json(response, 200, { needs_setup: users.length === 0 });
@@ -102,16 +116,28 @@ const server = http.createServer(async (request, response) => {
       if (users.length) return error(response, 409, 'Ya existe una instalación configurada');
       const input = await body(request);
       if (!input.username?.trim() || String(input.password || '').length < 12) return error(response, 400, 'Usuario y contraseña de al menos 12 caracteres son obligatorios');
+      let deviceId = null;
+      if (input.device_token) {
+        const device = [...devices.values()].find((item) => item.token === input.device_token && !item.revoked);
+        if (!device) return error(response, 401, 'La conexión emparejada no es válida');
+        deviceId = device.id;
+      }
       const user = { id: id('user'), username: input.username.trim(), passwordHash: hash(input.password), role: 'admin' };
       users.push(user);
-      const sessionToken = token(); sessions.set(sessionToken, user);
+      const sessionToken = token(); sessions.set(sessionToken, { user, deviceId });
       return json(response, 201, { token: sessionToken, user: publicUser(user) });
     }
     if (route === '/api/auth/login' && request.method === 'POST') {
       const input = await body(request);
       const user = users.find((item) => item.username === input.username);
       if (!user || user.passwordHash !== hash(input.password || '')) return error(response, 401, 'No autenticado');
-      const sessionToken = token(); sessions.set(sessionToken, user);
+      let deviceId = null;
+      if (input.device_token) {
+        const device = [...devices.values()].find((item) => item.token === input.device_token && !item.revoked);
+        if (!device) return error(response, 401, 'La conexión emparejada no es válida');
+        deviceId = device.id;
+      }
+      const sessionToken = token(); sessions.set(sessionToken, { user, deviceId });
       return json(response, 200, { token: sessionToken, user: publicUser(user) });
     }
     if (route === '/api/auth/logout' && request.method === 'POST') {
@@ -226,16 +252,25 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/pairing/challenge' && request.method === 'POST') {
       requireRole(user, ['admin']);
       const input = await body(request); const value = token(); const expires_at = Date.now() + 300000; pairing.set(value, expires_at);
-      return json(response, 200, { token: value, url: `${String(input.base_url || 'http://127.0.0.1:8787').replace(/\/$/, '')}/pair?token=${value}`, expires_at: Math.floor(expires_at / 1000) });
+      const server = String(input.base_url || 'http://127.0.0.1:8787').replace(/\/$/, '');
+      const nativeUrl = `vxp://pair?token=${encodeURIComponent(value)}&server=${encodeURIComponent(server)}`;
+      return json(response, 200, { token: value, url: nativeUrl, expires_at: Math.floor(expires_at / 1000) });
     }
     if (route === '/api/pairing/complete' && request.method === 'POST') {
       const input = await body(request); if (!pairing.has(input.token) || pairing.get(input.token) < Date.now()) return error(response, 400, 'El token de emparejamiento es inválido o expiró');
-      pairing.delete(input.token); const deviceToken = token(); const device = { id: id('device'), name: input.name, role: input.role || 'reader', token: deviceToken, revoked: false, created_at: Date.now() }; devices.set(device.id, device);
+      const role = input.role || 'secondary';
+      if (!['primary', 'secondary'].includes(role)) return error(response, 400, 'El rol de conexión debe ser primary o secondary');
+      pairing.delete(input.token); const deviceToken = token(); const device = { id: id('device'), name: input.name, role, token: deviceToken, revoked: false, created_at: Date.now() }; devices.set(device.id, device);
       return json(response, 200, { id: device.id, name: device.name, role: device.role, token: device.token });
     }
     if (route === '/api/devices' && request.method === 'GET') { requireRole(user, ['admin']); return json(response, 200, [...devices.values()].filter((item) => !item.revoked).map(({ token: _token, ...item }) => ({ ...item, created_at: Math.floor(item.created_at / 1000), last_seen_at: null }))); }
     const deviceMatch = route.match(/^\/api\/devices\/([^/]+)$/);
-    if (deviceMatch && request.method === 'DELETE') { requireRole(user, ['admin']); const device = devices.get(deviceMatch[1]); if (!device) return error(response, 404, 'Recurso no encontrado'); device.revoked = true; return json(response, 204, {}); }
+    if (deviceMatch && request.method === 'DELETE') {
+      requireRole(user, ['admin']); const device = devices.get(deviceMatch[1]); if (!device) return error(response, 404, 'Recurso no encontrado');
+      device.revoked = true;
+      for (const [sessionToken, session] of sessions) if (session.deviceId === device.id) sessions.delete(sessionToken);
+      return json(response, 204, {});
+    }
     if (route === '/api/users' && request.method === 'GET') { requireRole(user, ['admin']); return json(response, 200, users.map(publicUser)); }
     if (route === '/api/users' && request.method === 'POST') {
       requireRole(user, ['admin']); const input = await body(request); if (String(input.password || '').length < 12) return error(response, 400, 'La contraseña debe tener al menos 12 caracteres');

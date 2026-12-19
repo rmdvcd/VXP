@@ -5,11 +5,16 @@ use argon2::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{Duration, Utc};
 use rand::{rngs::OsRng, RngCore};
+use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use vxp_core::model::Role;
 
-use crate::{db::Database, error::{AppError, AppResult}};
+use crate::{
+    db::Database,
+    error::{AppError, AppResult},
+};
 
+/// Identidad comercial. Un token de dispositivo nunca produce este valor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthUser {
     pub id: String,
@@ -50,16 +55,33 @@ pub fn hash_token(token: &str) -> String {
 }
 
 pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
+    create_session_inner(db, user_id, None)
+}
+
+pub fn create_device_session(
+    db: &mut Database,
+    user_id: &str,
+    device_id: &str,
+) -> AppResult<String> {
+    create_session_inner(db, user_id, Some(device_id))
+}
+
+fn create_session_inner(
+    db: &mut Database,
+    user_id: &str,
+    device_id: Option<&str>,
+) -> AppResult<String> {
     let token = random_token();
     let expires_at = (Utc::now() + Duration::hours(12)).timestamp();
-    db.conn()
-        .execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![hash_token(&token), user_id, expires_at],
-        )?;
+    db.conn().execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, device_id) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![hash_token(&token), user_id, expires_at, device_id],
+    )?;
     Ok(token)
 }
 
+/// Autentica únicamente sesiones de usuario. Los tokens de emparejamiento se
+/// reservan para registrar una conexión y no conceden lectura ni ventas.
 pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<AuthUser> {
     let token = authorization
         .and_then(|value| value.strip_prefix("Bearer "))
@@ -73,7 +95,12 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
         .query_row(
             "SELECT u.id, u.username, u.role
              FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+             WHERE s.token_hash = ?1 AND s.expires_at > ?2
+               AND (s.device_id IS NULL OR EXISTS (
+                   SELECT 1 FROM devices d
+                   WHERE d.id = s.device_id AND d.revoked_at IS NULL
+               ))
+             ",
             rusqlite::params![token_hash, now],
             |row| {
                 Ok((
@@ -86,40 +113,26 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
         .optional()
         .map_err(AppError::from)?;
 
-    if let Some((id, username, role)) = user {
-        return Ok(AuthUser {
+    match user {
+        Some((id, username, role)) => Ok(AuthUser {
             id,
             username,
-            role: parse_role(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?,
-        });
+            role: parse_role(&role)
+                .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?,
+        }),
+        None => Err(AppError::Unauthorized),
     }
+}
 
-    // Un dispositivo emparejado tiene acceso de lectura hasta que el usuario
-    // inicie sesión con sus credenciales. Nunca se eleva por poseer el QR.
-    let device = db
-        .conn()
-        .query_row(
-            "SELECT id, name, role FROM devices
-             WHERE token_hash = ?1 AND revoked_at IS NULL",
-            rusqlite::params![token_hash],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    if let Some((id, username, role)) = device {
-        return Ok(AuthUser {
-            id,
-            username,
-            role: parse_role(&role).ok_or_else(|| AppError::Internal("Rol de dispositivo desconocido".into()))?,
-        });
-    }
-
-    Err(AppError::Unauthorized)
+/// Las rutas de administración de conexiones exigen un usuario administrador;
+/// un dispositivo emparejado no puede utilizarlas con su token de conexión.
+pub fn authenticate_connection_admin(
+    db: &Database,
+    authorization: Option<&str>,
+) -> AppResult<AuthUser> {
+    let user = authenticate(db, authorization)?;
+    require_role(&user, &[Role::Admin])?;
+    Ok(user)
 }
 
 pub fn require_role(user: &AuthUser, allowed: &[Role]) -> AppResult<()> {
@@ -140,11 +153,10 @@ fn parse_role(value: &str) -> Option<Role> {
     }
 }
 
-use rusqlite::OptionalExtension;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
 
     #[test]
     fn passwords_are_hashed_and_verified() {
@@ -161,5 +173,30 @@ mod tests {
         let second = random_token();
         assert_ne!(first, second);
         assert_ne!(hash_token(&first), first);
+    }
+
+    #[test]
+    fn device_credentials_do_not_authorize_commercial_api() {
+        let mut db = Database::in_memory().unwrap();
+        let user = db
+            .create_user(
+                "admin",
+                hash_password("una-clave-segura-de-prueba").unwrap(),
+                "admin",
+            )
+            .unwrap();
+        let challenge = db
+            .create_pairing_challenge("http://192.168.1.2:8787")
+            .unwrap();
+        let credentials = db
+            .complete_pairing(&challenge.token, "Android", vxp_core::model::DeviceRole::Secondary)
+            .unwrap();
+        assert!(authenticate(&db, Some(&format!("Bearer {}", credentials.token))).is_err());
+        let session = create_session(&mut db, &user.id).unwrap();
+        assert!(authenticate(&db, Some(&format!("Bearer {session}"))).is_ok());
+        let device_session = create_device_session(&mut db, &user.id, &credentials.id).unwrap();
+        assert!(authenticate(&db, Some(&format!("Bearer {device_session}"))).is_ok());
+        db.revoke_device(&credentials.id).unwrap();
+        assert!(authenticate(&db, Some(&format!("Bearer {device_session}"))).is_err());
     }
 }

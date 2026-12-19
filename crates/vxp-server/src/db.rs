@@ -3,9 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
-use vxp_core::model::{
-    NewProduct, Product, Sale, SaleLine, SaleLineInput,
-};
+use vxp_core::model::{DeviceRole, NewProduct, Product, Sale, SaleLine, SaleLineInput};
 
 use crate::{
     auth::{hash_token, random_token},
@@ -28,7 +26,7 @@ pub struct UserRecord {
 pub struct DeviceInfo {
     pub id: String,
     pub name: String,
-    pub role: String,
+    pub role: DeviceRole,
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
 }
@@ -37,7 +35,7 @@ pub struct DeviceInfo {
 pub struct DeviceCredentials {
     pub id: String,
     pub name: String,
-    pub role: String,
+    pub role: DeviceRole,
     pub token: String,
 }
 
@@ -69,7 +67,11 @@ impl Database {
         if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
+        let conn = if path == Path::new(":memory:") {
+            Connection::open_in_memory()?
+        } else {
+            Connection::open(path)?
+        };
         let database = Self { conn };
         database.initialize()?;
         Ok(database)
@@ -96,7 +98,8 @@ impl Database {
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash TEXT PRIMARY KEY,
                  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                 expires_at INTEGER NOT NULL
+                 expires_at INTEGER NOT NULL,
+                 device_id TEXT
              );
              CREATE TABLE IF NOT EXISTS products (
                  id TEXT PRIMARY KEY,
@@ -136,7 +139,7 @@ impl Database {
                  id TEXT PRIMARY KEY,
                  name TEXT NOT NULL,
                  token_hash TEXT NOT NULL UNIQUE,
-                 role TEXT NOT NULL DEFAULT 'reader',
+                 role TEXT NOT NULL DEFAULT 'secondary',
                  created_at INTEGER NOT NULL,
                  last_seen_at INTEGER,
                  revoked_at TEXT
@@ -149,6 +152,28 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
              CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);",
         )?;
+
+        ensure_column(
+            &self.conn,
+            "sessions",
+            "device_id",
+            "TEXT",
+        )?;
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version < 1 {
+            // Los roles antiguos de dispositivo (reader/operator) mezclaban
+            // conexión y permisos comerciales. Se revocan y se vuelven a
+            // emparejar como primary/secondary sin heredar autorización.
+            self.conn.execute(
+                "UPDATE devices
+                 SET role='secondary', revoked_at=COALESCE(revoked_at, ?1)
+                 WHERE role NOT IN ('primary', 'secondary')",
+                params![Utc::now().to_rfc3339()],
+            )?;
+            self.conn.execute("PRAGMA user_version = 1", [])?;
+        }
         Ok(())
     }
 
@@ -439,11 +464,12 @@ impl Database {
             "INSERT INTO pairing_tokens (token_hash, expires_at) VALUES (?1, ?2)",
             params![hash_token(&token), expires_at],
         )?;
-        let url = format!(
-            "{}/pair?token={}",
-            base_url.trim_end_matches('/'),
-            token
-        );
+        let mut url = url::Url::parse("vxp://pair")
+            .map_err(|error| AppError::Internal(error.to_string()))?;
+        url.query_pairs_mut()
+            .append_pair("token", &token)
+            .append_pair("server", base_url.trim_end_matches('/'));
+        let url = url.to_string();
         Ok(PairingChallenge {
             token,
             url,
@@ -451,38 +477,65 @@ impl Database {
         })
     }
 
-    pub fn complete_pairing(&mut self, token: &str, name: &str, role: &str) -> AppResult<DeviceCredentials> {
+    /// Registra una conexión primary/secondary. El token devuelto es solo de
+    /// emparejamiento; la API comercial exige una sesión de usuario aparte.
+    pub fn complete_pairing(
+        &mut self,
+        token: &str,
+        name: &str,
+        role: DeviceRole,
+    ) -> AppResult<DeviceCredentials> {
         let token_hash = hash_token(token);
-        let expires_at: i64 = self.conn.query_row(
-            "SELECT expires_at FROM pairing_tokens WHERE token_hash=?1",
-            params![token_hash],
-            |row| row.get(0),
-        ).optional()?.ok_or(AppError::Validation("El token de emparejamiento es inválido".into()))?;
+        let tx = self.conn.transaction()?;
+        let expires_at: i64 = tx
+            .query_row(
+                "SELECT expires_at FROM pairing_tokens WHERE token_hash=?1",
+                params![token_hash],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Validation("El token de emparejamiento es inválido".into()))?;
         if expires_at < Utc::now().timestamp() {
-            self.conn.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
+            tx.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
+            tx.commit()?;
             return Err(AppError::Validation("El token de emparejamiento expiró".into()));
         }
         let name = name.trim();
         if name.is_empty() {
             return Err(AppError::Validation("El nombre del dispositivo es obligatorio".into()));
         }
-        if !matches!(role, "reader" | "operator") {
-            return Err(AppError::Validation("Un dispositivo solo puede ser reader u operator".into()));
-        }
         let device_token = random_token();
-        let device_token_hash = hash_token(&device_token);
         let credentials = DeviceCredentials {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),
-            role: role.to_owned(),
+            role,
             token: device_token,
         };
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO devices (id, name, token_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![credentials.id, credentials.name, device_token_hash, credentials.role, Utc::now().timestamp_millis()],
+            params![
+                credentials.id,
+                credentials.name,
+                hash_token(&device_token),
+                credentials.role.as_str(),
+                Utc::now().timestamp_millis()
+            ],
         )?;
-        self.conn.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
+        // La eliminación dentro de la misma transacción hace el token de un solo uso.
+        tx.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
+        tx.commit()?;
         Ok(credentials)
+    }
+
+    pub fn device_id_for_token(&self, token: &str) -> AppResult<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM devices WHERE token_hash=?1 AND revoked_at IS NULL",
+                params![hash_token(token)],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(AppError::from)
     }
 
     pub fn list_devices(&self) -> AppResult<Vec<DeviceInfo>> {
@@ -490,29 +543,56 @@ impl Database {
             "SELECT id, name, role, created_at, last_seen_at FROM devices WHERE revoked_at IS NULL ORDER BY name",
         )?;
         let devices = statement
-            .query_map([], |row| {
-                Ok(DeviceInfo {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    role: row.get(2)?,
-                    created_at: row.get(3)?,
-                    last_seen_at: row.get(4)?,
-                })
-            })?
+            .query_map([], device_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(devices)
     }
 
     pub fn revoke_device(&mut self, id: &str) -> AppResult<()> {
-        let changed = self.conn.execute(
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
             "UPDATE devices SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL",
             params![id, Utc::now().to_rfc3339()],
         )?;
         if changed == 0 {
             return Err(AppError::NotFound);
         }
+        tx.execute("DELETE FROM sessions WHERE device_id=?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
+}
+
+fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> AppResult<()> {
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
+        params![table, column],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        // Los nombres proceden de constantes del código, no de entrada HTTP.
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn device_from_row(row: &Row<'_>) -> rusqlite::Result<DeviceInfo> {
+    let role: String = row.get(2)?;
+    Ok(DeviceInfo {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        role: DeviceRole::parse(&role).unwrap_or(DeviceRole::Secondary),
+        created_at: row.get(3)?,
+        last_seen_at: row.get(4)?,
+    })
 }
 
 fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
@@ -693,8 +773,10 @@ mod tests {
             .unwrap();
         assert_eq!(db.user_count().unwrap(), 1);
         let challenge = db.create_pairing_challenge("http://192.168.1.2:8787").unwrap();
-        let device = db.complete_pairing(&challenge.token, "Android", "reader").unwrap();
-        assert_eq!(device.role, "reader");
+        let device = db
+            .complete_pairing(&challenge.token, "Android", DeviceRole::Secondary)
+            .unwrap();
+        assert_eq!(device.role, DeviceRole::Secondary);
         assert_eq!(db.list_devices().unwrap().len(), 1);
         assert!(user.id.len() > 0);
     }
