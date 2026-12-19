@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { get } from 'svelte/store';
 import { writable } from 'svelte/store';
-import { clearSession, getStoredUser, getToken, logout, me, saveSession } from './api';
+import { ApiError, clearSession, getStoredUser, getToken, logout, me, saveSession } from './api';
 import type { AuthResponse, User } from './types';
 
 export const user = writable<User | null>(null);
@@ -14,9 +14,13 @@ export async function restoreSession(): Promise<void> {
     user.set(stored);
     try {
       user.set(await me());
-    } catch {
-      clearSession();
-      user.set(null);
+    } catch (cause) {
+      // Sin red se conserva la sesión local y la cola offline. Solo una
+      // respuesta de autorización inequívoca debe cerrar la sesión.
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+        clearSession();
+        user.set(null);
+      }
     }
   }
   sessionReady.set(true);

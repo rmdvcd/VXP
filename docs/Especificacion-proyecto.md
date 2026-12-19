@@ -1,168 +1,111 @@
-# VXP — Especificación del proyecto
+# VXP — Especificación del proyecto MVP
 
-> **Estado:** propuesta v0.1 para revisión y aprobación.  
-> **Fecha:** 2026-12-18.  
-> **Alcance decidido:** MVP multiplataforma, sincronización únicamente por LAN y distribución local.
+> **Fecha:** 2026-12-18
+> **Alcance aprobado:** refactor completo del MVP multiplataforma, LAN y distribución local.
+> **Estado de evidencia:** código y pruebas web actualizados; builds nativos y pruebas en dispositivos pendientes de ejecución.
 
-## 1. Metadatos
+## 1. Producto y objetivos
 
-| Campo | Valor |
+VXP es un sistema portable de productos, existencias, ventas y reportes. El móvil primario mantiene SQLite autoritativo y el backend LAN; el secundario se conecta a él. Desktop administra conexiones sin incluir POS. La PWA conserva operaciones offline y no administra dispositivos.
+
+Objetivos del MVP:
+
+- Registrar y consultar productos, movimientos de stock, ventas, alertas y reportes.
+- Mantener las reglas y la FFI compartidas en Rust.
+- Emparejar Android/iOS por QR en una LAN de confianza, con tokens de un solo uso.
+- Separar la autorización del usuario de la función `primary`/`secondary` del dispositivo.
+- Permite a la PWA registrar operaciones offline y reenviarlas al recuperar conexión.
+- Entregar guía local y workflows de GitHub Actions/Appetize para Android e iOS.
+
+## 2. Roles y permisos
+
+| Rol comercial | Permisos MVP |
 |---|---|
-| Nombre del proyecto | **VXP** |
-| Versión del documento | `0.1` (propuesta basada en el cuestionario `1.0`) |
-| Fecha | `2026-12-18` |
-| Autor / solicitante | Usuario del repositorio `rmdvcd/VXP`; nombre personal por confirmar |
-| Prioridad | Por confirmar; el MVP incluye desktop, web, Android e iOS |
-| Presupuesto máximo mensual | **0 USD/mes** para infraestructura y servicios |
-| Distribución | Local; publicación en App Store/Google Play fuera del MVP |
+| `admin` | Todos los permisos comerciales y administración de usuarios/conexiones desde Desktop. |
+| `manager` | Productos, stock, ventas, reportes y exportaciones. |
+| `operator` | Consultas autorizadas, stock y ventas. |
+| `reader` | Solo lectura de recursos autorizados. |
 
-## 2. Resumen y objetivos
-
-| Pregunta | Respuesta |
+| Rol de conexión | Significado |
 |---|---|
-| Descripción | Sistema portable de ventas e inventario con una aplicación principal de escritorio, vistas web secundarias y aplicaciones nativas para Android/iOS. |
-| Problema | Centralizar productos, existencias, ventas, reportes y alertas sin depender de una base de datos en la nube. |
-| Usuarios | Pequeños negocios, comerciantes y usuarios que necesitan control local de inventario. |
-| Tipo | Mixta: escritorio + API/backend + web + aplicaciones móviles nativas. |
-| Modelo | Proyecto de código abierto; licencia definitiva por confirmar. |
+| `primary` | El dispositivo ejecuta el backend y su SQLite autoritativo. |
+| `secondary` | El dispositivo se conecta al backend del primario. |
 
-**Objetivos medibles propuestos:**
+Ningún rol de dispositivo concede permisos comerciales. El bearer de la API es una sesión de usuario; `device_token` se usa exclusivamente para vincular la conexión durante el emparejamiento/inicio de sesión.
 
-- Emparejar un dispositivo mediante QR y completar el primer acceso en menos de 5 minutos.
-- Permitir altas, ediciones y bajas de productos, movimientos de stock y registro de ventas en todas las superficies.
-- Generar reportes, alertas de stock bajo y exportaciones CSV/JSON.
-- Sincronizar dispositivos únicamente cuando compartan la misma LAN, con control de versiones y detección de conflictos.
-- Cumplir WCAG 2.2 AA en las interfaces web y nativas, con modo claro/oscuro y diseño responsive.
-- Alcanzar una cobertura mínima del 70 % en la lógica crítica y en los flujos E2E seleccionados.
+## 3. Plataformas
 
-## 3. Tipos de usuario, roles y permisos
-
-| Rol | Descripción | Permisos propuestos |
-|---|---|---|
-| Administrador | Gestiona la instalación y los usuarios. | Todos los permisos, usuarios, roles, dispositivos y configuración. |
-| Gestor | Gestiona el catálogo, existencias y ventas. | Productos, stock, ventas, reportes, alertas y exportación. |
-| Operador | Registra actividad comercial diaria. | Consultas autorizadas, ventas y movimientos de stock permitidos. |
-| Lectura | Consulta información sin modificarla. | Solo lectura de los recursos permitidos. |
-
-La autenticación será local, sin Supabase, Keycloak ni un servicio en la nube. Se propone autenticación por usuario/contraseña con hash Argon2id, sesiones con tokens aleatorios y autorización por rol. El QR se utilizará para emparejar dispositivos en LAN, no como sustituto de la autorización de cada usuario.
-
-**Accesibilidad:** contraste mínimo WCAG 2.2 AA, navegación por teclado, etiquetas accesibles, foco visible, textos alternativos y respeto por `prefers-reduced-motion`.
-
-## 4. UI, UX e IX
-
-| Aspecto | Decisión |
+| Superficie | Respuesta |
 |---|---|
-| Sistema web | SvelteKit + TypeScript + Tailwind CSS + DaisyUI/componentes accesibles. |
-| Sistema móvil | Jetpack Compose en Android y SwiftUI en iOS; la lógica compartida será Rust. |
-| Diseño mobile-first/responsive | Sí; puntos de ruptura de referencia 320, 768, 1024 y 1440 px. |
-| WCAG 2.2 AA | Sí. |
-| Modo claro/oscuro | Sí, siguiendo la preferencia del sistema y con selector manual. |
-| Idioma | Español en el MVP; la estructura podrá prepararse para i18n. |
-| Onboarding | Guía de primer uso y emparejamiento QR en la misma LAN. |
-| Retroalimentación | Notificaciones, estados de carga, esqueletos y confirmación de acciones destructivas. |
-| Barras de desplazamiento | Estilos coherentes con el tema, sin ocultar contenido ni reducir la zona táctil. |
-| Áreas seguras en móvil | El launcher y las barras del sistema no deben ocultar contenido; los colores se adaptarán al tema. |
+| Desktop Tauri | Panel nativo de gateway, usuarios, QR y revocación. Sin POS, catálogo, stock, ventas ni reportes. |
+| Móvil primario Android/iOS | `vxp-mobile-backend` + SQLite autoritativo + API LAN. |
+| Móvil secundario Android/iOS | Cliente nativo conectado al primario; sin otra base autoritativa. |
+| PWA | Shell estática instalable, caché y cola offline; sin administración de conexiones/usuarios. |
+| Backend Rust | `vxp-server` reutilizable y `vxp-mobile-backend` como adaptador UniFFI. |
+| Núcleo | `vxp-core`: reglas MVP existentes y FFI conservada. |
 
-## 5. Stack tecnológico propuesto
+No se incluyen relay, VPS, base de datos en la nube, publicación en tiendas ni sincronización por datos móviles/Internet.
 
-| Capa | Tecnología | Justificación |
+## 4. Reglas de calidad IPV dentro del MVP
+
+IPV no añade una funcionalidad comercial nueva. Aplica las reglas ya existentes:
+
+- SKU y nombre obligatorios; precio, stock, reservas y cantidades válidas; stock nunca negativo.
+- Revisiones optimistas para evitar pérdida de actualizaciones.
+- Venta atómica: valida todas las líneas y desconta existencias solo si toda la operación es válida.
+- Reportes calculados con las consultas MVP existentes desde productos activos, stock disponible y ventas del día.
+- Exportaciones CSV/JSON de productos y ventas.
+- Pruebas de dominio, FFI, API, web y clientes nativos cuando sus toolchains estén disponibles.
+
+## 5. Offline PWA
+
+La PWA guarda caché de datos MVP y una cola persistente de mutaciones compatibles. Valida contra la caché, actualiza la copia local y reenvía en orden al recuperar red. Un error de red o un conflicto de revisión detiene la cola sin perder la operación. Las altas offline se remapan al ID autoritativo cuando el backend responde, de modo que stock y ventas posteriores no reenvían el ID temporal. Cerrar sesión limpia caché, cola y remap.
+
+## 6. Seguridad
+
+- Contraseñas Argon2id y sesiones aleatorias de corta duración.
+- Tokens de emparejamiento de un solo uso y caducidad; el QR no contiene contraseñas.
+- Los tokens de dispositivo no aceptan la API comercial como bearer.
+- Las rutas de usuarios/dispositivos exigen usuario administrador y se consumen desde Desktop.
+- Revocar una conexión invalida sus sesiones asociadas.
+- LAN de confianza o TLS; no exposición pública ni relay.
+- No guardar secretos, bases SQLite o datos personales en capturas/logs.
+
+## 7. Pruebas y evidencia requerida
+
+| Nivel | Comando/herramienta | Evidencia |
 |---|---|---|
-| Núcleo compartido | Rust + UniFFI | Lógica de dominio y sincronización compilable para desktop, Android e iOS; UniFFI ofrece enlaces para Kotlin y Swift. |
-| Desktop principal | Rust + Tauri | Binario nativo portable y interfaz web integrada. |
-| Backend de escritorio | Rust + Axum | API HTTP local/LAN, autenticación, persistencia y sincronización. |
-| Interfaz web | SvelteKit + TypeScript + Tailwind/DaisyUI | Vistas ligeras para navegador y compilación estática integrable en Tauri. |
-| Base de datos | SQLite | Almacenamiento embebido, sin servicio externo ni coste mensual. |
-| Android | Kotlin + Jetpack Compose + enlaces UniFFI | UI nativa y reutilización del núcleo Rust. |
-| iOS | Swift + SwiftUI + enlaces UniFFI | UI nativa y reutilización del núcleo Rust. |
-| Sitio promocional | SvelteKit con salida estática, HTML/CSS/JS y recursos optimizados | Parallax, diagramas, imágenes y demostraciones ligeras. |
-| Alojamiento promocional | GitHub Pages o Cloudflare Pages | Opción estática gratuita; se confirmará el proveedor al desplegar. |
-| Observabilidad | Logs estructurados con `tracing` + comprobaciones de salud | Sin infraestructura de pago. |
-| IA/LLM | No aplica al MVP | No se requieren servicios de IA ni APIs de pago. |
+| Rust/FFI/API | `cargo check --workspace`, `cargo test --workspace`, `node scripts/check-api-contract.mjs` | Salidas y tests de dominio/servidor/adaptador. |
+| Web | `npm --prefix apps/web run check`, `test:coverage`, `build` | TypeScript/Svelte, cobertura mínima 70 % y build. |
+| E2E web | `npm --prefix apps/web run test:e2e` | Flujo crítico de productos, venta, reportes y descargas. |
+| Android local | Gradle, Rust/Cargo NDK, emulador o teléfono con ADB | `testDebugUnitTest`, `assembleDebug`, instalación y flujo LAN/QR. |
+| iOS local | Xcode, Rust simulator/device, XCTest | Build simulador, XCTest y, si hay dispositivo, prueba física firmada. |
+| CI | `.github/workflows/ci.yml` | Jobs web/Rust/Android/iOS en GitHub-hosted runners. |
+| Appetize | `.github/workflows/appetize.yml` | APK Android y `.app` iOS comprimido, upload manual con token de organización. |
+| Accesibilidad | axe + revisión manual | Teclado, foco, etiquetas, contraste, temas y tamaños; no se certifica solo con capturas. |
 
-Referencias de las herramientas: [Tauri](https://github.com/tauri-apps/tauri) y [UniFFI](https://github.com/mozilla/uniffi-rs).
+**Cobertura mínima web:** 70 % en las métricas configuradas; no se atribuye una cobertura global ficticia.
 
-## 6. Plataformas y compatibilidad
+## 8. Criterios de aceptación del refactor
 
-- **Desktop principal:** Windows, macOS y Linux mediante Tauri; compilaciones locales portables.
-- **Web secundaria:** navegador de escritorio y móvil conectado a la aplicación desktop por LAN. No habrá instancias secundarias independientes del desktop.
-- **Android:** compilación local con Kotlin; las versiones exactas se fijarán al configurar el proyecto.
-- **iOS:** compilación local con Swift; las versiones exactas se fijarán al configurar el proyecto.
-- **PWA:** no es un requisito del MVP; la web responsive sí lo es.
-- **Sin relay ni VPS:** no se necesitará infraestructura remota para sincronizar.
+- [x] Desktop ya no arranca el backend ni empaqueta/rutas el POS o inventario.
+- [x] El código distingue roles de usuario y `primary`/`secondary` de conexión.
+- [x] Los tokens de dispositivo ya no autentican la API comercial.
+- [x] IPV se limita a reglas MVP de productos, stock, ventas y reportes.
+- [x] La PWA no contiene administración de usuarios/dispositivos y conserva cola offline.
+- [x] Se conservan las funciones UniFFI existentes y se añade el adaptador del backend primario.
+- [x] Existen guías locales y workflows GitHub Actions/Appetize para Android e iOS.
+- [ ] `cargo check/test --workspace` ejecutado en un entorno con Rust.
+- [ ] Desktop Tauri compilado y probado sin POS.
+- [ ] Android compilado, instalado y probado en emulador/teléfono.
+- [ ] iOS compilado, XCTest y prueba en simulador/dispositivo ejecutados.
+- [ ] Subidas y sesiones Appetize de Android/iOS ejecutadas.
+- [ ] Capturas nativas nuevas y revisión manual de accesibilidad completadas.
 
-## 7. Pruebas y calidad
+## 9. Ejecución Appetize
 
-| Nivel | Herramientas propuestas | Alcance |
-|---|---|---|
-| Unitarias Rust | `cargo test` | Dominio, validaciones, stock, ventas, roles y resolución de conflictos. |
-| Integración | Rust + SQLite temporal y pruebas HTTP | Persistencia, API, autenticación y sincronización LAN. |
-| Web | Vitest + Testing Library | Componentes, formularios y estados de la interfaz. |
-| E2E web | Playwright | Inicio de sesión, productos, venta, stock, QR y sincronización crítica. |
-| Móvil | Pruebas unitarias Kotlin/Swift y pruebas de enlaces | Contrato entre Rust y las plataformas nativas y flujos principales. |
-| Accesibilidad | Verificación manual + automatización a11y en web | Contraste, teclado, foco y etiquetas. |
+El workflow manual requiere el secreto `APPETIZE_API_TOKEN` y, opcionalmente, las public keys para actualizar aplicaciones existentes. Android usa `assembleDebug` y sube `.apk`; iOS usa `iphonesimulator`, empaqueta `.app` en `.zip` y sube ese archivo, no `.ipa`. La acción oficial requiere `node24`; en runners autoalojados se exige runner `v2.327.1` o posterior.
 
-**Cobertura mínima propuesta:** 70 % en la lógica crítica; se medirá por capa y no se atribuirá una cobertura global ficticia.
+## 10. Estado actual de la ejecución
 
-## 8. Seguridad y cumplimiento
-
-- Autenticación local con contraseñas hasheadas con Argon2id y sesiones con tokens aleatorios.
-- Autorización por rol en backend; no se confiará únicamente en el cliente.
-- Emparejamiento QR de dispositivos dentro de la misma LAN, con tokens de corta duración y revocación.
-- Secretos mediante variables de entorno o almacenamiento seguro del SO; ningún secreto se incrustará en el código.
-- TLS local/autofirmado o una política explícita de red de confianza será documentada antes de exponer la API; no se desplegará en Internet.
-- SQLite con permisos de archivo y copias de seguridad locales. El cifrado avanzado en reposo queda como decisión posterior si se requieren datos sensibles.
-- No se almacenarán datos personales en servicios externos. Si se incorporan datos de clientes o empleados, se revisará el RGPD antes de su uso.
-
-## 9. Integraciones y flujos de datos
-
-No hay integraciones externas obligatorias en el MVP.
-
-**Flujo principal:**
-
-1. El desktop abre SQLite y la API local/LAN.
-2. El navegador secundario usa las vistas web de ese desktop.
-3. Android/iOS se emparejan con QR y se conectan por LAN.
-4. Las operaciones se validan en el núcleo Rust y se persisten con revisiones.
-5. La sincronización intercambia cambios versionados; los conflictos se detectan y no se sobrescriben silenciosamente.
-6. Las exportaciones se generan localmente en CSV/JSON.
-
-## 10. Criterios de aceptación
-
-- [ ] Compilan y pasan las pruebas de las capas implementadas.
-- [ ] Existe un README con ejecución local y empaquetado; el despliegue del sitio estático usa solo servicios gratuitos.
-- [ ] Existe documentación OpenAPI de la API y el README incluye las instrucciones de ejecución.
-- [ ] Se implementan productos, stock, ventas, reportes, alertas y exportación.
-- [ ] Desktop, web secundaria, Android e iOS comparten el núcleo Rust y el contrato de sincronización.
-- [ ] La sincronización funciona únicamente en LAN; no se afirma compatibilidad con datos móviles/Internet.
-- [ ] No hay credenciales hardcodeadas ni servicios de pago obligatorios.
-- [ ] Hay logs estructurados y comprobaciones de salud.
-- [ ] Se respetan WCAG 2.2 AA, temas claro/oscuro, diseño responsive y áreas seguras.
-- [ ] El sitio promocional incluye parallax, diagramas/imágenes y demostraciones reales capturadas después de ejecutar la app.
-- [ ] Existe `LICENSE` compatible con las dependencias elegidas.
-
-## 11. Contexto adicional y resoluciones
-
-- El desktop será la **única aplicación principal**; las secundarias son vistas web conectadas a ella.
-- El emparejamiento móvil por QR y toda la sincronización requieren la misma LAN.
-- La petición original de sincronización móvil por datos móviles/Internet queda **fuera de esta versión** por la decisión explícita de usar solo LAN y 0 USD/mes.
-- No se usará un relay/VPS en esta versión.
-- Las animaciones GIF reales se producirán cuando la aplicación esté ejecutable; no se presentarán maquetas como capturas reales.
-
-## 12. Verificación de coste
-
-| Recurso | Coste mensual previsto | Nota |
-|---|---:|---|
-| Rust, Tauri, SvelteKit, SQLite, UniFFI, Kotlin y Swift | 0 USD | Herramientas de código abierto; requieren SDKs locales. |
-| Alojamiento del sitio promocional | 0 USD | GitHub Pages o Cloudflare Pages, sin backend de pago. |
-| Relay/VPS/base de datos cloud | 0 USD | No se utilizan en esta versión. |
-| IA, correo, pagos o monitorización remota | 0 USD | No aplica. |
-| Logs y comprobaciones de salud | 0 USD | Locales. |
-| Distribución local | 0 USD | No incluye publicación en tiendas. |
-
-**Limitaciones de coste:** publicar en App Store/Google Play, firmar binarios o notarizar macOS puede exigir cuentas o certificados de pago. Esos cargos no están incluidos en el objetivo de 0 USD/mes y quedan fuera del MVP de distribución local.
-
-## Pendientes antes de codificar
-
-- Confirmar nombre del autor, prioridad y licencia definitiva.
-- Aprobar esta propuesta y el plan de arquitectura.
-- Confirmar la política concreta de TLS/certificados para la LAN.
+Las comprobaciones web y de contrato se ejecutan en el entorno de desarrollo cuando sus dependencias están disponibles. No se afirman builds Rust/Tauri/Android/iOS, capturas nativas, uploads Appetize ni certificación WCAG para este refactor. La evidencia histórica de PR #5 se conserva como historial, no como resultado de esta rama.

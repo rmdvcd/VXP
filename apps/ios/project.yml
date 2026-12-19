@@ -7,20 +7,53 @@ targets:
   Vxp:
     type: application
     platform: iOS
+    # Los wrappers de vxp-core y vxp-mobile-backend se compilan juntos en este
+    # módulo, como requiere UniFFI para tipos externos en Swift.
     sources:
       - path: Vxp
     info:
       CFBundleDisplayName: VXP
       CFBundleName: VXP
       UILaunchScreen: {}
+      NSCameraUsageDescription: "Permite leer el QR de emparejamiento VXP."
+      NSAppTransportSecurity:
+        NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vxp.app
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Vxp"
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Vxp"
+        # XcodeGen no pasa modulemaps personalizados a los targets de app.
+        # El nombre VxpFFI.modulemap debe indicarse explícitamente a Clang.
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Vxp/VxpFFI.modulemap"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/Rust"
+        OTHER_LDFLAGS: "-ObjC -lresolv -lpthread -ldl -lm"
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+    dependencies:
+      # vxp-mobile-backend contiene también los símbolos de vxp-core. Enlazar
+      # libvxp_core.a además produciría definiciones duplicadas.
+      - framework: Rust/libvxp_mobile_backend.a
+        embed: false
+        link: true
+  VxpTests:
+    type: unit-test
+    platform: iOS
+    sources:
+      - path: VxpTests
+    dependencies:
+      - target: Vxp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vxp.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Vxp.app/Vxp"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Vxp:
     build:
       targets:
         Vxp: all
+    test:
+      targets:
+        - VxpTests

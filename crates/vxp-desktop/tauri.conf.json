@@ -1,29 +1,26 @@
 {
-  "productName": "VXP",
+  "productName": "VXP Connections",
   "version": "0.1.0",
-  "identifier": "com.vxp.app",
+  "identifier": "com.vxp.connections",
   "build": {
-    "frontendDist": "../../apps/web/build",
-    "beforeBuildCommand": "npm --prefix ../apps/web run build",
-    "beforeDevCommand": "npm --prefix ../apps/web run dev",
-    "devUrl": "http://localhost:5173"
+    "frontendDist": "frontend"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
-        "url": "http://127.0.0.1:8787",
-        "title": "VXP · Ventas e inventario",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 360,
-        "minHeight": 640,
+        "title": "VXP · Administración de conexiones",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 560,
         "resizable": true,
         "fullscreen": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http: https:"
     }
   },
   "bundle": {
@@ -35,7 +32,6 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "resources": ["../../apps/web/build"]
+    ]
   }
 }

@@ -5,6 +5,8 @@ const apiProxy = process.env.VXP_API_PROXY || 'http://127.0.0.1:8787';
 
 export default defineConfig({
   plugins: [sveltekit()],
+  // Mantiene el contrato de configuración VXP_ para una PWA estática.
+  envPrefix: ['VITE_', 'VXP_'],
   server: {
     host: '0.0.0.0',
     allowedHosts: true,

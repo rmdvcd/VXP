@@ -1,0 +1,49 @@
+name: Build iOS VXP simulator
+description: Genera bindings, bibliotecas Rust, proyecto Xcode y .app de simulador
+runs:
+  using: composite
+  steps:
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+    - name: Add iOS simulator Rust target
+      shell: bash
+      run: rustup target add aarch64-apple-ios-sim
+    - name: Generate UniFFI bindings
+      shell: bash
+      run: bash scripts/build-mobile-rust.sh
+    - name: Build Rust simulator library
+      shell: bash
+      run: cargo build -p vxp-mobile-backend --release --target aarch64-apple-ios-sim
+    - name: Stage iOS static library
+      shell: bash
+      run: |
+        mkdir -p apps/ios/Rust
+        cp target/aarch64-apple-ios-sim/release/libvxp_mobile_backend.a apps/ios/Rust/
+    - name: Install XcodeGen if needed
+      shell: bash
+      run: |
+        if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+        xcode-select -p
+        xcodebuild -version
+    - name: Generate Xcode project
+      shell: bash
+      working-directory: apps/ios
+      run: xcodegen generate
+    - name: Build iOS simulator app
+      shell: bash
+      working-directory: apps/ios
+      run: xcodebuild -project Vxp.xcodeproj -scheme Vxp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+    - name: Run iOS unit tests
+      shell: bash
+      working-directory: apps/ios
+      run: |
+        UDID=$(xcrun simctl list devices available | grep 'iPhone .* (' | sed -n 's/.*(\([A-F0-9-]\{36\}\)).*/\1/p' | head -1)
+        test -n "$UDID"
+        xcodebuild test -project Vxp.xcodeproj -scheme Vxp -destination "platform=iOS Simulator,id=$UDID" CODE_SIGNING_ALLOWED=NO
+    - name: Package simulator app for Appetize
+      shell: bash
+      working-directory: apps/ios
+      run: |
+        APP_ZIP="$PWD/Vxp-app.zip"
+        cd build/Debug-iphonesimulator
+        zip -ry "$APP_ZIP" Vxp.app

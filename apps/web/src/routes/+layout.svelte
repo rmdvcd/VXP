@@ -3,14 +3,21 @@
   import { page } from '$app/stores';
   import AppShell from '$lib/components/AppShell.svelte';
   import { restoreSession, sessionReady } from '$lib/session';
+  import { syncPendingOperations } from '$lib/api';
   import '../app.css';
 
   let mounted = false;
-  $: isStandalone = $page.url.pathname.startsWith('/promo') || $page.url.pathname === '/acceso' || $page.url.pathname === '/pair';
+  $: isStandalone = $page.url.pathname.startsWith('/promo') || $page.url.pathname === '/acceso';
 
-  onMount(async () => {
-    await restoreSession();
-    mounted = true;
+  onMount(() => {
+    const synchronize = () => { void syncPendingOperations().catch(() => undefined); };
+    window.addEventListener('online', synchronize);
+    void (async () => {
+      await restoreSession();
+      synchronize();
+      mounted = true;
+    })();
+    return () => window.removeEventListener('online', synchronize);
   });
 </script>
 

@@ -68,27 +68,6 @@ export interface AuthResponse {
   user: User;
 }
 
-export interface PairingChallenge {
-  token: string;
-  url: string;
-  expires_at: number;
-}
-
-export interface Device {
-  id: string;
-  name: string;
-  role: Role;
-  created_at: number;
-  last_seen_at: number | null;
-}
-
-export interface DeviceCredentials {
-  id: string;
-  name: string;
-  role: Role;
-  token: string;
-}
-
 export interface SyncChanges {
   products: Product[];
   sales: Sale[];

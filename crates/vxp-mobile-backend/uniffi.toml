@@ -1,0 +1,11 @@
+[bindings.kotlin]
+package_name = "com.vxp.mobilebackend"
+# Both components are packaged in the single mobile backend library.
+cdylib_name = "vxp_mobile_backend"
+
+[bindings.swift]
+module_name = "VxpMobileBackend"
+# Header distinto, pero el mismo módulo C para los wrappers de la app.
+ffi_module_name = "VxpFFI"
+ffi_module_filename = "VxpMobileBackendFFI"
+generate_module_map = false

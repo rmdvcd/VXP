@@ -7,11 +7,8 @@ import {
   adjustStock,
   authStatus,
   clearSession,
-  createPairing,
   createProduct,
   createSale,
-  createUser,
-  completePairing,
   deleteProduct,
   getLowStock,
   getProduct,
@@ -19,18 +16,18 @@ import {
   getSummary,
   getSyncChanges,
   getToken,
-  listDevices,
   listProducts,
   listSales,
-  listUsers,
   login,
   logout,
   me,
-  revokeDevice,
+  pendingOfflineCount,
   saveSession,
   setup,
+  syncPendingOperations,
   updateProduct
 } from './api';
+import { restoreSession } from './session';
 import type { AuthResponse, ProductInput } from './types';
 
 const session: AuthResponse = {
@@ -39,19 +36,18 @@ const session: AuthResponse = {
 };
 
 const productInput: ProductInput = {
-  sku: 'A-1',
-  name: 'Producto',
-  category: 'Prueba',
-  price_cents: 1000,
-  stock_on_hand: 5,
-  low_stock_threshold: 2
+  sku: 'A-1', name: 'Producto', category: 'Prueba', price_cents: 1000,
+  stock_on_hand: 5, low_stock_threshold: 2
+};
+
+const product = {
+  id: 'product-1', sku: 'A-1', name: 'Producto', category: 'Prueba', price_cents: 1000,
+  stock_on_hand: 5, stock_reserved: 0, low_stock_threshold: 2, active: true, revision: 1,
+  updated_at: '2026-12-18T12:00:00Z'
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' }
-  });
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
 describe('API client', () => {
@@ -81,45 +77,41 @@ describe('API client', () => {
     expect(getStoredUser()).toBeNull();
   });
 
-  it('builds authenticated requests for the resource API', async () => {
+  it('keeps a stored session offline and clears it only after an authorization response', async () => {
+    saveSession(session);
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+    await restoreSession();
+    expect(getToken()).toBe(session.token);
+    expect(getStoredUser()).toEqual(session.user);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'No autorizado' }, 401));
+    await restoreSession();
+    expect(getToken()).toBeNull();
+    expect(getStoredUser()).toBeNull();
+  });
+
+  it('builds authenticated requests for the MVP resource API', async () => {
     saveSession(session);
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({})));
     const requests = [
-      () => authStatus(),
-      () => login('admin', 'clave-segura-123'),
-      () => setup('admin', 'clave-segura-123'),
-      () => me(),
-      () => listProducts(),
-      () => listProducts('café'),
-      () => getProduct('product-1'),
-      () => createProduct(productInput),
+      () => authStatus(), () => login('admin', 'clave-segura-123', 'device-connection-token'),
+      () => setup('admin', 'clave-segura-123'), () => me(), () => listProducts(),
+      () => listProducts('café'), () => getProduct('product-1'), () => createProduct(productInput),
       () => updateProduct('product-1', { ...productInput, expected_revision: 1 }),
       () => deleteProduct('product-1', 1),
       () => adjustStock('product-1', { delta: -1, reason: 'Venta', expected_revision: 1 }),
-      () => listSales(),
-      () => createSale([{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]),
-      () => getSummary(),
-      () => getLowStock(),
-      () => getSyncChanges(123),
-      () => listDevices(),
-      () => revokeDevice('device-1'),
-      () => createPairing('http://192.168.1.2:8787'),
-      () => completePairing('pair-token', 'Android', 'reader'),
-      () => listUsers(),
-      () => createUser('lector', 'clave-segura-123', 'reader'),
-      () => logout()
+      () => listSales(), () => createSale([{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]),
+      () => getSummary(), () => getLowStock(), () => getSyncChanges(123), () => logout()
     ];
-
     for (const request of requests) await request();
 
     expect(fetchMock).toHaveBeenCalledTimes(requests.length);
     const productRequest = fetchMock.mock.calls.find(([url]) => String(url).includes('search='));
     expect(productRequest?.[0]).toBe('/api/products?search=caf%C3%A9');
     expect(productRequest?.[1]?.headers.get('Authorization')).toBe('Bearer token-de-prueba');
-    const saleRequest = fetchMock.mock.calls.find(
-      ([url, options]) => url === '/api/sales' && options?.method === 'POST'
-    );
-    expect(saleRequest).toBeDefined();
+    const loginRequest = fetchMock.mock.calls.find(([url]) => url === '/api/auth/login');
+    expect(JSON.parse(String(loginRequest?.[1]?.body)).device_token).toBe('device-connection-token');
+    const saleRequest = fetchMock.mock.calls.find(([url, options]) => url === '/api/sales' && options?.method === 'POST');
     expect(JSON.parse(String(saleRequest?.[1]?.body))).toEqual({
       lines: [{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]
     });
@@ -135,10 +127,73 @@ describe('API client', () => {
     await expect(listProducts()).rejects.toMatchObject({ message: 'No autorizado', status: 401 });
 
     fetchMock.mockResolvedValueOnce(new Response('error de servidor', { status: 500 }));
-    await expect(listProducts()).rejects.toMatchObject({
-      name: 'ApiError',
-      message: 'La solicitud falló (500)',
-      status: 500
+    await expect(listProducts()).rejects.toMatchObject({ name: 'ApiError', message: 'La solicitud falló (500)', status: 500 });
+  });
+
+  it('queues an offline sale and synchronizes it without losing the queue', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    const sale = await createSale([{ product_id: product.id, quantity: 2, unit_price_cents: 1000 }]);
+    expect(sale.total_cents).toBe(2000);
+    expect(pendingOfflineCount()).toBe(1);
+    expect((await listProducts())[0].stock_on_hand).toBe(3);
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(jsonResponse(sale, 201));
+    const result = await syncPendingOperations();
+    expect(result).toMatchObject({ synced: 1, remaining: 0 });
+    expect(pendingOfflineCount()).toBe(0);
+  });
+
+  it('maps a locally created product ID when syncing a later offline sale', async () => {
+    saveSession(session);
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    const created = await createProduct(productInput);
+    await createSale([{ product_id: created.id, quantity: 1, unit_price_cents: 1000 }]);
+    expect(pendingOfflineCount()).toBe(2);
+
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((url, options) => {
+      if (url === '/api/products') {
+        return Promise.resolve(jsonResponse({ ...created, id: 'server-product-1' }, 201));
+      }
+      if (url === '/api/sales') {
+        const body = JSON.parse(String(options?.body));
+        expect(body.lines[0].product_id).toBe('server-product-1');
+        return Promise.resolve(jsonResponse({}, 201));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
     });
+    const result = await syncPendingOperations();
+    expect(result).toMatchObject({ synced: 2, remaining: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    expect((await listProducts())[0].id).toBe('server-product-1');
+  });
+
+  it('shares concurrent synchronization instead of sending an operation twice', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    await createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]);
+
+    let resolveRequest!: (response: Response) => void;
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => {
+      resolveRequest = resolve;
+    }));
+    const first = syncPendingOperations();
+    const second = syncPendingOperations();
+    expect(second).toBe(first);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveRequest(jsonResponse({}, 201));
+    await expect(first).resolves.toMatchObject({ synced: 1, remaining: 0 });
+    await second;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

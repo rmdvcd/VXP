@@ -9,12 +9,12 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use vxp_core::model::{NewProduct, Product, Role, Sale, SaleLineInput};
+use vxp_core::model::{DeviceRole, NewProduct, Product, Role, Sale, SaleLineInput};
 
 use crate::{
     auth::{
-        authenticate, create_session, hash_password, hash_token, require_role, verify_password,
-        AuthUser,
+        authenticate, authenticate_connection_admin, create_device_session, create_session,
+        hash_password, hash_token, require_role, verify_password, AuthUser,
     },
     db::{DeviceInfo, PairingChallenge, Summary, UserRecord},
     error::{AppError, AppResult},
@@ -25,6 +25,8 @@ use crate::{
 struct CredentialsRequest {
     username: String,
     password: String,
+    /// Token de conexión emitido por el emparejamiento; no es el bearer comercial.
+    device_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,8 +89,8 @@ struct PairingChallengeRequest {
 struct PairingCompleteRequest {
     token: String,
     name: String,
-    #[serde(default = "default_reader_role")]
-    role: String,
+    #[serde(default = "default_device_role")]
+    role: DeviceRole,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,7 +117,7 @@ struct AuthResponse {
 struct DeviceCredentialsResponse {
     id: String,
     name: String,
-    role: Role,
+    role: DeviceRole,
     token: String,
 }
 
@@ -173,9 +175,19 @@ async fn setup(
     if db.user_count()? != 0 {
         return Err(AppError::Conflict("Ya existe una instalación configurada".into()));
     }
+    let device_id = match request.device_token.as_deref() {
+        Some(device_token) => Some(
+            db.device_id_for_token(device_token)?
+                .ok_or(AppError::Unauthorized)?,
+        ),
+        None => None,
+    };
     let password_hash = hash_password(&request.password)?;
     let user = db.create_user(&request.username, password_hash, "admin")?;
-    let token = create_session(&mut *db, &user.id)?;
+    let token = match device_id {
+        Some(device_id) => create_device_session(&mut *db, &user.id, &device_id)?,
+        None => create_session(&mut *db, &user.id)?,
+    };
     Ok((
         StatusCode::CREATED,
         Json(AuthResponse {
@@ -196,7 +208,15 @@ async fn login(
     if !verify_password(&request.password, &user.password_hash) {
         return Err(AppError::Unauthorized);
     }
-    let token = create_session(&mut *db, &user.id)?;
+    let token = match request.device_token.as_deref() {
+        Some(device_token) => {
+            let device_id = db
+                .device_id_for_token(device_token)?
+                .ok_or(AppError::Unauthorized)?;
+            create_device_session(&mut *db, &user.id, &device_id)?
+        }
+        None => create_session(&mut *db, &user.id)?,
+    };
     Ok(Json(AuthResponse {
         token,
         user: user_response(user)?,
@@ -434,8 +454,7 @@ async fn pairing_challenge(
     Json(request): Json<PairingChallengeRequest>,
 ) -> AppResult<Json<PairingChallenge>> {
     let mut db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
     let base_url = request
         .base_url
         .or_else(|| std::env::var("VXP_PUBLIC_URL").ok())
@@ -454,11 +473,11 @@ async fn complete_pairing(
     Json(request): Json<PairingCompleteRequest>,
 ) -> AppResult<Json<DeviceCredentialsResponse>> {
     let mut db = state.db()?;
-    let credentials = db.complete_pairing(&request.token, &request.name, &request.role)?;
+    let credentials = db.complete_pairing(&request.token, &request.name, request.role)?;
     Ok(Json(DeviceCredentialsResponse {
         id: credentials.id,
         name: credentials.name,
-        role: parse_role(&credentials.role)?,
+        role: credentials.role,
         token: credentials.token,
     }))
 }
@@ -468,8 +487,7 @@ async fn list_devices(
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<DeviceInfo>>> {
     let db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
     db.list_devices().map(Json)
 }
 
@@ -478,8 +496,7 @@ async fn list_users(
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<UserResponse>>> {
     let db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
     db.list_users()?
         .into_iter()
         .map(user_response)
@@ -493,8 +510,7 @@ async fn create_user(
     Json(request): Json<UserRequest>,
 ) -> AppResult<(StatusCode, Json<UserResponse>)> {
     let mut db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
     let password_hash = hash_password(&request.password)?;
     let created = db.create_user(&request.username, password_hash, &request.role)?;
     Ok((StatusCode::CREATED, Json(user_response(created)?)))
@@ -506,8 +522,7 @@ async fn revoke_device(
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
     let mut db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
     db.revoke_device(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -551,8 +566,8 @@ fn parse_role(value: &str) -> AppResult<Role> {
     }
 }
 
-fn default_reader_role() -> String {
-    "reader".to_owned()
+fn default_device_role() -> DeviceRole {
+    DeviceRole::Secondary
 }
 
 fn csv_cell(value: &str) -> String {

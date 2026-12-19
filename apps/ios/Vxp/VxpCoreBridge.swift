@@ -1,5 +1,4 @@
 import Foundation
-import VxpCore
 
 enum VxpCoreBridge {
     static func availableStock(onHand: Int64, reserved: Int64) -> Int64 {

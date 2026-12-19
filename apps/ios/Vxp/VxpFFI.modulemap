@@ -1,0 +1,4 @@
+module VxpFFI {
+    header "VxpFFI.h"
+    export *
+}

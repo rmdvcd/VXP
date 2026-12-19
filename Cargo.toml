@@ -2,6 +2,7 @@
 members = [
     "crates/vxp-core",
     "crates/vxp-server",
+    "crates/vxp-mobile-backend",
     "crates/vxp-desktop",
 ]
 resolver = "2"

@@ -9,10 +9,18 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use axum::Router;
+use axum::{
+    http::{header, Method},
+    Router,
+};
 use db::Database;
 use error::{AppError, AppResult};
+use tower_http::cors::{Any, CorsLayer};
+
+#[cfg(feature = "static-web")]
 use tower_http::services::{ServeDir, ServeFile};
+#[cfg(feature = "tls")]
+use axum_server::tls_rustls::RustlsConfig;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -33,19 +41,38 @@ impl AppState {
     }
 }
 
+/// Router HTTP compartido por el servidor de escritorio y por el backend que
+/// se ejecuta en el móvil primario. Sin `static-web` solo expone la API.
 pub fn app(state: AppState) -> Router {
-    let web_dist = std::env::var("VXP_WEB_DIST").unwrap_or_else(|_| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/web/build")
-            .to_string_lossy()
-            .into_owned()
-    });
-    let index = PathBuf::from(&web_dist).join("index.html");
-    Router::new()
-        .merge(handlers::router(state))
-        .fallback_service(
+    let application = handlers::router(state).layer(
+        CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]),
+    );
+    #[cfg(feature = "static-web")]
+    {
+        let web_dist = std::env::var("VXP_WEB_DIST").unwrap_or_else(|_| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/web/build")
+                .to_string_lossy()
+                .into_owned()
+        });
+        let index = PathBuf::from(&web_dist).join("index.html");
+        application.fallback_service(
             ServeDir::new(web_dist).not_found_service(ServeFile::new(index)),
         )
+    }
+    #[cfg(not(feature = "static-web"))]
+    {
+        application
+    }
 }
 
 pub async fn run_from_env() -> AppResult<()> {
@@ -70,28 +97,41 @@ pub async fn run_from_env() -> AppResult<()> {
 
     let certificate = std::env::var("VXP_TLS_CERT").ok();
     let key = std::env::var("VXP_TLS_KEY").ok();
+
+    #[cfg(feature = "tls")]
     match (certificate, key) {
         (Some(certificate), Some(key)) => {
-            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(certificate, key)
+            let config = RustlsConfig::from_pem_file(certificate, key)
                 .await
                 .map_err(|error| AppError::Internal(error.to_string()))?;
-            axum_server::bind_rustls(address, config)
+            return axum_server::bind_rustls(address, config)
                 .serve(application.into_make_service())
                 .await
-                .map_err(|error| AppError::Internal(error.to_string()))?;
+                .map_err(|error| AppError::Internal(error.to_string()));
         }
-        (None, None) => {
-            let listener = tokio::net::TcpListener::bind(address).await?;
-            axum::serve(listener, application)
-                .await
-                .map_err(|error| AppError::Internal(error.to_string()))?;
-        }
+        (None, None) => {}
         _ => {
             return Err(AppError::Validation(
                 "VXP_TLS_CERT y VXP_TLS_KEY deben configurarse juntos".into(),
             ));
         }
     }
+
+    #[cfg(not(feature = "tls"))]
+    if certificate.is_some() || key.is_some() {
+        return Err(AppError::Validation(
+            "Esta compilación no incluye TLS; activa la feature tls".into(),
+        ));
+    }
+
+    serve_plain(address, application).await
+}
+
+async fn serve_plain(address: SocketAddr, application: Router) -> AppResult<()> {
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    axum::serve(listener, application)
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?;
     Ok(())
 }
 
