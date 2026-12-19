@@ -4,7 +4,7 @@ Sistema portable de ventas e inventario, con escritorio Rust como aplicación pr
 
 ## Estado de la implementación
 
-> **MVP parcial:** el repositorio contiene un scaffold funcional de la vista web y una API de demostración en memoria. El núcleo Rust, el servidor Axum/SQLite y el desktop Tauri están escritos como código fuente, pero todavía no se han compilado ni ejecutado porque el entorno no dispone de toolchain Rust ni SDKs nativos. Android e iOS son scaffolds Kotlin/Swift con facadas UniFFI; faltan los bindings y las bibliotecas generadas.
+> **MVP parcial:** el repositorio contiene la vista web y una API de demostración en memoria, además del núcleo Rust, el servidor Axum/SQLite y el desktop Tauri como código fuente. La base registra evidencia de compilación y ejecución de desktop y Android en `AGENTE.md` y `capturas/README.md`. Android incluye bindings y librerías en el árbol; iOS conserva sus scaffolds Swift/UniFFI y sigue pendiente de compilación y tests para dispositivo o simulador.
 
 La sincronización del MVP está limitada a **LAN**. No se incluye relay/VPS ni se afirma soporte para sincronización por datos móviles/Internet.
 
@@ -47,7 +47,7 @@ Playwright usa el Chromium instalado habitualmente. En entornos sin descarga de 
 - Comprobación de rutas entre Axum y OpenAPI: `make api-check`.
 - Exportaciones: `/api/export/products.csv`, `/api/export/sales.csv`, `/api/export/products.json` y `/api/export/sales.json`.
 
-## Compilación nativa pendiente
+## Compilación y evidencia nativa
 
 Con Rust, Cargo y los SDK correspondientes instalados:
 
@@ -57,7 +57,7 @@ make rust-test
 make mobile-bindings
 ```
 
-Todavía deben completarse las compilaciones de Tauri, Android e iOS, las pruebas de integración HTTP/SQLite y la generación de bindings UniFFI. Los GIF promocionales reales se capturarán únicamente después de ejecutar la aplicación; las imágenes actuales no se presentan como demostraciones reales.
+La base documenta builds del workspace Rust, Tauri (MSI/NSIS) y Android debug APK, además de capturas y GIF reales de desktop y Android. Las evidencias y sus límites están registrados en `AGENTE.md` y `capturas/README.md`; esta PR no ejecuta esos builds nativos. iOS sigue pendiente de compilación y de tests mediante GitHub Actions/Appetize. Los GIF se capturan únicamente después de ejecutar la aplicación y no se presentan como demostraciones simuladas.
 
 ## Documentación
 

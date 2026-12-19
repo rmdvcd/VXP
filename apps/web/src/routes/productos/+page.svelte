@@ -104,8 +104,8 @@
 </div>
 
 {#if error && !showForm && !stockProduct}<p class="form-error" role="alert">{error}</p>{/if}
-<section class="card">
-  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} placeholder="Buscar por nombre, SKU o categoría" aria-label="Buscar productos" /></div><span class="badge badge-primary">{filtered.length} resultados</span></div>
+<section class="vxp-card">
+  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} placeholder="Buscar productos" aria-label="Buscar por nombre, SKU o categoría" /></div><span class="badge badge-primary">{filtered.length} resultados</span></div>
   {#if loading}
     <div class="vxp-stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
   {:else if filtered.length}

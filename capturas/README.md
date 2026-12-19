@@ -4,29 +4,34 @@ Este directorio se reserva para la ejecución descrita en [`../AGENTE.md`](../AG
 
 ## Índice
 
-Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. La ejecución web y de escritorio no reportó errores de página (`pageErrors=[]`); esto no equivale a una auditoría completa de pruebas o accesibilidad.
+Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. La ejecución web y de escritorio registrada no reportó errores de página (`pageErrors=[]`). Las ocho capturas web numéricas se regeneraron el 2026-12-19 con `fullPage: true`; las demás imágenes conservan su evidencia original. Esto no equivale a una auditoría completa de pruebas, una certificación de accesibilidad o evidencia de tests iOS.
 
 ### Web (`capturas/web/`)
 
-| Archivo | Descripción |
-|---|---|
-| [01-acceso.png](web/01-acceso.png) | Acceso/configuración inicial de la demo. |
-| [02-resumen.png](web/02-resumen.png) | Resumen desktop, 1280 × 800. |
-| [03-productos.png](web/03-productos.png) | Catálogo y existencias. |
-| [04-ventas.png](web/04-ventas.png) | Formulario de venta. |
-| [05-reportes.png](web/05-reportes.png) | Reportes e indicadores. |
-| [06-promocion.png](web/06-promocion.png) | Sitio promocional web. |
-| [07-movil-claro.png](web/07-movil-claro.png) | Resumen móvil, 390 × 844, tema claro. |
-| [08-movil-oscuro.png](web/08-movil-oscuro.png) | Resumen móvil, 390 × 844, tema oscuro. |
-| [20261217-234600_resumen-claro.png](web/20261217-234600_resumen-claro.png) | Resumen claro generado en la captura real del flujo de pruebas. |
-| [20261217-234600_productos.png](web/20261217-234600_productos.png) | Catálogo con producto de prueba, existencias y acciones. |
-| [20261217-234600_ventas.png](web/20261217-234600_ventas.png) | Formulario de venta con producto seleccionado. |
-| [20261217-234600_reportes.png](web/20261217-234600_reportes.png) | Reportes con producto en stock bajo. |
-| [20261217-234600_ajustes-oscuro.png](web/20261217-234600_ajustes-oscuro.png) | Ajustes en tema oscuro. |
-| [20261217-234600_resumen-oscuro.png](web/20261217-234600_resumen-oscuro.png) | Resumen en tema oscuro. |
-| [20261217-234600_movil-claro.png](web/20261217-234600_movil-claro.png) | Resumen móvil claro. |
-| [20261217-234600_movil-oscuro.png](web/20261217-234600_movil-oscuro.png) | Resumen móvil oscuro. |
-| [20261217-234600_promo.png](web/20261217-234600_promo.png) | Sitio promocional. |
+| Archivo | Descripción | Dimensión real |
+|---|---|---:|
+| [01-acceso.png](web/01-acceso.png) | Acceso/configuración inicial de la demo. | 1280 × 800 |
+| [02-resumen.png](web/02-resumen.png) | Resumen desktop con identificadores completos y valor de inventario. | 1280 × 829 |
+| [03-productos.png](web/03-productos.png) | Catálogo, existencias y buscador. | 1280 × 800 |
+| [04-ventas.png](web/04-ventas.png) | Formulario de venta y tres ventas en el historial. | 1280 × 800 |
+| [05-reportes.png](web/05-reportes.png) | Reportes, indicadores y gráfica sin solapamiento de textos. | 1280 × 822 |
+| [06-promocion.png](web/06-promocion.png) | Sitio promocional con estado nativo distinguido: desktop/Android con evidencia; iOS pendiente. | 1280 × 3029 |
+| [07-movil-claro.png](web/07-movil-claro.png) | Resumen móvil, tema claro. | 390 × 1625 |
+| [08-movil-oscuro.png](web/08-movil-oscuro.png) | Resumen móvil, tema oscuro. | 390 × 1625 |
+| [20261217-234600_resumen-claro.png](web/20261217-234600_resumen-claro.png) | Resumen claro generado en la captura real del flujo de pruebas. | 1280 × 800 |
+| [20261217-234600_productos.png](web/20261217-234600_productos.png) | Catálogo con producto de prueba, existencias y acciones. | 1280 × 800 |
+| [20261217-234600_ventas.png](web/20261217-234600_ventas.png) | Formulario de venta con producto seleccionado. | 1280 × 800 |
+| [20261217-234600_reportes.png](web/20261217-234600_reportes.png) | Reportes con producto en stock bajo. | 1280 × 800 |
+| [20261217-234600_ajustes-oscuro.png](web/20261217-234600_ajustes-oscuro.png) | Ajustes en tema oscuro. | 1280 × 800 |
+| [20261217-234600_resumen-oscuro.png](web/20261217-234600_resumen-oscuro.png) | Resumen en tema oscuro. | 1280 × 800 |
+| [20261217-234600_movil-claro.png](web/20261217-234600_movil-claro.png) | Resumen móvil claro. | 780 × 1688 |
+| [20261217-234600_movil-oscuro.png](web/20261217-234600_movil-oscuro.png) | Resumen móvil oscuro. | 780 × 1688 |
+| [20261217-234600_promo.png](web/20261217-234600_promo.png) | Sitio promocional. | 1280 × 800 |
+| [20261219-resumen-stock-bajo.png](web/20261219-resumen-stock-bajo.png) | Resumen con stock bajo y nombre/SKU separados. | 1280 × 800 |
+
+**Viewport de referencia de las capturas numéricas regeneradas:** desktop 1280 × 800 y móvil 390 × 844. Las imágenes se capturaron con `fullPage: true`, por eso su altura puede superar el viewport.
+
+**Correcciones verificadas visualmente:** identificadores de venta completos, SKU separado del nombre, tarjetas sin superposición, gráfica sin textos pegados, buscador legible y marca vectorial actualizada. No se afirma cumplimiento WCAG 2.2 AA solo por estas capturas.
 
 ### Android (`capturas/android/`)
 
@@ -78,15 +83,19 @@ Capturas reales generadas el 2026-12-18 y 2026-12-19 en el entorno del agente. L
 | [20261219-gif-desktop-result.json](registros/20261219-gif-desktop-result.json) | Metadatos de los frames del GIF de escritorio. |
 | [20261219-android-lan.txt](registros/20261219-android-lan.txt) | Evidencia de la conexión Android por LAN (sin token). |
 | [20261219-wcag-axe.json](registros/20261219-wcag-axe.json) | Auditoría WCAG 2.2 AA con axe-core: 0 violaciones en 16 vistas/temas/tamaños. |
+| [20261219-e2e-auth-race.txt](registros/20261219-e2e-auth-race.txt) | Fallo inicial E2E por carrera de autenticación, corrección y ejecución final 1/1; registro sanitizado. |
 
 ## Pendientes
 
-- iOS mediante GitHub Actions y Appetize: no hay proyecto Xcode generado, bindings UniFFI ni bibliotecas nativas; además no hay un workflow de GitHub Actions configurado.
+- iOS mediante GitHub Actions: no hay workflow de GitHub Actions ni evidencia de tests iOS. Los archivos Swift/UniFFI de la base no equivalen a una compilación iOS.
 - Appetize: no está disponible como conector en esta sesión; no se simulará una ejecución.
-- Accesibilidad: auditoría WCAG 2.2 AA automatizada completada con 0 violaciones en 16 vistas/temas/tamaños (`capturas/registros/20261219-wcag-axe.json`). Puede quedar una revisión manual adicional si se desea.
-- Visual: corregida la separación entre nombre y SKU y el solapamiento de tarjetas causado por daisyUI `.stack` en la web; los bundles Tauri se recompilaron con la corrección.
+- Accesibilidad: la auditoría WCAG 2.2 AA automatizada registrada completó con 0 violaciones en 16 vistas/temas/tamaños (`capturas/registros/20261219-wcag-axe.json`); queda una revisión manual adicional de teclado, foco, etiquetas y contraste.
+- Visual: la base corrigió la separación entre nombre y SKU y el solapamiento de tarjetas causado por daisyUI `.stack`; su rebuild Tauri está registrado. Esta PR no regenera los bundles nativos.
+- Capturas Android/desktop: las imágenes incluidas son evidencia de la base y no las regenera esta PR.
 - La app Android es un scaffold de conexión/listado; no implementa CRUD, ventas, QR ni sincronización completa.
 
 ## Convenciones
 
 No guardes contraseñas, tokens, bases de datos ni datos personales. Los archivos temporales y en bruto quedan en `.tmp/`, que está ignorado; solo se conservan los artefactos finales necesarios y optimizados.
+
+Se conservan los nombres numéricos existentes para mantener estables los enlaces del índice. Las nuevas capturas deben usar fecha y descripción o documentarse como excepción en este archivo.

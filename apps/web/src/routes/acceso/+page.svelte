@@ -42,7 +42,7 @@
 
 <main class="auth-page">
   <section class="auth-visual" aria-label="Presentación de VXP">
-    <a class="brand" href="/promo"><span class="brand-mark">V</span><span><strong>VXP</strong><small>Ventas e inventario</small></span></a>
+    <a class="brand" href="/promo"><span class="brand-mark"><img src="/favicon.svg" alt="" /></span><span><strong>VXP</strong><small>Ventas e inventario</small></span></a>
     <div>
       <p class="eyebrow" style="color:#a4d5f2">Tu negocio, bajo control</p>
       <h1>Simplicidad para vender. Claridad para crecer.</h1>

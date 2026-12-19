@@ -42,23 +42,23 @@
 </div>
 
 {#if error}
-  <div class="state-card card"><span class="state-icon">!</span><h2>No pudimos cargar el resumen</h2><p>{error}</p><button class="button button-primary" type="button" on:click={load}>Reintentar</button></div>
+  <div class="state-card vxp-card"><span class="state-icon">!</span><h2>No pudimos cargar el resumen</h2><p>{error}</p><button class="button button-primary" type="button" on:click={load}>Reintentar</button></div>
 {:else if loading}
-  <div class="stats-grid">{#each Array(4) as _}<div class="card stat-card"><span class="skeleton"></span><span class="skeleton" style="width:60%;margin-top:1rem"></span></div>{/each}</div>
+  <div class="stats-grid">{#each Array(4) as _}<div class="vxp-card stat-card"><span class="skeleton"></span><span class="skeleton" style="width:60%;margin-top:1rem"></span></div>{/each}</div>
 {:else if summary}
   <section class="stats-grid" aria-label="Indicadores principales">
-    <article class="card stat-card"><span class="stat-label"><Icon name="box" size={17} />Productos activos</span><strong class="stat-value">{summary.products}</strong><span class="stat-note">Catálogo disponible</span></article>
-    <article class="card stat-card"><span class="stat-label"><Icon name="cart" size={17} />Ventas de hoy</span><strong class="stat-value">{summary.sales_today}</strong><span class="stat-note">Operaciones registradas</span></article>
-    <article class="card stat-card"><span class="stat-label"><Icon name="chart" size={17} />Ingresos de hoy</span><strong class="stat-value">{formatMoney(summary.revenue_today_cents)}</strong><span class="stat-note">Total de ventas</span></article>
-    <article class="card stat-card"><span class="stat-label"><Icon name="box" size={17} />Alertas de stock</span><strong class="stat-value">{summary.low_stock}</strong><span class="stat-note">{summary.low_stock ? 'Requieren atención' : 'Todo bajo control'}</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label"><Icon name="box" size={17} />Productos activos</span><strong class="stat-value">{summary.products}</strong><span class="stat-note">Catálogo disponible</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label"><Icon name="cart" size={17} />Ventas de hoy</span><strong class="stat-value">{summary.sales_today}</strong><span class="stat-note">Operaciones registradas</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label"><Icon name="chart" size={17} />Ingresos de hoy</span><strong class="stat-value">{formatMoney(summary.revenue_today_cents)}</strong><span class="stat-note">Total de ventas</span></article>
+    <article class="vxp-card stat-card"><span class="stat-label"><Icon name="box" size={17} />Alertas de stock</span><strong class="stat-value">{summary.low_stock}</strong><span class="stat-note">{summary.low_stock ? 'Requieren atención' : 'Todo bajo control'}</span></article>
   </section>
 
   <div class="dashboard-grid">
-    <section class="card">
+    <section class="vxp-card">
       <div class="section-header"><div><p class="eyebrow">Actividad</p><h2>Ventas recientes</h2></div><a href="/ventas">Ver todas <Icon name="arrow" size={15} /></a></div>
       {#if recentSales.length}
         <div class="table-wrap"><table><thead><tr><th>Venta</th><th>Fecha</th><th>Líneas</th><th>Total</th></tr></thead><tbody>
-          {#each recentSales as sale (sale.id)}<tr><td data-label="Venta"><strong>#{sale.id.slice(0, 8)}</strong><small>{sale.id}</small></td><td data-label="Fecha">{formatDate(sale.created_at)}</td><td data-label="Líneas">{sale.lines.length}</td><td data-label="Total"><strong>{formatMoney(sale.total_cents)}</strong></td></tr>{/each}
+          {#each recentSales as sale (sale.id)}<tr><td data-label="Venta"><strong class="sale-id" title={sale.id}>#{sale.id}</strong></td><td data-label="Fecha">{formatDate(sale.created_at)}</td><td data-label="Líneas">{sale.lines.length}</td><td data-label="Total"><strong>{formatMoney(sale.total_cents)}</strong></td></tr>{/each}
         </tbody></table></div>
       {:else}
         <div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Aún no hay ventas</h3><p>Registra la primera venta para ver aquí el movimiento de tu negocio.</p><a class="button button-primary" href="/ventas">Registrar venta</a></div>
@@ -66,7 +66,7 @@
     </section>
 
     <div class="vxp-stack">
-      <section class="card">
+      <section class="vxp-card">
         <div class="section-header"><div><p class="eyebrow">Inventario</p><h2>Stock que necesita atención</h2></div><a href="/productos">Ver productos</a></div>
         {#if lowStock.length}
           <div class="vxp-stack" style="gap:.75rem">{#each lowStock as product (product.id)}<a class="row-between" href="/productos" style="color:inherit"><span class="product-line"><strong>{product.name}</strong><small class="muted">{product.sku}</small></span><span class="badge badge-warning">{availableStock(product)} uds.</span></a>{/each}</div>
@@ -74,7 +74,7 @@
           <div class="empty-state" style="padding:1rem 0"><span class="state-icon" style="margin-bottom:.5rem"><Icon name="box" /></span><h3>Sin alertas</h3><p class="small">Todos los productos tienen existencias suficientes.</p></div>
         {/if}
       </section>
-      <section class="card card-flat" style="background:var(--primary-soft)"><p class="eyebrow">Valor del inventario</p><strong style="font-size:1.65rem">{formatMoney(summary.inventory_value_cents)}</strong><p class="small" style="margin:.4rem 0 0">Calculado con precio y existencias actuales.</p></section>
+      <section class="vxp-card vxp-card-flat" style="background:var(--primary-soft)"><p class="eyebrow">Valor del inventario</p><strong style="font-size:1.65rem">{formatMoney(summary.inventory_value_cents)}</strong><p class="small" style="margin:.4rem 0 0">Calculado con precio y existencias actuales.</p></section>
     </div>
   </div>
 {/if}

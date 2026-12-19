@@ -19,4 +19,4 @@
 
 Usar el mismo SVG como fuente para web, desktop, Android e iOS. No cambiar la geometría ni añadir letras, gradientes, sombras o elementos decorativos al icono. Generar los tamaños y máscaras específicos de cada plataforma a partir de este archivo, sin alterar el diseño maestro.
 
-El favicon de la web ya usa esta versión. Las exportaciones específicas de iconos adaptativos de Android, App Icon de iOS y paquetes de Tauri quedan como tareas de integración nativa cuando esos proyectos estén listos para compilar.
+El favicon y la marca visible de la web usan esta versión. Las exportaciones específicas de iconos adaptativos de Android, App Icon de iOS y paquetes de Tauri quedan como tareas de integración nativa cuando esos proyectos estén listos para compilar.
