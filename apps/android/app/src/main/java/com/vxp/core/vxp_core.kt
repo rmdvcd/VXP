@@ -374,7 +374,7 @@ private fun findLibraryName(componentName: String): String {
     if (libOverride != null) {
         return libOverride
     }
-    return "vxp_core"
+    return "vxp_mobile_backend"
 }
 
 private inline fun <reified Lib : Library> loadIndirect(

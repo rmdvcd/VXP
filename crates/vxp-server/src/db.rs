@@ -509,7 +509,7 @@ impl Database {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),
             role,
-            token: device_token,
+            token: device_token.clone(),
         };
         tx.execute(
             "INSERT INTO devices (id, name, token_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
