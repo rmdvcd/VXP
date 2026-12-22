@@ -79,11 +79,13 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 - [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [ ] `Cargo.lock` regenerado con Cargo para incluir `vxp-desktop` y metadatos del workspace verificados.
-- [ ] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE.
-- [ ] EXE portable compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos.
+- [x] `Cargo.lock` regenerado con Cargo para incluir `vxp-desktop` y metadatos del workspace verificados.
+- [x] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE en CI general y Windows.
+- [x] EXE portable compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza.
 
 ## 9. Ejecución y evidencia
 
 Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
+
+Validación actual de este cambio: CI general `50955130236` y Desktop Windows `50955130333`, ambos exitosos. El smoke test registró subsystem GUI `2`, UI y health correctos en ambas instancias y lectura del producto `DESKTOP-1` desde la secundaria.
