@@ -53,8 +53,7 @@ fn generate_web_assets() {
     generated.push_str("];\n");
 
     let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    fs::write(output.join("web_assets.rs"), generated)
-        .expect("No se pudo generar web_assets.rs");
+    fs::write(output.join("web_assets.rs"), generated).expect("No se pudo generar web_assets.rs");
     println!("cargo:rerun-if-changed=../../apps/web/build");
 }
 

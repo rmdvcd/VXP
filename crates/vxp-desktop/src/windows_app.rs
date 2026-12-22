@@ -63,11 +63,7 @@ impl Default for DesktopConfig {
     }
 }
 
-fn argument_value(
-    arguments: &[String],
-    index: &mut usize,
-    name: &str,
-) -> Result<String, String> {
+fn argument_value(arguments: &[String], index: &mut usize, name: &str) -> Result<String, String> {
     *index += 1;
     arguments
         .get(*index)
@@ -103,14 +99,10 @@ impl DesktopConfig {
                 "--secondary" => role = Some(Role::Secondary),
                 "--role" => {
                     role = Some(Role::parse(&argument_value(
-                        &arguments,
-                        &mut index,
-                        "--role",
+                        &arguments, &mut index, "--role",
                     )?)?)
                 }
-                "--listen" => {
-                    listen = Some(argument_value(&arguments, &mut index, "--listen")?)
-                }
+                "--listen" => listen = Some(argument_value(&arguments, &mut index, "--listen")?),
                 "--server-url" => {
                     server_url = Some(argument_value(&arguments, &mut index, "--server-url")?)
                 }
@@ -232,10 +224,7 @@ fn text_response(status: StatusCode, message: impl Into<String>) -> Response {
 }
 
 fn asset_named(name: &str) -> Option<(&'static str, &'static [u8])> {
-    WEB_ASSETS
-        .iter()
-        .find(|entry| entry.0 == name)
-        .copied()
+    WEB_ASSETS.iter().find(|entry| entry.0 == name).copied()
 }
 
 fn web_response(path: &str) -> Response {
@@ -313,8 +302,8 @@ async fn proxy_request(
             )
         }
     };
-    let status = StatusCode::from_u16(response.status().as_u16())
-        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let status =
+        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -389,8 +378,8 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
             let data_dir = config.data_dir.unwrap_or_else(default_data_dir);
             let database = Database::open(&data_dir.join("vxp.db"))
                 .map_err(|error| format!("No se pudo abrir SQLite: {error}"))?;
-            let application = vxp_server::handlers::router(AppState::new(database))
-                .fallback(get(embedded_web));
+            let application =
+                vxp_server::handlers::router(AppState::new(database)).fallback(get(embedded_web));
             Ok(spawn_server(
                 listener,
                 application,
@@ -399,9 +388,9 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
             ))
         }
         Role::Secondary => {
-            let base_url = config
-                .server_url
-                .ok_or_else(|| "La instancia secundaria necesita una URL del primario".to_owned())?;
+            let base_url = config.server_url.ok_or_else(|| {
+                "La instancia secundaria necesita una URL del primario".to_owned()
+            })?;
             let base_url = normalize_server_url(&base_url)?;
             let client = reqwest::Client::builder()
                 .build()
@@ -441,17 +430,13 @@ async fn desktop_start(
 }
 
 fn build_setup_window(app: &tauri::AppHandle) -> Result<(), String> {
-    tauri::WebviewWindowBuilder::new(
-        app,
-        "main",
-        tauri::WebviewUrl::App("index.html".into()),
-    )
-    .title("VXP Portable")
-    .inner_size(720.0, 560.0)
-    .min_inner_size(520.0, 480.0)
-    .build()
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title("VXP Portable")
+        .inner_size(720.0, 560.0)
+        .min_inner_size(520.0, 480.0)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn build_external_window(
@@ -587,10 +572,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let data_dir = std::env::temp_dir().join(format!(
-            "vxp-desktop-test-{}-{unique}",
-            std::process::id()
-        ));
+        let data_dir =
+            std::env::temp_dir().join(format!("vxp-desktop-test-{}-{unique}", std::process::id()));
         let primary = start_server(DesktopConfig {
             data_dir: Some(data_dir.clone()),
             ..DesktopConfig::default()
