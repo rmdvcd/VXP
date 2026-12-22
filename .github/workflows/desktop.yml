@@ -40,16 +40,16 @@ jobs:
           set -o pipefail
           mkdir -p artifacts
           cargo check --workspace --locked 2>&1 | tee artifacts/cargo-check.log
-      - name: Test Rust workspace and desktop integration
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --workspace --locked 2>&1 | tee artifacts/cargo-test.log
       - name: Clippy Rust workspace
         shell: bash
         run: |
           set -o pipefail
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee artifacts/cargo-clippy.log
+      - name: Test Rust workspace and desktop integration
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee artifacts/cargo-test.log
       - name: Publish Rust diagnostics as annotations
         if: always()
         run: node scripts/publish-diagnostics.mjs

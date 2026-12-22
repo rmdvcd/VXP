@@ -235,7 +235,7 @@ fn asset_named(name: &str) -> Option<(&'static str, &'static [u8])> {
     WEB_ASSETS
         .iter()
         .find(|entry| entry.0 == name)
-        .map(|entry| *entry)
+        .copied()
 }
 
 fn web_response(path: &str) -> Response {
