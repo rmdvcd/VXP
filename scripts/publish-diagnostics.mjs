@@ -5,10 +5,10 @@ const escapeCommand = (value) => value
   .replaceAll('\r', '%0D')
   .replaceAll('\n', '%0A');
 
-function publish(level, title, path, { tail = false, chunkSize = 12_000 } = {}) {
+function publish(level, title, path, { tail = false, chunkSize = 3_500 } = {}) {
   if (!fs.existsSync(path)) return;
   let text = fs.readFileSync(path, 'utf8');
-  if (tail && text.length > chunkSize * 2) text = text.slice(-chunkSize * 2);
+  if (tail && text.length > 12_000) text = text.slice(-12_000);
   const characters = Array.from(text);
   const chunks = [];
   for (let index = 0; index < characters.length; index += chunkSize) {
