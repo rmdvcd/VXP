@@ -1,0 +1,25 @@
+[package]
+name = "vxp-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+# La aplicación real solo se compila para Windows. Esto evita que las
+# comprobaciones de Ubuntu necesiten WebView2/GTK y mantiene el EXE portable
+# como una superficie independiente del servidor Rust multiplataforma.
+[target.'cfg(windows)'.dependencies]
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+url = "2"
+vxp-server = { path = "../vxp-server", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dev-dependencies]
+serde_json = "1"

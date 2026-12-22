@@ -17,6 +17,9 @@ target/
 *.db-shm
 *.db-wal
 
+# Generated desktop artifacts
+artifacts/
+
 # Local configuration and logs
 .env
 .env.*

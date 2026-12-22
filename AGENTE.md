@@ -1,13 +1,13 @@
 # AGENTE.md — ejecución, depuración y evidencia
 
-> Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**. No hay aplicaciones Android, iOS, Desktop, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
+> Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, más un EXE portable de Windows en `crates/vxp-desktop` que embebe esa PWA. No se reintroducen Android, iOS, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
 >
 > No ejecutes commits, push, merges o cierres de PR salvo solicitud expresa del usuario.
 
 ## 1. Reglas de trabajo
 
 1. Trabaja desde la raíz del repositorio y en la rama activa; no cambies de rama.
-2. Conserva `apps/web`, `crates/vxp-core` y `crates/vxp-server`. No reintroduzcas proyectos nativos fuera de este alcance.
+2. Conserva `apps/web`, `crates/vxp-core` y `crates/vxp-server`. El único envoltorio nativo permitido es `crates/vxp-desktop` para Windows; no reintroduzcas Android, iOS ni el backend móvil anterior.
 3. Mantén las reglas de productos, stock, ventas, revisiones, reportes y exportaciones. No añadas módulos IPV no solicitados.
 4. La PWA conserva caché y cola offline. El servidor Rust/SQLite es autoritativo al recuperar la conexión.
 5. Los roles `admin`, `manager`, `operator` y `reader` definen permisos comerciales. La autenticación usa una sesión de usuario bearer.
@@ -67,7 +67,24 @@ VXP_LISTEN=0.0.0.0:8787 VXP_ALLOW_LAN=true cargo run -p vxp-server
 
 Verifica que la web compilada y la API se sirvan desde el mismo origen. Si el navegador está en otro dispositivo, utiliza la IP LAN del servidor; nunca uses `localhost` del navegador para localizar el servidor del equipo de desarrollo.
 
-## 5. E2E y accesibilidad
+## 5. EXE portable y dos instancias
+
+En Windows, compila primero la PWA y después el ejecutable:
+
+```powershell
+npm --prefix apps/web run build
+cargo build -p vxp-desktop --release
+```
+
+Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secundaria en la interfaz. La release no muestra consola. Para la prueba automatizada:
+
+```powershell
+./scripts/test-desktop.ps1
+```
+
+El script copia solo el EXE a una carpeta aislada, inicia una primaria y una secundaria, comprueba el subsistema GUI del PE, la web y `/healthz`, y verifica que un producto creado en la primaria se lea mediante la secundaria. Los artefactos se guardan en `artifacts/` y no se versionan.
+
+## 6. E2E y accesibilidad
 
 ```bash
 cd apps/web && npx playwright install chromium
@@ -76,16 +93,18 @@ npm --prefix apps/web run test:e2e
 
 Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
 
-## 6. CI
+## 7. CI
 
 `.github/workflows/ci.yml` tiene dos jobs:
 
 - **web:** instalación, Svelte/TypeScript, Vitest/cobertura, build, contrato OpenAPI y Playwright.
 - **rust:** rustfmt, check, tests y contrato OpenAPI.
 
+`.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias.
+
 Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual.
 
-## 7. Capturas y cierre
+## 8. Capturas y cierre
 
 Conserva únicamente evidencia web relevante en `capturas/web/` y registros sanitizados si se generan. Los archivos brutos o grandes quedan fuera del repositorio.
 

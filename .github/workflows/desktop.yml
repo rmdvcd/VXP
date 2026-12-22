@@ -1,0 +1,66 @@
+name: Desktop portable Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    name: EXE portable, dos instancias y pruebas
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install and build web
+        run: |
+          npm --prefix apps/web ci --no-audit --no-fund
+          npm --prefix apps/web run build
+      - name: Resolve Rust lockfile
+        run: cargo generate-lockfile
+      - name: Format Rust sources
+        run: cargo fmt --all
+      - name: Save formatting patch
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          git diff --binary > artifacts/rustfmt.patch
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check Rust workspace
+        run: cargo check --workspace --locked
+      - name: Test Rust workspace and desktop integration
+        run: cargo test --workspace --locked
+      - name: Clippy Rust workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check OpenAPI contract
+        run: node scripts/check-api-contract.mjs
+      - name: Build portable executable
+        run: cargo build -p vxp-desktop --release --locked
+      - name: Run primary and secondary executable instances
+        shell: pwsh
+        run: ./scripts/test-desktop.ps1
+      - name: Upload build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxp-build-metadata
+          path: |
+            Cargo.lock
+            artifacts/rustfmt.patch
+          if-no-files-found: ignore
+      - name: Upload portable executable and smoke evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxp-portable-windows
+          path: |
+            artifacts/VXP-Portable.exe
+            artifacts/desktop-smoke.json
+          if-no-files-found: error
