@@ -218,11 +218,6 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .auth-switch button { padding: 0; border: 0; background: none; color: var(--primary); font-weight: 750; }
 .auth-switch a { text-decoration: underline; text-underline-offset: 2px; }
 
-.qr-code { display: grid; place-items: center; min-height: 220px; }
-.qr-code img { border: 8px solid #fff; border-radius: .75rem; }
-.qr-placeholder { display: grid; place-items: center; max-width: 100%; border: 1px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .8rem; }
-.pairing-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1.5rem; }
-.code-box { overflow-wrap: anywhere; padding: .75rem; background: var(--surface-alt); border-radius: .55rem; color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .75rem; }
 
 .chart { display: flex; align-items: end; gap: .75rem; height: 220px; padding: 1rem 0 0; }
 .chart-bar-wrap { display: grid; flex: 1; min-width: 0; grid-template-rows: minmax(0, 1fr) auto; align-items: end; gap: .5rem; height: 100%; text-align: center; }
@@ -327,7 +322,6 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
   td:first-child { display: block; text-align: left; }
   td:first-child::before { display: none; }
   .vxp-modal { padding: 1rem; }
-  .pairing-grid { grid-template-columns: 1fr; justify-items: center; }
   .auth-visual { min-height: 280px; }
   .auth-visual h1 { font-size: 2rem; }
   .auth-points { display: none; }

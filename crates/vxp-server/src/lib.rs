@@ -17,10 +17,10 @@ use db::Database;
 use error::{AppError, AppResult};
 use tower_http::cors::{Any, CorsLayer};
 
-#[cfg(feature = "static-web")]
-use tower_http::services::{ServeDir, ServeFile};
 #[cfg(feature = "tls")]
 use axum_server::tls_rustls::RustlsConfig;
+#[cfg(feature = "static-web")]
+use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -41,8 +41,8 @@ impl AppState {
     }
 }
 
-/// Router HTTP compartido por el servidor de escritorio y por el backend que
-/// se ejecuta en el móvil primario. Sin `static-web` solo expone la API.
+/// Router HTTP para la API y, con `static-web`, la PWA compilada de SvelteKit.
+/// Sin `static-web` solo expone la API.
 pub fn app(state: AppState) -> Router {
     let application = handlers::router(state).layer(
         CorsLayer::new()
@@ -65,9 +65,8 @@ pub fn app(state: AppState) -> Router {
                 .into_owned()
         });
         let index = PathBuf::from(&web_dist).join("index.html");
-        application.fallback_service(
-            ServeDir::new(web_dist).not_found_service(ServeFile::new(index)),
-        )
+        application
+            .fallback_service(ServeDir::new(web_dist).not_found_service(ServeFile::new(index)))
     }
     #[cfg(not(feature = "static-web"))]
     {
@@ -82,9 +81,9 @@ pub async fn run_from_env() -> AppResult<()> {
     let state = AppState::new(database);
     let application = app(state);
     let bind = std::env::var("VXP_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into());
-    let address: SocketAddr = bind
-        .parse()
-        .map_err(|error| AppError::Internal(format!("VXP_LISTEN no es una dirección válida: {error}")))?;
+    let address: SocketAddr = bind.parse().map_err(|error| {
+        AppError::Internal(format!("VXP_LISTEN no es una dirección válida: {error}"))
+    })?;
 
     if !address.ip().is_loopback() && !env_flag("VXP_ALLOW_LAN") {
         return Err(AppError::Validation(

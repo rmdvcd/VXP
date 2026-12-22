@@ -9,14 +9,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use vxp_core::model::{DeviceRole, NewProduct, Product, Role, Sale, SaleLineInput};
+use vxp_core::model::{NewProduct, Product, Role, Sale, SaleLineInput};
 
 use crate::{
     auth::{
-        authenticate, authenticate_connection_admin, create_device_session, create_session,
-        hash_password, hash_token, require_role, verify_password, AuthUser,
+        authenticate, authenticate_admin, create_session, hash_password, hash_token, require_role,
+        verify_password, AuthUser,
     },
-    db::{DeviceInfo, PairingChallenge, Summary, UserRecord},
+    db::{Summary, UserRecord},
     error::{AppError, AppResult},
     AppState,
 };
@@ -25,8 +25,6 @@ use crate::{
 struct CredentialsRequest {
     username: String,
     password: String,
-    /// Token de conexión emitido por el emparejamiento; no es el bearer comercial.
-    device_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,19 +79,6 @@ struct SyncQuery {
 }
 
 #[derive(Debug, Deserialize)]
-struct PairingChallengeRequest {
-    base_url: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PairingCompleteRequest {
-    token: String,
-    name: String,
-    #[serde(default = "default_device_role")]
-    role: DeviceRole,
-}
-
-#[derive(Debug, Deserialize)]
 struct UserRequest {
     username: String,
     password: String,
@@ -111,14 +96,6 @@ struct UserResponse {
 struct AuthResponse {
     token: String,
     user: UserResponse,
-}
-
-#[derive(Debug, Serialize)]
-struct DeviceCredentialsResponse {
-    id: String,
-    name: String,
-    role: DeviceRole,
-    token: String,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -143,10 +120,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/export/products.json", get(export_products_json))
         .route("/api/export/sales.json", get(export_sales_json))
         .route("/api/sync/changes", get(sync_changes))
-        .route("/api/pairing/challenge", post(pairing_challenge))
-        .route("/api/pairing/complete", post(complete_pairing))
-        .route("/api/devices", get(list_devices))
-        .route("/api/devices/{id}", axum::routing::delete(revoke_device))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/openapi.json", get(openapi))
         .with_state(state)
@@ -173,21 +146,13 @@ async fn setup(
 ) -> AppResult<(StatusCode, Json<AuthResponse>)> {
     let mut db = state.db()?;
     if db.user_count()? != 0 {
-        return Err(AppError::Conflict("Ya existe una instalación configurada".into()));
+        return Err(AppError::Conflict(
+            "Ya existe una instalación configurada".into(),
+        ));
     }
-    let device_id = match request.device_token.as_deref() {
-        Some(device_token) => Some(
-            db.device_id_for_token(device_token)?
-                .ok_or(AppError::Unauthorized)?,
-        ),
-        None => None,
-    };
     let password_hash = hash_password(&request.password)?;
     let user = db.create_user(&request.username, password_hash, "admin")?;
-    let token = match device_id {
-        Some(device_id) => create_device_session(&mut *db, &user.id, &device_id)?,
-        None => create_session(&mut *db, &user.id)?,
-    };
+    let token = create_session(&mut *db, &user.id)?;
     Ok((
         StatusCode::CREATED,
         Json(AuthResponse {
@@ -208,25 +173,14 @@ async fn login(
     if !verify_password(&request.password, &user.password_hash) {
         return Err(AppError::Unauthorized);
     }
-    let token = match request.device_token.as_deref() {
-        Some(device_token) => {
-            let device_id = db
-                .device_id_for_token(device_token)?
-                .ok_or(AppError::Unauthorized)?;
-            create_device_session(&mut *db, &user.id, &device_id)?
-        }
-        None => create_session(&mut *db, &user.id)?,
-    };
+    let token = create_session(&mut *db, &user.id)?;
     Ok(Json(AuthResponse {
         token,
         user: user_response(user)?,
     }))
 }
 
-async fn logout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<StatusCode> {
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<StatusCode> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
     let token = bearer(&headers).ok_or(AppError::Unauthorized)?;
@@ -237,10 +191,7 @@ async fn logout(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn me(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Json<UserResponse>> {
+async fn me(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<UserResponse>> {
     let db = state.db()?;
     let user = authorize(&db, &headers)?;
     Ok(Json(UserResponse {
@@ -331,7 +282,12 @@ async fn adjust_stock(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
-    let product = db.adjust_stock(&id, request.delta, &request.reason, request.expected_revision)?;
+    let product = db.adjust_stock(
+        &id,
+        request.delta,
+        &request.reason,
+        request.expected_revision,
+    )?;
     Ok(Json(product))
 }
 
@@ -356,10 +312,7 @@ async fn create_sale(
     Ok((StatusCode::CREATED, Json(sale)))
 }
 
-async fn summary(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Json<Summary>> {
+async fn summary(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Summary>> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
     Ok(Json(db.summary()?))
@@ -374,16 +327,12 @@ async fn low_stock(
     Ok(Json(db.low_stock_products()?))
 }
 
-async fn export_products(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+async fn export_products(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
     let products = db.list_products()?;
-    let mut csv = String::from(
-        "id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision\n",
-    );
+    let mut csv =
+        String::from("id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision\n");
     for product in products {
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
@@ -400,10 +349,7 @@ async fn export_products(
     Ok(csv_response("vxp-productos.csv", csv))
 }
 
-async fn export_sales(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+async fn export_sales(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
     let sales = db.list_sales()?;
@@ -448,55 +394,12 @@ async fn sync_changes(
     Ok(Json(db.sync_changes(query.since.unwrap_or(0))?))
 }
 
-async fn pairing_challenge(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<PairingChallengeRequest>,
-) -> AppResult<Json<PairingChallenge>> {
-    let mut db = state.db()?;
-    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
-    let base_url = request
-        .base_url
-        .or_else(|| std::env::var("VXP_PUBLIC_URL").ok())
-        .or_else(|| {
-            headers
-                .get(header::HOST)
-                .and_then(|value| value.to_str().ok())
-                .map(|host| format!("http://{host}"))
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:8787".into());
-    db.create_pairing_challenge(&base_url).map(Json)
-}
-
-async fn complete_pairing(
-    State(state): State<AppState>,
-    Json(request): Json<PairingCompleteRequest>,
-) -> AppResult<Json<DeviceCredentialsResponse>> {
-    let mut db = state.db()?;
-    let credentials = db.complete_pairing(&request.token, &request.name, request.role)?;
-    Ok(Json(DeviceCredentialsResponse {
-        id: credentials.id,
-        name: credentials.name,
-        role: credentials.role,
-        token: credentials.token,
-    }))
-}
-
-async fn list_devices(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Json<Vec<DeviceInfo>>> {
-    let db = state.db()?;
-    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
-    db.list_devices().map(Json)
-}
-
 async fn list_users(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<UserResponse>>> {
     let db = state.db()?;
-    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
+    let _user = authenticate_admin(&db, authorization(&headers))?;
     db.list_users()?
         .into_iter()
         .map(user_response)
@@ -510,29 +413,20 @@ async fn create_user(
     Json(request): Json<UserRequest>,
 ) -> AppResult<(StatusCode, Json<UserResponse>)> {
     let mut db = state.db()?;
-    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
+    let _user = authenticate_admin(&db, authorization(&headers))?;
     let password_hash = hash_password(&request.password)?;
     let created = db.create_user(&request.username, password_hash, &request.role)?;
     Ok((StatusCode::CREATED, Json(user_response(created)?)))
 }
 
-async fn revoke_device(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> AppResult<StatusCode> {
-    let mut db = state.db()?;
-    let _user = authenticate_connection_admin(&db, authorization(&headers))?;
-    db.revoke_device(&id)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 async fn openapi() -> Json<serde_json::Value> {
     let document = serde_json::from_str(include_str!("../../../packages/api/openapi.json"))
-        .unwrap_or_else(|_| json!({
-            "openapi": "3.1.0",
-            "info": { "title": "VXP API", "version": "0.1.0" }
-        }));
+        .unwrap_or_else(|_| {
+            json!({
+                "openapi": "3.1.0",
+                "info": { "title": "VXP API", "version": "0.1.0" }
+            })
+        });
     Json(document)
 }
 
@@ -564,10 +458,6 @@ fn parse_role(value: &str) -> AppResult<Role> {
         "reader" => Ok(Role::Reader),
         _ => Err(AppError::Internal("Rol desconocido".into())),
     }
-}
-
-fn default_device_role() -> DeviceRole {
-    DeviceRole::Secondary
 }
 
 fn csv_cell(value: &str) -> String {
@@ -618,7 +508,11 @@ mod tests {
     fn bearer_token_authorizes_session() {
         let mut db = Database::in_memory().unwrap();
         let user = db
-            .create_user("admin", hash_password("ClavePrueba-2026!").unwrap(), "admin")
+            .create_user(
+                "admin",
+                hash_password("ClavePrueba-2026!").unwrap(),
+                "admin",
+            )
             .unwrap();
         let token = create_session(&mut db, &user.id).unwrap();
         let mut headers = HeaderMap::new();

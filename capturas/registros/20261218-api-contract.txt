@@ -1,1 +1,0 @@
-API contract OK: 23 rutas Rust y 23 paths OpenAPI.

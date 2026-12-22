@@ -46,7 +46,9 @@ impl IntoResponse for AppError {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::Database(_) | Self::Internal(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Database(_) | Self::Internal(_) | Self::Io(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
         let body = json!({ "error": message });
         (status, Json(body)).into_response()
