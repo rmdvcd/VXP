@@ -26,6 +26,11 @@ jobs:
           npm --prefix apps/web run build
       - name: Resolve Rust lockfile
         run: cargo generate-lockfile
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxp-generated-lockfile
+          path: Cargo.lock
       - name: Format Rust sources
         run: cargo fmt --all
       - name: Save formatting patch
@@ -36,7 +41,21 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check Rust workspace
-        run: cargo check --workspace --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          cargo check --workspace --locked 2>&1 | tee artifacts/cargo-check.log
+      - name: Upload Rust diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxp-rust-diagnostics
+          path: |
+            Cargo.lock
+            artifacts/rustfmt.patch
+            artifacts/cargo-check.log
+          if-no-files-found: ignore
       - name: Test Rust workspace and desktop integration
         run: cargo test --workspace --locked
       - name: Clippy Rust workspace
