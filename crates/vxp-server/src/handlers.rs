@@ -150,7 +150,7 @@ async fn setup(
     }
     let password_hash = hash_password(&request.password)?;
     let user = db.create_user(&request.username, password_hash, "admin")?;
-    let token = create_session(&mut *db, &user.id)?;
+    let token = create_session(&mut db, &user.id)?;
     Ok((
         StatusCode::CREATED,
         Json(AuthResponse {
@@ -171,7 +171,7 @@ async fn login(
     if !verify_password(&request.password, &user.password_hash) {
         return Err(AppError::Unauthorized);
     }
-    let token = create_session(&mut *db, &user.id)?;
+    let token = create_session(&mut db, &user.id)?;
     Ok(Json(AuthResponse {
         token,
         user: user_response(user)?,

@@ -25,13 +25,6 @@ jobs:
         run: |
           npm --prefix apps/web ci --no-audit --no-fund
           npm --prefix apps/web run build
-      - name: Resolve Rust lockfile
-        run: cargo generate-lockfile
-      - name: Upload generated lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: vxp-generated-lockfile
-          path: Cargo.lock
       - name: Format Rust sources
         run: cargo fmt --all
       - name: Save formatting patch
