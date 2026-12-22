@@ -294,7 +294,7 @@ async fn proxy_request(
     };
     let mut request = state.client.request(request_method.clone(), target);
     for name in [header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT] {
-        if let Some(value) = headers.get(name) {
+        if let Some(value) = headers.get(&name) {
             if let Ok(value) = value.to_str() {
                 request = request.header(name.as_str(), value);
             }
@@ -471,7 +471,7 @@ fn build_external_window(
         .map_err(|error| error.to_string())
 }
 
-fn main() {
+pub fn main() {
     let startup = DesktopConfig::from_env();
     tauri::Builder::default()
         .manage(DesktopState::default())
