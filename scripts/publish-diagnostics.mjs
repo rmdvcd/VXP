@@ -25,9 +25,12 @@ function publish(level, title, path, options = {}) {
 }
 
 publish('error', 'Rust cargo check', 'artifacts/cargo-check.log', { tail: true });
-const files = {
-  lockfile: fs.existsSync('Cargo.lock') ? fs.readFileSync('Cargo.lock', 'utf8') : null,
-  rustfmt: fs.existsSync('artifacts/rustfmt.patch') ? fs.readFileSync('artifacts/rustfmt.patch', 'utf8') : '',
-};
-const compressed = zlib.gzipSync(JSON.stringify(files), { level: 9 }).toString('base64');
-publishText('notice', 'VXP files.gz.b64', compressed);
+publish('error', 'Rust cargo test', 'artifacts/cargo-test.log', { tail: true });
+publish('error', 'Rust clippy', 'artifacts/cargo-clippy.log', { tail: true });
+if (fs.existsSync('Cargo.lock')) {
+  const compressed = zlib.brotliCompressSync(fs.readFileSync('Cargo.lock'), {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+  }).toString('base64');
+  publishText('notice', 'VXP lockfile.br.b64', compressed);
+}
+publish('notice', 'rustfmt patch', 'artifacts/rustfmt.patch');
