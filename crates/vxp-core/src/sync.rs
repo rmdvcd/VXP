@@ -43,7 +43,13 @@ mod tests {
     #[test]
     fn different_revision_is_a_conflict() {
         let error = ensure_revision(4, 5).unwrap_err();
-        assert!(matches!(error, CoreError::RevisionConflict { expected: 4, actual: 5 }));
+        assert!(matches!(
+            error,
+            CoreError::RevisionConflict {
+                expected: 4,
+                actual: 5
+            }
+        ));
         assert!(revisions_conflict(4, 5));
         assert!(!revisions_conflict(4, 4));
     }

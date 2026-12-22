@@ -3,12 +3,9 @@ use std::{collections::BTreeMap, path::Path};
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
-use vxp_core::model::{DeviceRole, NewProduct, Product, Sale, SaleLine, SaleLineInput};
+use vxp_core::model::{NewProduct, Product, Sale, SaleLine, SaleLineInput};
 
-use crate::{
-    auth::{hash_token, random_token},
-    error::{AppError, AppResult},
-};
+use crate::error::{AppError, AppResult};
 
 pub struct Database {
     conn: Connection,
@@ -20,30 +17,6 @@ pub struct UserRecord {
     pub username: String,
     pub password_hash: String,
     pub role: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DeviceInfo {
-    pub id: String,
-    pub name: String,
-    pub role: DeviceRole,
-    pub created_at: i64,
-    pub last_seen_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DeviceCredentials {
-    pub id: String,
-    pub name: String,
-    pub role: DeviceRole,
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct PairingChallenge {
-    pub token: String,
-    pub url: String,
-    pub expires_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,7 +37,10 @@ pub struct Summary {
 
 impl Database {
     pub fn open(path: &Path) -> AppResult<Self> {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             std::fs::create_dir_all(parent)?;
         }
         let conn = if path == Path::new(":memory:") {
@@ -98,8 +74,7 @@ impl Database {
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash TEXT PRIMARY KEY,
                  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                 expires_at INTEGER NOT NULL,
-                 device_id TEXT
+                 expires_at INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS products (
                  id TEXT PRIMARY KEY,
@@ -135,45 +110,10 @@ impl Database {
                  unit_price_cents INTEGER NOT NULL,
                  line_total_cents INTEGER NOT NULL
              );
-             CREATE TABLE IF NOT EXISTS devices (
-                 id TEXT PRIMARY KEY,
-                 name TEXT NOT NULL,
-                 token_hash TEXT NOT NULL UNIQUE,
-                 role TEXT NOT NULL DEFAULT 'secondary',
-                 created_at INTEGER NOT NULL,
-                 last_seen_at INTEGER,
-                 revoked_at TEXT
-             );
-             CREATE TABLE IF NOT EXISTS pairing_tokens (
-                 token_hash TEXT PRIMARY KEY,
-                 expires_at INTEGER NOT NULL
-             );
              CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
              CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
              CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);",
         )?;
-
-        ensure_column(
-            &self.conn,
-            "sessions",
-            "device_id",
-            "TEXT",
-        )?;
-        let version: i64 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < 1 {
-            // Los roles antiguos de dispositivo (reader/operator) mezclaban
-            // conexión y permisos comerciales. Se revocan y se vuelven a
-            // emparejar como primary/secondary sin heredar autorización.
-            self.conn.execute(
-                "UPDATE devices
-                 SET role='secondary', revoked_at=COALESCE(revoked_at, ?1)
-                 WHERE role NOT IN ('primary', 'secondary')",
-                params![Utc::now().to_rfc3339()],
-            )?;
-            self.conn.execute("PRAGMA user_version = 1", [])?;
-        }
         Ok(())
     }
 
@@ -182,13 +122,22 @@ impl Database {
     }
 
     pub fn user_count(&self) -> AppResult<i64> {
-        Ok(self.conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?)
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?)
     }
 
-    pub fn create_user(&mut self, username: &str, password_hash: String, role: &str) -> AppResult<UserRecord> {
+    pub fn create_user(
+        &mut self,
+        username: &str,
+        password_hash: String,
+        role: &str,
+    ) -> AppResult<UserRecord> {
         let username = username.trim();
         if username.is_empty() {
-            return Err(AppError::Validation("El usuario no puede estar vacío".into()));
+            return Err(AppError::Validation(
+                "El usuario no puede estar vacío".into(),
+            ));
         }
         if !matches!(role, "admin" | "manager" | "operator" | "reader") {
             return Err(AppError::Validation("Rol no válido".into()));
@@ -218,9 +167,9 @@ impl Database {
     }
 
     pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
-        let mut statement = self.conn.prepare(
-            "SELECT id, username, password_hash, role FROM users ORDER BY username",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, username, password_hash, role FROM users ORDER BY username")?;
         let users = statement
             .query_map([], user_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -259,7 +208,12 @@ impl Database {
         Ok(product)
     }
 
-    pub fn update_product(&mut self, id: &str, input: NewProduct, expected_revision: u64) -> AppResult<Product> {
+    pub fn update_product(
+        &mut self,
+        id: &str,
+        input: NewProduct,
+        expected_revision: u64,
+    ) -> AppResult<Product> {
         let tx = self.conn.transaction()?;
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         product.check_revision(expected_revision)?;
@@ -291,7 +245,11 @@ impl Database {
         product.touch();
         tx.execute(
             "UPDATE products SET active=0, revision=?2, updated_at=?3 WHERE id=?1",
-            params![product.id, product.revision, product.updated_at.timestamp_millis()],
+            params![
+                product.id,
+                product.revision,
+                product.updated_at.timestamp_millis()
+            ],
         )?;
         tx.commit()?;
         Ok(product)
@@ -310,7 +268,12 @@ impl Database {
         product.apply_stock_delta(delta)?;
         tx.execute(
             "UPDATE products SET stock_on_hand=?2, revision=?3, updated_at=?4 WHERE id=?1",
-            params![product.id, product.stock_on_hand, product.revision, product.updated_at.timestamp_millis()],
+            params![
+                product.id,
+                product.stock_on_hand,
+                product.revision,
+                product.updated_at.timestamp_millis()
+            ],
         )?;
         tx.execute(
             "INSERT INTO stock_movements (id, product_id, quantity_delta, reason, created_at)
@@ -333,7 +296,9 @@ impl Database {
         let mut quantities = BTreeMap::<String, i64>::new();
         for line in &lines {
             if line.product_id.trim().is_empty() {
-                return Err(AppError::Validation("El producto de la línea es obligatorio".into()));
+                return Err(AppError::Validation(
+                    "El producto de la línea es obligatorio".into(),
+                ));
             }
             *quantities.entry(line.product_id.clone()).or_default() += line.quantity;
         }
@@ -352,7 +317,12 @@ impl Database {
             product.apply_stock_delta(-quantity)?;
             tx.execute(
                 "UPDATE products SET stock_on_hand=?2, revision=?3, updated_at=?4 WHERE id=?1",
-                params![product.id, product.stock_on_hand, product.revision, product.updated_at.timestamp_millis()],
+                params![
+                    product.id,
+                    product.stock_on_hand,
+                    product.revision,
+                    product.updated_at.timestamp_millis()
+                ],
             )?;
             tx.execute(
                 "INSERT INTO stock_movements (id, product_id, quantity_delta, reason, created_at)
@@ -369,7 +339,12 @@ impl Database {
 
         tx.execute(
             "INSERT INTO sales (id, total_cents, revision, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![sale.id, sale.total_cents, sale.revision, sale.created_at.timestamp_millis()],
+            params![
+                sale.id,
+                sale.total_cents,
+                sale.revision,
+                sale.created_at.timestamp_millis()
+            ],
         )?;
         for line in &sale.lines {
             tx.execute(
@@ -395,11 +370,11 @@ impl Database {
     }
 
     pub fn summary(&self) -> AppResult<Summary> {
-        let products: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM products WHERE active=1",
-            [],
-            |row| row.get(0),
-        )?;
+        let products: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM products WHERE active=1", [], |row| {
+                    row.get(0)
+                })?;
         let low_stock: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM products
              WHERE active=1 AND (stock_on_hand-stock_reserved) <= low_stock_threshold",
@@ -456,143 +431,6 @@ impl Database {
             server_time_ms: Utc::now().timestamp_millis(),
         })
     }
-
-    pub fn create_pairing_challenge(&mut self, base_url: &str) -> AppResult<PairingChallenge> {
-        let token = random_token();
-        let expires_at = (Utc::now() + chrono::Duration::minutes(5)).timestamp();
-        self.conn.execute(
-            "INSERT INTO pairing_tokens (token_hash, expires_at) VALUES (?1, ?2)",
-            params![hash_token(&token), expires_at],
-        )?;
-        let mut url = url::Url::parse("vxp://pair")
-            .map_err(|error| AppError::Internal(error.to_string()))?;
-        url.query_pairs_mut()
-            .append_pair("token", &token)
-            .append_pair("server", base_url.trim_end_matches('/'));
-        let url = url.to_string();
-        Ok(PairingChallenge {
-            token,
-            url,
-            expires_at,
-        })
-    }
-
-    /// Registra una conexión primary/secondary. El token devuelto es solo de
-    /// emparejamiento; la API comercial exige una sesión de usuario aparte.
-    pub fn complete_pairing(
-        &mut self,
-        token: &str,
-        name: &str,
-        role: DeviceRole,
-    ) -> AppResult<DeviceCredentials> {
-        let token_hash = hash_token(token);
-        let tx = self.conn.transaction()?;
-        let expires_at: i64 = tx
-            .query_row(
-                "SELECT expires_at FROM pairing_tokens WHERE token_hash=?1",
-                params![token_hash],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| AppError::Validation("El token de emparejamiento es inválido".into()))?;
-        if expires_at < Utc::now().timestamp() {
-            tx.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
-            tx.commit()?;
-            return Err(AppError::Validation("El token de emparejamiento expiró".into()));
-        }
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(AppError::Validation("El nombre del dispositivo es obligatorio".into()));
-        }
-        let device_token = random_token();
-        let credentials = DeviceCredentials {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: name.to_owned(),
-            role,
-            token: device_token.clone(),
-        };
-        tx.execute(
-            "INSERT INTO devices (id, name, token_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                credentials.id,
-                credentials.name,
-                hash_token(&device_token),
-                credentials.role.as_str(),
-                Utc::now().timestamp_millis()
-            ],
-        )?;
-        // La eliminación dentro de la misma transacción hace el token de un solo uso.
-        tx.execute("DELETE FROM pairing_tokens WHERE token_hash=?1", params![token_hash])?;
-        tx.commit()?;
-        Ok(credentials)
-    }
-
-    pub fn device_id_for_token(&self, token: &str) -> AppResult<Option<String>> {
-        self.conn
-            .query_row(
-                "SELECT id FROM devices WHERE token_hash=?1 AND revoked_at IS NULL",
-                params![hash_token(token)],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(AppError::from)
-    }
-
-    pub fn list_devices(&self) -> AppResult<Vec<DeviceInfo>> {
-        let mut statement = self.conn.prepare(
-            "SELECT id, name, role, created_at, last_seen_at FROM devices WHERE revoked_at IS NULL ORDER BY name",
-        )?;
-        let devices = statement
-            .query_map([], device_from_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(devices)
-    }
-
-    pub fn revoke_device(&mut self, id: &str) -> AppResult<()> {
-        let tx = self.conn.transaction()?;
-        let changed = tx.execute(
-            "UPDATE devices SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL",
-            params![id, Utc::now().to_rfc3339()],
-        )?;
-        if changed == 0 {
-            return Err(AppError::NotFound);
-        }
-        tx.execute("DELETE FROM sessions WHERE device_id=?1", params![id])?;
-        tx.commit()?;
-        Ok(())
-    }
-}
-
-fn ensure_column(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> AppResult<()> {
-    let exists: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
-        params![table, column],
-        |row| row.get(0),
-    )?;
-    if exists == 0 {
-        // Los nombres proceden de constantes del código, no de entrada HTTP.
-        conn.execute(
-            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
-            [],
-        )?;
-    }
-    Ok(())
-}
-
-fn device_from_row(row: &Row<'_>) -> rusqlite::Result<DeviceInfo> {
-    let role: String = row.get(2)?;
-    Ok(DeviceInfo {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        role: DeviceRole::parse(&role).unwrap_or(DeviceRole::Secondary),
-        created_at: row.get(3)?,
-        last_seen_at: row.get(4)?,
-    })
 }
 
 fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
@@ -685,7 +523,9 @@ fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
 }
 
 fn timestamp_from_db(value: i64) -> DateTime<Utc> {
-    Utc.timestamp_millis_opt(value).single().unwrap_or_else(Utc::now)
+    Utc.timestamp_millis_opt(value)
+        .single()
+        .unwrap_or_else(Utc::now)
 }
 
 #[cfg(test)]
@@ -716,7 +556,10 @@ mod tests {
             }])
             .unwrap();
         assert_eq!(sale.total_cents, 2_000);
-        assert_eq!(db.get_product(&product.id).unwrap().unwrap().stock_on_hand, 3);
+        assert_eq!(
+            db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
+            3
+        );
         assert_eq!(db.summary().unwrap().sales_today, 1);
         assert!(db
             .create_sale(vec![SaleLineInput {
@@ -725,7 +568,13 @@ mod tests {
                 unit_price_cents: 1_000,
             }])
             .is_err());
-        assert_eq!(db.get_product(&sale.lines[0].product_id).unwrap().unwrap().stock_on_hand, 3);
+        assert_eq!(
+            db.get_product(&sale.lines[0].product_id)
+                .unwrap()
+                .unwrap()
+                .stock_on_hand,
+            3
+        );
     }
 
     #[test]
@@ -765,19 +614,20 @@ mod tests {
     }
 
     #[test]
-    fn initial_user_and_pairing_flow() {
+    fn initial_user_is_created() {
         let mut db = Database::in_memory().unwrap();
         assert_eq!(db.user_count().unwrap(), 0);
         let user = db
-            .create_user("admin", hash_password("una-clave-segura-de-prueba").unwrap(), "admin")
+            .create_user(
+                "admin",
+                hash_password("una-clave-segura-de-prueba").unwrap(),
+                "admin",
+            )
             .unwrap();
         assert_eq!(db.user_count().unwrap(), 1);
-        let challenge = db.create_pairing_challenge("http://192.168.1.2:8787").unwrap();
-        let device = db
-            .complete_pairing(&challenge.token, "Android", DeviceRole::Secondary)
-            .unwrap();
-        assert_eq!(device.role, DeviceRole::Secondary);
-        assert_eq!(db.list_devices().unwrap().len(), 1);
-        assert!(user.id.len() > 0);
+        assert_eq!(
+            db.find_user_by_username("admin").unwrap().unwrap().id,
+            user.id
+        );
     }
 }

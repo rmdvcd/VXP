@@ -1,5 +1,0 @@
-Starting a Gradle Daemon (subsequent builds will be faster)
-> Task :wrapper
-
-BUILD SUCCESSFUL in 1m 5s
-1 actionable task: 1 executed

@@ -16,7 +16,7 @@
   async function checkHealth(): Promise<void> {
     try {
       await gatewayHealth();
-      health = 'Gateway del móvil primario operativo';
+      health = 'Servidor operativo';
     } catch {
       health = 'Sin conexión; las operaciones compatibles se conservarán offline';
     }
@@ -50,7 +50,7 @@
 
 <svelte:head><title>Ajustes · VXP</title></svelte:head>
 
-<div class="page-header"><div><p class="eyebrow">Configuración</p><h1>Ajustes y sincronización</h1><p>Personaliza la interfaz y revisa las operaciones locales. La administración de conexiones está en Desktop.</p></div></div>
+<div class="page-header"><div><p class="eyebrow">Configuración</p><h1>Ajustes y sincronización</h1><p>Personaliza la interfaz y revisa las operaciones locales pendientes de enviar al servidor.</p></div></div>
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 {#if message}<p class="form-success" role="status">{message}</p>{/if}
 
@@ -66,7 +66,7 @@
 
   <section class="vxp-card">
     <div class="section-header"><div><p class="eyebrow">Sin conexión</p><h2>Operaciones pendientes</h2></div><span class="badge badge-primary">{pending}</span></div>
-    <p class="small">Las ventas y los cambios de productos compatibles se guardan en este navegador y se envían al recuperar la conexión con el móvil primario.</p>
+    <p class="small">Las ventas y los cambios de productos compatibles se guardan en este navegador y se envían al recuperar la conexión con el servidor.</p>
     <button class="button button-secondary" type="button" on:click={synchronize} disabled={syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button>
     <p class="field-hint">Si aparece un conflicto de revisión, la cola se detiene y no se sobrescribe el cambio del servidor.</p>
   </section>

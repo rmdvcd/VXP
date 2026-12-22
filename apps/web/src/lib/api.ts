@@ -132,7 +132,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       const cached = cachedGet(path);
       if (cached !== undefined) return cached as T;
     }
-    throw new ApiError('No se pudo conectar con el móvil primario. La operación quedará pendiente si es compatible.', 0);
+    throw new ApiError('No se pudo conectar con el servidor. La operación quedará pendiente si es compatible.', 0);
   }
 
   if (response.status === 204) return undefined as T;
@@ -159,9 +159,9 @@ async function requestBlob(path: string): Promise<Blob> {
 
 export const authStatus = () => request<{ needs_setup: boolean }>('/api/auth/status');
 export const gatewayHealth = () => request<{ status: string }>('/healthz');
-export const login = (username: string, password: string, deviceToken?: string) =>
+export const login = (username: string, password: string) =>
   request<AuthResponse>('/api/auth/login', {
-    method: 'POST', body: JSON.stringify({ username, password, device_token: deviceToken || undefined })
+    method: 'POST', body: JSON.stringify({ username, password })
   });
 export const setup = (username: string, password: string) =>
   request<AuthResponse>('/api/auth/setup', { method: 'POST', body: JSON.stringify({ username, password }) });

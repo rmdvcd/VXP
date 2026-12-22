@@ -47,7 +47,7 @@
       <p class="eyebrow" style="color:#a4d5f2">Tu negocio, bajo control</p>
       <h1>Simplicidad para vender. Claridad para crecer.</h1>
       <p>Productos, existencias y ventas en un solo lugar. Sin nube, sin suscripciones y con tus datos cerca de ti.</p>
-      <div class="auth-points"><span>100 % local</span><span>Sincronización LAN</span><span>Acceso multiplataforma</span></div>
+      <div class="auth-points"><span>100 % local</span><span>PWA instalable</span><span>Funciona offline</span></div>
     </div>
     <p class="small" style="color:#c5e4f4">VXP · Software portable para pequeños negocios</p>
   </section>

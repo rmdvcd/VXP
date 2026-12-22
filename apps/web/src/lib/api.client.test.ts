@@ -94,7 +94,7 @@ describe('API client', () => {
     saveSession(session);
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({})));
     const requests = [
-      () => authStatus(), () => login('admin', 'clave-segura-123', 'device-connection-token'),
+      () => authStatus(), () => login('admin', 'clave-segura-123'),
       () => setup('admin', 'clave-segura-123'), () => me(), () => listProducts(),
       () => listProducts('café'), () => getProduct('product-1'), () => createProduct(productInput),
       () => updateProduct('product-1', { ...productInput, expected_revision: 1 }),
@@ -110,7 +110,9 @@ describe('API client', () => {
     expect(productRequest?.[0]).toBe('/api/products?search=caf%C3%A9');
     expect(productRequest?.[1]?.headers.get('Authorization')).toBe('Bearer token-de-prueba');
     const loginRequest = fetchMock.mock.calls.find(([url]) => url === '/api/auth/login');
-    expect(JSON.parse(String(loginRequest?.[1]?.body)).device_token).toBe('device-connection-token');
+    expect(JSON.parse(String(loginRequest?.[1]?.body))).toEqual({
+      username: 'admin', password: 'clave-segura-123'
+    });
     const saleRequest = fetchMock.mock.calls.find(([url, options]) => url === '/api/sales' && options?.method === 'POST');
     expect(JSON.parse(String(saleRequest?.[1]?.body))).toEqual({
       lines: [{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]

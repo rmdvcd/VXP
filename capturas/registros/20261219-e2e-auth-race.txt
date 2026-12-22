@@ -1,9 +1,0 @@
-E2E critical flow — primera ejecución: FALLO
-Error: locator.click timeout esperando el botón "Entrar".
-Causa: la prueba consultaba setupButton.isVisible() antes de que onMount resolviera authStatus; la página seguía en modo setup.
-Corrección: esperar setupButton.or(loginButton) y reutilizar loginButton para la rama de inicio de sesión.
-Ejecución final: 1 test pasado.
-Verificación posterior al rebase sobre main: E2E 1/1; recaptura 2026-12-19T00:46:58.220Z con pageErrors=[].
-Sonda DOM en /ventas: 3 tarjetas con IDs #sale-1001, #sale-1002 y #sale-1003; transform:none y posiciones separadas.
-Entorno: agente Linux, Chromium headless y API demo.
-Registro sanitizado: sin credenciales ni datos personales.

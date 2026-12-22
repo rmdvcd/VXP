@@ -3,7 +3,7 @@
   "info": {
     "title": "VXP API",
     "version": "0.1.0",
-    "description": "API del backend autoritativo del móvil primario: usuarios, conexiones y operaciones MVP de productos, stock, ventas y reportes."
+    "description": "API REST del servidor VXP: usuarios, productos, stock, ventas, reportes y sincronización para la PWA."
   },
   "servers": [
     {
@@ -33,7 +33,7 @@
     },
     "/api/auth/setup": {
       "post": {
-        "summary": "Crea el primer administrador; device_token opcional vincula la sesión a la conexión",
+        "summary": "Crea el primer administrador y su sesión de usuario",
         "requestBody": {
           "required": true,
           "content": {
@@ -56,7 +56,7 @@
     },
     "/api/auth/login": {
       "post": {
-        "summary": "Inicia una sesión de usuario; device_token solo vincula la conexión emparejada",
+        "summary": "Inicia una sesión de usuario",
         "requestBody": {
           "required": true,
           "content": {
@@ -466,84 +466,9 @@
         }
       }
     },
-    "/api/pairing/challenge": {
-      "post": {
-        "summary": "Crea una invitación de un solo uso para el panel Desktop",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Desafío de emparejamiento; url es un enlace nativo vxp://pair, no una ruta web"
-          }
-        }
-      }
-    },
-    "/api/pairing/complete": {
-      "post": {
-        "summary": "Registra un dispositivo primary/secondary; no concede permisos comerciales",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PairingComplete"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Dispositivo emparejado"
-          }
-        }
-      }
-    },
-    "/api/devices": {
-      "get": {
-        "summary": "Lista conexiones; exclusivamente para administración Desktop con usuario administrador",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Dispositivos"
-          }
-        }
-      }
-    },
-    "/api/devices/{id}": {
-      "delete": {
-        "summary": "Revoca una conexión y sus sesiones; requiere usuario administrador",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Dispositivo revocado"
-          }
-        }
-      }
-    },
     "/api/users": {
       "get": {
-        "summary": "Lista usuarios para el panel Desktop; requiere administrador",
+        "summary": "Lista usuarios; requiere administrador",
         "security": [
           {
             "bearerAuth": []
@@ -556,7 +481,7 @@
         }
       },
       "post": {
-        "summary": "Crea un usuario comercial desde el panel Desktop; requiere administrador",
+        "summary": "Crea un usuario comercial; requiere administrador",
         "security": [
           {
             "bearerAuth": []
@@ -613,10 +538,6 @@
             "type": "string",
             "format": "password",
             "minLength": 12
-          },
-          "device_token": {
-            "type": "string",
-            "description": "Token de conexión emitido al emparejar; nunca se usa como bearer comercial"
           }
         }
       },
@@ -705,30 +626,6 @@
                 }
               }
             }
-          }
-        }
-      },
-      "PairingComplete": {
-        "type": "object",
-        "required": [
-          "token",
-          "name"
-        ],
-        "properties": {
-          "token": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "primary",
-              "secondary"
-            ],
-            "default": "secondary",
-            "description": "Función de conexión, independiente del rol comercial del usuario"
           }
         }
       },
