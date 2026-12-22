@@ -1,14 +1,14 @@
 # VXP — Arquitectura web y Rust
 
-> Alcance vigente desde la simplificación de 2026-12-18: una PWA SvelteKit, un núcleo Rust y un servidor Rust con SQLite.
+> Alcance vigente: una PWA SvelteKit, un núcleo y servidor Rust, y un EXE portable de Windows que embebe la PWA actual.
 
 ## 1. Decisiones
 
-1. `apps/web` es la única aplicación de usuario. Es una PWA responsive instalable desde un navegador compatible.
+1. `apps/web` es la interfaz comercial. Es una PWA responsive instalable desde un navegador compatible y se embebe también en el EXE de Windows.
 2. `crates/vxp-core` contiene el dominio Rust sin dependencias de Axum o de la interfaz web.
 3. `crates/vxp-server` expone la API REST y, con la feature `static-web`, sirve la PWA compilada.
-4. SQLite en `vxp-server` es la única base autoritativa del servidor. La PWA no simula confirmaciones en el servidor.
-5. No existen aplicaciones Android, iOS o Desktop, bindings UniFFI, emparejamiento de dispositivos ni distribución Appetize.
+4. SQLite en `vxp-server` es la única base autoritativa. La instancia primaria de Desktop reutiliza ese servidor; la secundaria no crea una base independiente.
+5. `crates/vxp-desktop` es un envoltorio Tauri de Windows para la PWA actual. No restaura el antiguo panel nativo ni las aplicaciones Android/iOS.
 6. No hay relay, VPS, base de datos en la nube ni sincronización obligatoria por Internet.
 
 ## 2. Flujo
@@ -35,6 +35,12 @@
 
 La PWA puede servirse desde el mismo origen por `vxp-server`. También puede publicarse como archivos estáticos y usar `VXP_API_BASE_URL` para dirigirse a otro servidor, conservando CORS y autenticación bearer.
 
+### EXE portable de Windows
+
+`vxp-desktop` genera un único `.exe` con la PWA embebida y usa `windows_subsystem = "windows"` en release para no abrir consola. Sin argumentos muestra la selección de rol. En modo primario, el mismo proceso sirve la PWA y la API con SQLite en loopback; en modo secundario, sirve la PWA y reenvía solamente `/api` y `/healthz` a la URL del primario. Así las URLs relativas del cliente web funcionan sin modificarlas.
+
+La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN únicamente con `--allow-lan` y una red de confianza o TLS. Los datos predeterminados están en `vxp-data/vxp.db` junto al ejecutable; `--data-dir` permite elegir otra ubicación.
+
 ## 3. Responsabilidades
 
 ### `vxp-core`
@@ -60,7 +66,13 @@ La PWA puede servirse desde el mismo origen por `vxp-server`. También puede pub
 - Caché local y cola persistente para mutaciones compatibles.
 - Reenvío ordenado al recuperar red; un conflicto detiene la cola.
 - Exportaciones offline desde la caché cuando existen datos.
-- Interfaz responsive y PWA instalable; no es una aplicación nativa.
+- Interfaz responsive y PWA instalable; el EXE de Windows utiliza exactamente esta misma compilación.
+
+### `vxp-desktop`
+
+- Embebe `apps/web/build` en el ejecutable y sirve los assets desde loopback.
+- Primaria: abre SQLite y expone la API autoritativa; secundaria: proxy local al primario.
+- No abre consola en release y no genera un instalador: el entregable es el `.exe` portable.
 
 ## 4. Autenticación y permisos
 
@@ -70,7 +82,7 @@ La PWA puede servirse desde el mismo origen por `vxp-server`. También puede pub
 | Bearer | Sesión de usuario | Obligatorio para la API comercial. |
 | Contraseña | Al menos 12 caracteres al crearla | Se almacena como hash Argon2id. |
 
-`/api/users` exige un usuario `admin`. No existe emparejamiento ni credencial de dispositivo independiente de la sesión de usuario.
+`/api/users` exige un usuario `admin`. `primary`/`secondary` describe la función de conexión del EXE, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
 
 ## 5. Offline PWA
 
@@ -96,4 +108,4 @@ La PWA puede servirse desde el mismo origen por `vxp-server`. También puede pub
 
 `packages/api/openapi.json` documenta las rutas del servidor web. `node scripts/check-api-contract.mjs` comprueba coincidencia con los handlers Rust.
 
-Los comandos de validación son `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo test --workspace`, las comprobaciones de `apps/web` y el E2E de Playwright. Los resultados deben ejecutarse y registrarse por separado.
+Los comandos de validación son `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo test --workspace`, las comprobaciones de `apps/web` y el E2E de Playwright. En Windows, `scripts/test-desktop.ps1` valida además los dos procesos del EXE y el subsistema GUI. Los resultados deben ejecutarse y registrarse por separado.

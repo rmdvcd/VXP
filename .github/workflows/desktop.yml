@@ -1,0 +1,56 @@
+name: Desktop portable Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    name: EXE portable, dos instancias y pruebas
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install and build web
+        run: |
+          npm --prefix apps/web ci --no-audit --no-fund
+          npm --prefix apps/web run build
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check Rust workspace
+        run: cargo check --workspace --locked
+      - name: Clippy Rust workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test Rust workspace and desktop integration
+        run: cargo test --workspace --locked
+      - name: Check OpenAPI contract
+        run: node scripts/check-api-contract.mjs
+      - name: Build portable executable
+        run: cargo build -p vxp-desktop --release --locked
+      - name: Run primary and secondary executable instances
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          ./scripts/test-desktop.ps1 2>&1 | Tee-Object -FilePath artifacts/desktop-smoke.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish desktop smoke evidence
+        if: always()
+        run: node -e "const fs=require('fs'); for (const [file,title] of [['artifacts/desktop-smoke.json','Desktop smoke'],['artifacts/desktop-smoke.log','Desktop smoke log']]) { if (fs.existsSync(file)) { const text=fs.readFileSync(file,'utf8'); console.log('::notice title='+title+'::'+text.replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')); } }"
+      - name: Upload portable executable and smoke evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxp-portable-windows
+          path: |
+            artifacts/VXP-Portable.exe
+            artifacts/desktop-smoke.json
+          if-no-files-found: error

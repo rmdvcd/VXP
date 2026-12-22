@@ -1,6 +1,6 @@
 # VXP
 
-VXP es una **PWA en SvelteKit con un núcleo y servidor en Rust** para gestionar productos, existencias, ventas y reportes. La aplicación web conserva datos y operaciones pendientes cuando pierde la conexión; el servidor Rust con SQLite es la fuente autoritativa cuando está disponible.
+VXP es una **PWA en SvelteKit con un núcleo y servidor en Rust** para gestionar productos, existencias, ventas y reportes. En Windows también se puede compilar un **EXE portable** que embebe la PWA; la instancia primaria inicia la API con SQLite y la secundaria se conecta a ella. La aplicación web conserva datos y operaciones pendientes cuando pierde la conexión; el servidor Rust con SQLite es la fuente autoritativa cuando está disponible.
 
 ## Arquitectura
 
@@ -16,7 +16,7 @@ Servidor Axum (crates/vxp-server) + SQLite
 Núcleo de dominio (crates/vxp-core)
 ```
 
-No hay aplicaciones Android, iOS o de escritorio, bindings UniFFI, emparejamiento de dispositivos ni servicio Appetize. La web responsive puede abrirse y instalarse en cualquier navegador compatible.
+No se reintroducen Android, iOS, bindings UniFFI, emparejamiento de dispositivos ni servicio Appetize. `crates/vxp-desktop` es un envoltorio Windows de la PWA actual, no el antiguo panel nativo: genera un único `.exe` portable y no abre consola en las compilaciones de release. La web responsive también puede abrirse en cualquier navegador compatible.
 
 Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
 
@@ -71,6 +71,27 @@ Los demás dispositivos deben usar la IP del servidor, no `localhost`. En redes 
 
 Si la PWA se publica como archivos estáticos en otro origen, compila con `VXP_API_BASE_URL=https://api.ejemplo.test` (sin barra final). El despliegue recomendado de un solo origen no necesita esa variable.
 
+## EXE portable para Windows
+
+La compilación de release usa `windows_subsystem = "windows"`, por lo que no muestra una consola al usuario. La PWA compilada se embebe en el binario; no necesita una carpeta web junto al EXE. Windows necesita el runtime WebView2 (incluido en Windows 11 y disponible para las versiones compatibles de Windows 10).
+
+```powershell
+npm --prefix apps/web run build
+cargo build -p vxp-desktop --release
+```
+
+El ejecutable se genera en `target/release/vxp-desktop.exe`. Al abrirlo sin argumentos aparece una pantalla para elegir **Primaria** o **Secundaria**. La primaria guarda `vxp.db` en `vxp-data` junto al ejecutable; la secundaria necesita la URL de la primaria. Para pruebas automatizadas también se pueden pasar argumentos:
+
+```powershell
+# Instancia primaria
+.\target\release\vxp-desktop.exe --role primary --listen 127.0.0.1:18787 --data-dir .\vxp-primary
+
+# Instancia secundaria, en otra ventana/proceso
+.\target\release\vxp-desktop.exe --role secondary --listen 127.0.0.1:15174 --server-url http://127.0.0.1:18787
+```
+
+La interfaz secundaria siempre escucha en loopback. Para exponer la API primaria en una LAN de confianza se requiere `--allow-lan`; no uses una red no fiable sin TLS. `scripts/test-desktop.ps1` ejecuta los dos procesos reales, comprueba el subsistema GUI del PE y verifica que la secundaria lee los datos creados por la primaria.
+
 ## Docker Compose para desarrollo
 
 ```bash
@@ -111,7 +132,7 @@ cd apps/web && npx playwright install chromium
 npm --prefix apps/web run test:e2e
 ```
 
-GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.
+GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. El workflow `.github/workflows/desktop.yml` compila en Windows el EXE portable, ejecuta las pruebas Rust/Desktop y el smoke test de las dos instancias. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.
 
 ## Documentación
 

@@ -1,11 +1,11 @@
 # VXP — Especificación del proyecto
 
 > Fecha de simplificación: 2026-12-18.
-> Alcance: una PWA SvelteKit con núcleo y servidor Rust, sin aplicaciones nativa s ni distribución Appetize.
+> Alcance: una PWA SvelteKit con núcleo y servidor Rust, más un EXE portable de Windows que embebe la PWA; sin Android, iOS ni distribución Appetize.
 
 ## 1. Producto y objetivos
 
-VXP gestiona productos, existencias, ventas y reportes desde una aplicación web instalable. El servidor Rust con SQLite conserva los datos autoritativos y la PWA conserva operaciones pendientes durante una falta de conexión.
+VXP gestiona productos, existencias, ventas y reportes desde una aplicación web instalable o desde su EXE portable de Windows. El servidor Rust con SQLite conserva los datos autoritativos y la PWA conserva operaciones pendientes durante una falta de conexión.
 
 Objetivos:
 
@@ -24,18 +24,19 @@ Objetivos:
 | `operator` | Consultas autorizadas, stock y ventas. |
 | `reader` | Solo lectura de recursos autorizados. |
 
-La autenticación pertenece a una sesión de usuario. No existen roles de conexión `primary`/`secondary` ni tokens de dispositivo.
+La autenticación pertenece a una sesión de usuario. En Desktop, `primary`/`secondary` describe la función de conexión: la primaria ejecuta API y SQLite; la secundaria se conecta a la primaria. No son roles comerciales ni tokens de dispositivo.
 
 ## 3. Superficies
 
 | Superficie | Contenido |
 |---|---|
 | PWA | `apps/web`: SvelteKit estática, responsive e instalable. |
+| EXE Windows | `crates/vxp-desktop`: PWA embebida, primaria con SQLite y secundaria conectada al primario; release sin consola. |
 | Núcleo | `crates/vxp-core`: modelo, validaciones y sincronización de dominio. |
 | Servidor | `crates/vxp-server`: Axum, API REST y SQLite. |
 | Desarrollo | `scripts/dev-api.mjs`: API temporal en memoria, no persistencia de producción. |
 
-No se incluyen aplicaciones Android, iOS o Desktop, binds UniFFI, emparejamiento QR, relay, VPS, base en la nube ni publicación en tiendas.
+No se incluyen aplicaciones Android o iOS, binds UniFFI, emparejamiento QR, relay, VPS, base en la nube ni publicación en tiendas.
 
 ## 4. Reglas de negocio
 
@@ -72,17 +73,19 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 
 ## 8. Criterios de aceptación
 
-- [x] La workspace Rust contiene solo `vxp-core` y `vxp-server`.
-- [x] La aplicación de usuario es la PWA SvelteKit en `apps/web`.
-- [x] Se eliminaron proyectos Android, iOS, Desktop y backend móvil.
-- [x] Se eliminaron UniFFI, Tauri, Appetize y los workflows nativos.
+- [x] La workspace Rust contiene `vxp-core`, `vxp-server` y el destino Windows `vxp-desktop`.
+- [x] La interfaz comercial es la PWA SvelteKit en `apps/web`, también embebida en el EXE.
+- [x] Se eliminó el antiguo Desktop nativo y no se reintrodujeron Android, iOS ni backend móvil.
+- [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [x] `Cargo.lock` regenerado con Cargo y metadatos del workspace verificados.
-- [x] `rustfmt` y validación web local: Svelte, 12 pruebas, cobertura, build y E2E.
-- [ ] `cargo check/test/clippy` local y CI de la workspace simplificada: pendiente por descarga de crates en este entorno.
+- [x] `Cargo.lock` regenerado con Cargo para incluir `vxp-desktop` y metadatos del workspace verificados.
+- [x] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE en CI general y Windows.
+- [x] EXE portable compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza.
 
 ## 9. Ejecución y evidencia
 
-Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación de esta simplificación. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
+Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
+
+Validación actual de este cambio: CI general `50955130236` y Desktop Windows `50955130333`, ambos exitosos. El smoke test registró subsystem GUI `2`, UI y health correctos en ambas instancias y lectura del producto `DESKTOP-1` desde la secundaria.
