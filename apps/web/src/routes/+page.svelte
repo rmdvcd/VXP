@@ -2,8 +2,10 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { getSummary, listProducts, listSales } from '$lib/api';
+  import { canManageSales } from '$lib/authz';
   import { availableStock, errorMessage, formatDate, formatMoney, isLowStock } from '$lib/format';
   import type { Product, Sale, Summary } from '$lib/types';
+  import { user } from '$lib/session';
   import Icon from '$lib/components/Icon.svelte';
 
   let summary: Summary | null = null;
@@ -14,6 +16,7 @@
 
   $: recentSales = sales.slice(0, 5);
   $: lowStock = products.filter(isLowStock).slice(0, 5);
+  $: canWrite = canManageSales($user?.role);
 
   onMount(() => { void load(); });
 
@@ -38,7 +41,7 @@
 
 <div class="page-header">
   <div><p class="eyebrow">Vista general</p><h1>Buenos días, tu negocio está al día</h1><p>Consulta el pulso de ventas e existencias sin salir de tu espacio local.</p></div>
-  <div class="page-actions"><a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a><a class="button button-primary" href="/ventas"><Icon name="plus" size={18} />Nueva venta</a></div>
+  <div class="page-actions"><a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>{#if canWrite}<a class="button button-primary" href="/ventas"><Icon name="plus" size={18} />Nueva venta</a>{/if}</div>
 </div>
 
 {#if error}
@@ -61,7 +64,7 @@
           {#each recentSales as sale (sale.id)}<tr><td data-label="Venta"><strong class="sale-id" title={sale.id}>#{sale.id}</strong></td><td data-label="Fecha">{formatDate(sale.created_at)}</td><td data-label="Líneas">{sale.lines.length}</td><td data-label="Total"><strong>{formatMoney(sale.total_cents)}</strong></td></tr>{/each}
         </tbody></table></div>
       {:else}
-        <div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Aún no hay ventas</h3><p>Registra la primera venta para ver aquí el movimiento de tu negocio.</p><a class="button button-primary" href="/ventas">Registrar venta</a></div>
+        <div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Aún no hay ventas</h3><p>{canWrite ? 'Registra la primera venta para ver aquí el movimiento de tu negocio.' : 'Todavía no hay ventas registradas.'}</p>{#if canWrite}<a class="button button-primary" href="/ventas">Registrar venta</a>{/if}</div>
       {/if}
     </section>
 

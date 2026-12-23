@@ -54,6 +54,25 @@ pub fn hash_token(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
+/// Extrae el bearer estricto generado por VXP.
+///
+/// Los tokens de sesión usan URL_SAFE_NO_PAD: solo admite letras ASCII,
+/// números, guion y guion bajo. No se aceptan delimitadores adicionales,
+/// comas, espacios ni caracteres de control.
+pub fn bearer_token(authorization: Option<&str>) -> Option<&str> {
+    let (scheme, token) = authorization?.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer")
+        || token.is_empty()
+        || token.len() > 256
+        || !token.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+        })
+    {
+        return None;
+    }
+    Some(token)
+}
+
 pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
     let token = random_token();
     let now = Utc::now();
@@ -71,10 +90,7 @@ pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
 
 /// Autentica una sesión de usuario para la API comercial.
 pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<AuthUser> {
-    let token = authorization
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|value| !value.is_empty())
-        .ok_or(AppError::Unauthorized)?;
+    let token = bearer_token(authorization).ok_or(AppError::Unauthorized)?;
     let token_hash = hash_token(token);
     let now = Utc::now().timestamp();
 
@@ -165,5 +181,27 @@ mod tests {
         let session = create_session(&mut db, &user.id).unwrap();
         assert!(authenticate(&db, Some(&format!("Bearer {session}"))).is_ok());
         assert!(authenticate(&db, Some(&format!("Bearer {session}-invalido"))).is_err());
+    }
+
+    #[test]
+    fn bearer_parser_rejects_ambiguous_or_non_session_tokens() {
+        assert_eq!(bearer_token(Some("Bearer abc-DEF_123")), Some("abc-DEF_123"));
+        assert_eq!(bearer_token(Some("bearer abc")), Some("abc"));
+        for value in [
+            "",
+            "Bearer",
+            "Bearer ",
+            "Bearer  abc",
+            "Bearer abc def",
+            "Bearer abc,def",
+            "Bearer abc:def",
+            "Bearer\tabc",
+            "Basic abc",
+            "Bearer tóken",
+        ] {
+            assert_eq!(bearer_token(Some(value)), None, "debe rechazar {value:?}");
+        }
+        assert_eq!(bearer_token(None), None);
+        assert_eq!(bearer_token(Some(&format!("Bearer {}", "a".repeat(257)))), None);
     }
 }

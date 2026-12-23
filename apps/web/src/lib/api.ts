@@ -1,16 +1,29 @@
 import { browser } from '$app/environment';
 import type {
   AuthResponse,
+  AdvancedReport,
+  AuditEvent,
+  Backup,
+  Contact,
+  ContactInput,
   Product,
   ProductInput,
+  PurchaseOrder,
+  PurchaseOrderInput,
+  RestoreResult,
   Sale,
+  SaleDetail,
   SaleLineInput,
+  SaleOptions,
+  Settings,
   StockInput,
   Summary,
   SyncChanges,
-  User
+  User,
+  UserInput
 } from './types';
 import {
+  applySyncChanges,
   cacheGet,
   cachedGet,
   clearOfflineData,
@@ -21,6 +34,7 @@ import {
   operationForSync,
   pendingCount,
   rememberProductId,
+  rememberSaleId,
   removeOperation,
   type FlushResult,
   type PendingOperation
@@ -30,6 +44,7 @@ const TOKEN_KEY = 'vxp.session.token';
 const USER_KEY = 'vxp.session.user';
 const configuredBaseUrl = import.meta.env.VXP_API_BASE_URL as string | undefined;
 const API_BASE_URL = (configuredBaseUrl || '').replace(/\/$/, '');
+const API_SOURCE = API_BASE_URL || 'same-origin';
 
 export class ApiError extends Error {
   status: number;
@@ -43,30 +58,54 @@ export class ApiError extends Error {
 
 function apiUrl(path: string): string { return `${API_BASE_URL}${path}`; }
 
-export function getToken(): string | null {
+function readAuthValue(key: string): string | null {
   if (!browser) return null;
-  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  try {
+    const current = sessionStorage.getItem(key);
+    if (current !== null) return current;
+    // Migra una sesión antigua una sola vez y retira el token persistente.
+    const legacy = localStorage.getItem(key);
+    if (legacy !== null) {
+      sessionStorage.setItem(key, legacy);
+      localStorage.removeItem(key);
+      return legacy;
+    }
+  } catch { /* el almacenamiento puede estar deshabilitado */ }
+  return null;
+}
+
+export function getToken(): string | null {
+  return readAuthValue(TOKEN_KEY);
 }
 
 export function getStoredUser(): User | null {
-  if (!browser) return null;
-  try {
-    const value = localStorage.getItem(USER_KEY);
-    return value ? (JSON.parse(value) as User) : null;
-  } catch { return null; }
+  const value = readAuthValue(USER_KEY);
+  if (!value) return null;
+  try { return JSON.parse(value) as User; } catch { return null; }
 }
 
 export function saveSession(session: AuthResponse): void {
   if (!browser) return;
-  localStorage.setItem(TOKEN_KEY, session.token);
-  localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  sessionStorage.setItem(TOKEN_KEY, session.token);
+  sessionStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  // No dejar una copia persistente de credenciales en localStorage.
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
 }
 
+/** Limpia credenciales, pero conserva deliberadamente caché y cola offline. */
 export function clearSession(): void {
   if (!browser) return;
-  for (const key of [TOKEN_KEY, USER_KEY]) {
-    try { localStorage.removeItem(key); } catch { /* continúa con la siguiente clave */ }
+  for (const storage of [sessionStorage, localStorage]) {
+    for (const key of [TOKEN_KEY, USER_KEY]) {
+      try { storage.removeItem(key); } catch { /* continúa con la siguiente clave */ }
+    }
   }
+}
+
+/** Limpieza explícita para cuando el usuario acepta descartar lo offline. */
+export function clearSessionAndOffline(): void {
+  clearSession();
   clearOfflineData();
 }
 
@@ -88,6 +127,10 @@ async function responseError(response: Response): Promise<ApiError> {
       ? String(data.error)
       : `La solicitud falló (${response.status})`;
   return new ApiError(message, response.status);
+}
+
+function isTemporaryGatewayStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
 }
 
 function isOfflineMutation(path: string, options: RequestInit): boolean {
@@ -140,27 +183,42 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   } catch {
     if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
     if (method === 'GET') {
-      const cached = cachedGet(path);
+      const cached = cachedGet(path, API_SOURCE);
       if (cached !== undefined) return cached as T;
     }
     throw new ApiError('No se pudo conectar con el servidor. La operación quedará pendiente si es compatible.', 0);
   }
 
   if (response.status === 204) return undefined as T;
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) {
+    if (isTemporaryGatewayStatus(response.status)) {
+      if (method === 'GET') {
+        const cached = cachedGet(path, API_SOURCE);
+        if (cached !== undefined) return cached as T;
+      }
+      if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
+    }
+    throw await responseError(response);
+  }
   const text = await response.text();
   let data: unknown = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = text; }
   }
-  if (method === 'GET') cacheGet(path, data);
+  if (method === 'GET') cacheGet(path, data, API_SOURCE);
   return data as T;
 }
 
 async function requestBlob(path: string): Promise<Blob> {
   try {
     const response = await fetch(apiUrl(path), { headers: authHeaders() });
-    if (!response.ok) throw await responseError(response);
+    if (!response.ok) {
+      const error = await responseError(response);
+      if (isTemporaryGatewayStatus(response.status)) {
+        throw new ApiError('El servidor no está disponible temporalmente.', 0);
+      }
+      throw error;
+    }
     return await response.blob();
   } catch (cause) {
     if (cause instanceof ApiError && cause.status !== 0) throw cause;
@@ -192,21 +250,95 @@ export const adjustStock = (id: string, input: StockInput) =>
   request<Product>(`/api/products/${id}/stock`, { method: 'POST', body: JSON.stringify(input) });
 
 export const listSales = () => request<Sale[]>('/api/sales');
-export const createSale = (lines: SaleLineInput[]) =>
-  request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify({ lines }) });
+export const createSale = (lines: SaleLineInput[], options: SaleOptions = {}) =>
+  request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify({ lines, ...options }) });
+export const getSaleDetail = (id: string) => request<SaleDetail>(`/api/sales/${encodeURIComponent(id)}`);
+export const cancelSale = async (id: string, input: { expected_revision: number; reason: string }): Promise<SaleDetail> => {
+  const detail = await request<SaleDetail>(`/api/sales/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST', body: JSON.stringify(input)
+  });
+  cacheGet(`/api/sales/${encodeURIComponent(id)}`, detail, API_SOURCE);
+  return detail;
+};
+
+export type ContactKind = 'customers' | 'suppliers';
+export const listContacts = (kind: ContactKind, includeInactive = false) =>
+  request<Contact[]>(`/api/${kind}${includeInactive ? '?include_inactive=true' : ''}`);
+export const getContact = (kind: ContactKind, id: string) =>
+  request<Contact>(`/api/${kind}/${encodeURIComponent(id)}`);
+export const createContact = (kind: ContactKind, input: ContactInput) =>
+  request<Contact>(`/api/${kind}`, { method: 'POST', body: JSON.stringify(input) });
+export const updateContact = (kind: ContactKind, id: string, input: ContactInput) =>
+  request<Contact>(`/api/${kind}/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) });
+export const deleteContact = (kind: ContactKind, id: string, expectedRevision: number) =>
+  request<void>(`/api/${kind}/${encodeURIComponent(id)}?expected_revision=${expectedRevision}`, { method: 'DELETE' });
+
+export const listPurchaseOrders = () => request<PurchaseOrder[]>('/api/purchase-orders');
+export const getPurchaseOrder = (id: string) => request<PurchaseOrder>(`/api/purchase-orders/${encodeURIComponent(id)}`);
+export const createPurchaseOrder = (input: PurchaseOrderInput) =>
+  request<PurchaseOrder>('/api/purchase-orders', { method: 'POST', body: JSON.stringify(input) });
+export const receivePurchaseOrder = (id: string, expectedRevision: number) =>
+  request<PurchaseOrder>(`/api/purchase-orders/${encodeURIComponent(id)}/receive`, {
+    method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
+
+export const getSettings = () => request<Settings>('/api/settings');
+export const updateSettings = async (input: Settings): Promise<Settings> => {
+  const settings = await request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) });
+  cacheGet('/api/settings', settings, API_SOURCE);
+  return settings;
+};
+export const getAdvancedReport = (from?: number, to?: number) => {
+  const query = new URLSearchParams();
+  if (from !== undefined) query.set('from', String(from));
+  if (to !== undefined) query.set('to', String(to));
+  const suffix = query.size ? `?${query.toString()}` : '';
+  return request<AdvancedReport>(`/api/reports/advanced${suffix}`);
+};
 export const getSummary = () => request<Summary>('/api/reports/summary');
 export const getLowStock = () => request<Product[]>('/api/reports/low-stock');
-export const getSyncChanges = (since = 0) => request<SyncChanges>(`/api/sync/changes?since=${since}`);
+export const getSyncChanges = async (since = 0, allNow = false): Promise<SyncChanges> => {
+  const query = new URLSearchParams({ since: String(since) });
+  if (allNow) query.set('all_now', 'true');
+  const changes = await request<SyncChanges>(`/api/sync/changes?${query.toString()}`);
+  applySyncChanges(changes, API_SOURCE, allNow);
+  return changes;
+};
+export const listAuditEvents = () => request<AuditEvent[]>('/api/audit');
+export const listUsers = () => request<User[]>('/api/users');
+export const createUser = (input: UserInput) =>
+  request<User>('/api/users', { method: 'POST', body: JSON.stringify(input) });
+export const restoreBackup = (input: Backup) =>
+  request<RestoreResult>('/api/backup/restore', { method: 'POST', body: JSON.stringify(input) });
 
 export function pendingOfflineCount(): number { return pendingCount(); }
 
 let syncInFlight: Promise<FlushResult> | null = null;
 
-export function syncPendingOperations(): Promise<FlushResult> {
+export async function refreshAuthoritativeCache(): Promise<void> {
+  const changes = await getSyncChanges(0, true);
+  if (Array.isArray(changes.products)) cacheGet('/api/products', changes.products, API_SOURCE);
+  if (Array.isArray(changes.sales)) cacheGet('/api/sales', changes.sales, API_SOURCE);
+  await Promise.all([getSummary(), getLowStock()]);
+  if (!changes.settings) {
+    // Compatibilidad con respuestas sync antiguas o demo incompleta.
+    try { await getSettings(); } catch { /* recurso opcional */ }
+  }
+}
+
+export function syncPendingOperations(refreshAfter = false): Promise<FlushResult> {
   // El layout y Ajustes pueden recibir el mismo evento `online`. Comparte la
   // ejecución para no enviar dos veces la misma operación de la cola.
   if (syncInFlight) return syncInFlight;
-  if (!pendingCount()) return Promise.resolve({ synced: 0, remaining: 0 });
+  if (!pendingCount()) {
+    if (!refreshAfter) return Promise.resolve({ synced: 0, remaining: 0 });
+    const running = refreshAuthoritativeCache()
+      .then(() => ({ synced: 0, remaining: 0 }))
+      .catch((error: unknown) => ({ synced: 0, remaining: 0, error }))
+      .finally(() => { syncInFlight = null; });
+    syncInFlight = running;
+    return running;
+  }
 
   const running = flushPendingOperations(async (operation) => {
     const mapped = operationForSync(operation);
@@ -225,13 +357,20 @@ export function syncPendingOperations(): Promise<FlushResult> {
     if (mapped.method === 'POST' && mapped.path === '/api/products') {
       const created = await response.json() as Product;
       if (created.id) rememberProductId(operation.id, created.id);
+    } else if (mapped.method === 'POST' && mapped.path === '/api/sales') {
+      const created = await response.json() as Sale;
+      if (created.id) rememberSaleId(operation.id, created);
     }
+  }).then(async (result) => {
+    if (refreshAfter && !result.error && result.synced > 0) {
+      // No converter un refresco fallido en una pérdida de la cola ya enviada.
+      try { await refreshAuthoritativeCache(); } catch { /* se reintentará en línea */ }
+    }
+    return result;
   }).finally(() => {
     syncInFlight = null;
   });
   syncInFlight = running;
-  // La caché sigue disponible para consultas y exportaciones offline. Una
-  // próxima lectura en línea la actualiza con el estado autoritativo.
   return running;
 }
 
@@ -250,6 +389,10 @@ async function downloadFile(path: string, filename: string): Promise<void> {
   downloadBlob(await requestBlob(path), filename);
 }
 
+export async function downloadBackup(): Promise<void> {
+  await downloadFile('/api/backup', 'vxp-backup.json');
+}
+
 function csvCell(value: unknown): string {
   const text = String(value ?? '');
   const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
@@ -258,7 +401,7 @@ function csvCell(value: unknown): string {
 
 function offlineExport(kind: 'products' | 'sales', format: 'csv' | 'json'): void {
   const path = kind === 'products' ? '/api/products' : '/api/sales';
-  const value = cachedGet(path) as Product[] | Sale[] | undefined;
+  const value = cachedGet(path, API_SOURCE) as Product[] | Sale[] | undefined;
   if (!value) throw new ApiError('No hay datos en caché para exportar offline.', 0);
   const filename = `vxp-${kind === 'products' ? 'productos' : 'ventas'}.${format}`;
   if (format === 'json') {

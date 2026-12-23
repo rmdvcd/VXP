@@ -28,6 +28,7 @@ import {
   updateProduct
 } from './api';
 import { restoreSession } from './session';
+import { offlineMetadata } from './offline';
 import type { AuthResponse, ProductInput } from './types';
 
 const session: AuthResponse = {
@@ -55,6 +56,7 @@ describe('API client', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -62,6 +64,7 @@ describe('API client', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it('stores and clears a local session safely', () => {
@@ -70,7 +73,9 @@ describe('API client', () => {
     saveSession(session);
     expect(getToken()).toBe(session.token);
     expect(getStoredUser()).toEqual(session.user);
-    localStorage.setItem('vxp.session.user', '{invalid');
+    expect(sessionStorage.getItem('vxp.session.token')).toBe(session.token);
+    expect(localStorage.getItem('vxp.session.token')).toBeNull();
+    sessionStorage.setItem('vxp.session.user', '{invalid');
     expect(getStoredUser()).toBeNull();
     clearSession();
     expect(getToken()).toBeNull();
@@ -88,6 +93,14 @@ describe('API client', () => {
     await restoreSession();
     expect(getToken()).toBeNull();
     expect(getStoredUser()).toBeNull();
+  });
+
+  it('keeps the session and offline queue after a permission response', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Permiso insuficiente' }, 403));
+    await restoreSession();
+    expect(getToken()).toBe(session.token);
+    expect(getStoredUser()).toEqual(session.user);
   });
 
   it('builds authenticated requests for the MVP resource API', async () => {
@@ -131,6 +144,16 @@ describe('API client', () => {
 
     fetchMock.mockResolvedValueOnce(new Response('error de servidor', { status: 500 }));
     await expect(listProducts()).rejects.toMatchObject({ name: 'ApiError', message: 'La solicitud falló (500)', status: 500 });
+  });
+
+  it('uses cached reads only for temporary gateway failures', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Bad gateway' }, 502));
+    await expect(listProducts()).resolves.toEqual([product]);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Forbidden' }, 403));
+    await expect(listProducts()).rejects.toMatchObject({ status: 403 });
   });
 
   it('queues an offline sale and synchronizes it without losing the queue', async () => {
@@ -207,6 +230,14 @@ describe('API client', () => {
     });
   });
 
+  it('records the source and freshness of the offline cache', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    expect(offlineMetadata()?.source).toBe('same-origin');
+    expect(Number.isFinite(Date.parse(offlineMetadata()?.updatedAt || ''))).toBe(true);
+  });
+
   it('rejects unsafe offline totals without leaving a queued operation', async () => {
     saveSession(session);
     fetchMock.mockResolvedValueOnce(jsonResponse([product]));
@@ -279,5 +310,12 @@ describe('API client', () => {
     await expect(first).resolves.toMatchObject({ synced: 1, remaining: 0 });
     await second;
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests an authoritative full snapshot with all_now', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ products: [], sales: [], server_time_ms: 123 }));
+    await getSyncChanges(123, true);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/sync/changes?since=123&all_now=true');
   });
 });

@@ -1,4 +1,4 @@
-import type { Product, ProductInput, Sale, SaleLineInput, Summary } from './types';
+import type { Contact, Product, ProductInput, PurchaseOrder, Sale, SaleDetail, SaleLineInput, Settings, Summary, SyncChanges } from './types';
 
 export interface PendingOperation {
   id: string;
@@ -6,6 +6,11 @@ export interface PendingOperation {
   path: string;
   body: Record<string, unknown>;
   createdAt: string;
+}
+
+interface OfflineMetadata {
+  source: string;
+  updatedAt: string;
 }
 
 interface OfflineCache {
@@ -17,6 +22,18 @@ interface OfflineCache {
   salesComplete: boolean;
   summaryDirty: boolean;
   lowStockDirty: boolean;
+  customers: Contact[] | null;
+  suppliers: Contact[] | null;
+  customersComplete: boolean;
+  suppliersComplete: boolean;
+  customersIncludeInactive: boolean;
+  suppliersIncludeInactive: boolean;
+  purchaseOrders: PurchaseOrder[] | null;
+  purchaseOrdersComplete: boolean;
+  saleDetails: SaleDetail[] | null;
+  saleDetailsComplete: boolean;
+  settings: Settings | null;
+  metadata: OfflineMetadata | null;
 }
 
 const CACHE_KEY = 'vxp.offline.cache';
@@ -25,7 +42,13 @@ const ID_MAP_KEY = 'vxp.offline.product-ids';
 const emptyCache = (): OfflineCache => ({
   products: [], sales: [], summary: null, lowStock: null,
   productsComplete: false, salesComplete: false,
-  summaryDirty: true, lowStockDirty: true
+  summaryDirty: true, lowStockDirty: true,
+  customers: null, suppliers: null,
+  customersComplete: false, suppliersComplete: false,
+  customersIncludeInactive: false, suppliersIncludeInactive: false,
+  purchaseOrders: null, purchaseOrdersComplete: false,
+  saleDetails: null, saleDetailsComplete: false, settings: null,
+  metadata: null
 });
 
 function read<T>(key: string, fallback: T): T {
@@ -51,6 +74,12 @@ function cache(): OfflineCache {
   const current: OfflineCache = { ...emptyCache(), ...value };
   if (!('summaryDirty' in value) && value.summary) current.summaryDirty = false;
   if (!('lowStockDirty' in value) && Array.isArray(value.lowStock)) current.lowStockDirty = false;
+  // Los campos nuevos se infieren con cautela: una lista de contactos
+  // activa no se presenta como una lista completa que incluye archivados.
+  if (!('customersComplete' in value)) current.customersComplete = Array.isArray(value.customers);
+  if (!('suppliersComplete' in value)) current.suppliersComplete = Array.isArray(value.suppliers);
+  if (!('purchaseOrdersComplete' in value)) current.purchaseOrdersComplete = Array.isArray(value.purchaseOrders);
+  if (!('saleDetailsComplete' in value)) current.saleDetailsComplete = Array.isArray(value.saleDetails);
   return current;
 }
 
@@ -124,6 +153,41 @@ export function rememberProductId(localId: string, serverId: string): void {
       line.product_id === localId ? { ...line, product_id: serverId } : line
     )
   }));
+  current.saleDetails = current.saleDetails?.map((detail) => ({
+    ...detail,
+    sale: {
+      ...detail.sale,
+      lines: detail.sale.lines.map((line) =>
+        line.product_id === localId ? { ...line, product_id: serverId } : line
+      )
+    }
+  })) || null;
+  saveCache(current);
+}
+
+/** Reemplaza una venta temporal por la respuesta autoritativa. */
+export function rememberSaleId(localId: string, serverSale: Sale): void {
+  const current = cache();
+  const localDetail = current.saleDetails?.find((detail) => detail.sale.id === localId);
+  const existingDetail = current.saleDetails?.find((detail) => detail.sale.id === serverSale.id);
+  const withoutLocalSale = current.sales.filter((sale) => sale.id !== localId);
+  current.sales = withoutLocalSale.some((sale) => sale.id === serverSale.id)
+    ? withoutLocalSale.map((sale) => sale.id === serverSale.id ? serverSale : sale)
+    : [serverSale, ...withoutLocalSale];
+  if (current.saleDetails) {
+    const metadata = localDetail?.metadata || existingDetail?.metadata;
+    current.saleDetails = current.saleDetails.filter((detail) =>
+      detail.sale.id !== localId && detail.sale.id !== serverSale.id
+    );
+    if (metadata) {
+      current.saleDetails.unshift({
+        sale: serverSale,
+        metadata: { ...metadata, sale_id: serverSale.id }
+      });
+    }
+  }
+  // Confirmar una venta no convierte una caché parcial en una lista completa.
+  current.summaryDirty = true;
   saveCache(current);
 }
 
@@ -158,9 +222,119 @@ export function clearOfflineData(): void {
   }
 }
 
-export function cacheGet(path: string, value: unknown): void {
+function mergeById<T extends { id: string }>(current: T[] | null, incoming: T[], replace: boolean): T[] {
+  if (replace) return incoming;
+  const merged = new Map<string, T>((current || []).map((item) => [item.id, item]));
+  for (const item of incoming) merged.set(item.id, item);
+  return [...merged.values()];
+}
+
+function mergeSaleDetails(current: SaleDetail[] | null, incoming: SaleDetail[]): SaleDetail[] {
+  const merged = new Map<string, SaleDetail>((current || []).map((detail) => [detail.sale.id, detail]));
+  for (const detail of incoming) merged.set(detail.sale.id, detail);
+  return [...merged.values()];
+}
+
+function saleIsCancelledIn(current: OfflineCache, saleId: string): boolean {
+  return current.saleDetails?.some((detail) =>
+    detail.sale.id === saleId && detail.metadata.status === 'cancelled'
+  ) === true;
+}
+
+/** Exportado para que los reportes offline respeten el estado de la venta. */
+export function isSaleCancelled(saleId: string): boolean {
+  return saleIsCancelledIn(cache(), saleId);
+}
+
+export function applySyncChanges(changes: SyncChanges, source = 'same-origin', replace = false): void {
+  const current = cache();
+  let inventoryChanged = false;
+  let salesChanged = false;
+
+  if (Array.isArray(changes.products)) {
+    current.products = mergeById(current.products, changes.products, replace);
+    if (replace) current.productsComplete = true;
+    inventoryChanged = true;
+  } else if (replace) {
+    current.productsComplete = false;
+  }
+  if (Array.isArray(changes.sales)) {
+    current.sales = mergeById(current.sales, changes.sales, replace);
+    if (replace) current.salesComplete = true;
+    salesChanged = true;
+  } else if (replace) {
+    current.salesComplete = false;
+  }
+
+  if (replace) {
+    current.customers = Array.isArray(changes.customers) ? changes.customers : null;
+    current.customersComplete = Array.isArray(changes.customers);
+    // sync_changes_extended siempre lista contactos, incluidos los archivados.
+    current.customersIncludeInactive = Array.isArray(changes.customers);
+    current.suppliers = Array.isArray(changes.suppliers) ? changes.suppliers : null;
+    current.suppliersComplete = Array.isArray(changes.suppliers);
+    current.suppliersIncludeInactive = Array.isArray(changes.suppliers);
+    current.purchaseOrders = Array.isArray(changes.purchase_orders) ? changes.purchase_orders : null;
+    current.purchaseOrdersComplete = Array.isArray(changes.purchase_orders);
+    current.saleDetails = Array.isArray(changes.sale_details) ? changes.sale_details : null;
+    current.saleDetailsComplete = Array.isArray(changes.sale_details);
+  } else {
+    if (Array.isArray(changes.customers)) current.customers = mergeById(current.customers, changes.customers, false);
+    if (Array.isArray(changes.suppliers)) current.suppliers = mergeById(current.suppliers, changes.suppliers, false);
+    if (Array.isArray(changes.purchase_orders)) current.purchaseOrders = mergeById(current.purchaseOrders, changes.purchase_orders, false);
+    if (Array.isArray(changes.sale_details)) {
+      current.saleDetails = mergeSaleDetails(current.saleDetails, changes.sale_details);
+      salesChanged = true;
+    }
+  }
+
+  if (Array.isArray(changes.tombstones)) {
+    for (const tombstone of changes.tombstones) {
+      if (tombstone.entity_type === 'product') {
+        current.products = current.products.map((product) =>
+          product.id === tombstone.entity_id ? { ...product, active: false } : product
+        );
+        inventoryChanged = true;
+      } else if (tombstone.entity_type === 'customer') {
+        current.customers = current.customers?.map((contact) =>
+          contact.id === tombstone.entity_id ? { ...contact, active: false } : contact
+        ) || null;
+      } else if (tombstone.entity_type === 'supplier') {
+        current.suppliers = current.suppliers?.map((contact) =>
+          contact.id === tombstone.entity_id ? { ...contact, active: false } : contact
+        ) || null;
+      }
+    }
+  }
+  if (changes.settings) current.settings = changes.settings;
+  if (inventoryChanged) {
+    current.summaryDirty = true;
+    current.lowStockDirty = true;
+  }
+  if (salesChanged) current.summaryDirty = true;
+  current.metadata = { source, updatedAt: new Date().toISOString() };
+  saveCache(current);
+}
+
+function saleDetailPathId(path: string): string | null {
+  const match = path.match(/^\/api\/sales\/([^/?]+)$/);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
+}
+
+function contactCacheMode(path: string, collection: 'customers' | 'suppliers'): 'active' | 'all' | null {
+  const collectionPath = `/api/${collection}`;
+  if (path === collectionPath) return 'active';
+  if (!path.startsWith(`${collectionPath}?`)) return null;
+  const query = new URLSearchParams(path.split('?')[1] || '');
+  if ([...query.keys()].some((key) => key !== 'include_inactive')) return null;
+  return query.get('include_inactive') === 'true' ? 'all' : 'active';
+}
+
+export function cacheGet(path: string, value: unknown, source = 'same-origin'): void {
   if (!path.startsWith('/api/') || path.includes('/auth/')) return;
   const current = cache();
+  current.metadata = { source, updatedAt: new Date().toISOString() };
   if (path === '/api/products' || path.startsWith('/api/products?')) {
     if (Array.isArray(value) && !path.includes('?')) {
       current.products = value as Product[];
@@ -172,12 +346,32 @@ export function cacheGet(path: string, value: unknown): void {
     current.sales = value as Sale[];
     current.salesComplete = true;
     if (current.productsComplete) current.summaryDirty = true;
+  } else if (contactCacheMode(path, 'customers') && Array.isArray(value)) {
+    current.customers = value as Contact[];
+    current.customersComplete = true;
+    current.customersIncludeInactive = contactCacheMode(path, 'customers') === 'all';
+  } else if (contactCacheMode(path, 'suppliers') && Array.isArray(value)) {
+    current.suppliers = value as Contact[];
+    current.suppliersComplete = true;
+    current.suppliersIncludeInactive = contactCacheMode(path, 'suppliers') === 'all';
+  } else if (path === '/api/purchase-orders' && Array.isArray(value)) {
+    current.purchaseOrders = value as PurchaseOrder[];
+    current.purchaseOrdersComplete = true;
+  } else if (path === '/api/settings' && value) {
+    current.settings = value as Settings;
   } else if (path === '/api/reports/summary' && value) {
     current.summary = value as Summary;
     current.summaryDirty = false;
   } else if (path === '/api/reports/low-stock' && Array.isArray(value)) {
     current.lowStock = value as Product[];
     current.lowStockDirty = false;
+  } else if (saleDetailPathId(path) && value) {
+    const detail = value as SaleDetail;
+    if (detail.sale?.id && detail.metadata?.sale_id) {
+      current.saleDetails = [detail, ...(current.saleDetails || []).filter((item) => item.sale.id !== detail.sale.id)];
+      current.sales = [detail.sale, ...current.sales.filter((item) => item.id !== detail.sale.id)];
+      current.summaryDirty = true;
+    }
   } else {
     const productMatch = path.match(/^\/api\/products\/([^/?]+)$/);
     if (productMatch && value) {
@@ -194,9 +388,10 @@ export function cacheGet(path: string, value: unknown): void {
   }
 }
 
-export function cachedGet(path: string): unknown {
+export function cachedGet(path: string, source = 'same-origin'): unknown {
   if (!hasCachedData()) return undefined;
   const current = cache();
+  if (current.metadata && current.metadata.source !== source) return undefined;
   if (path === '/api/products' || path.startsWith('/api/products?')) {
     const activeProducts = current.products.filter((product) => product.active);
     const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.toLowerCase();
@@ -206,6 +401,26 @@ export function cachedGet(path: string): unknown {
     );
   }
   if (path === '/api/sales') return current.sales;
+  if (path === '/api/customers' || path.startsWith('/api/customers?')) {
+    if (!current.customersComplete || !current.customers) return undefined;
+    const query = new URLSearchParams(path.split('?')[1] || '');
+    const includeInactive = query.get('include_inactive') === 'true';
+    if (includeInactive && !current.customersIncludeInactive) return undefined;
+    const search = query.get('search')?.toLowerCase();
+    return current.customers
+      .filter((contact) => includeInactive || contact.active)
+      .filter((contact) => !search || `${contact.name} ${contact.email || ''}`.toLowerCase().includes(search));
+  }
+  if (path === '/api/suppliers' || path.startsWith('/api/suppliers?')) {
+    if (!current.suppliersComplete || !current.suppliers) return undefined;
+    const includeInactive = new URLSearchParams(path.split('?')[1] || '').get('include_inactive') === 'true';
+    if (includeInactive && !current.suppliersIncludeInactive) return undefined;
+    return current.suppliers.filter((contact) => includeInactive || contact.active);
+  }
+  if (path === '/api/purchase-orders') return current.purchaseOrdersComplete ? current.purchaseOrders || undefined : undefined;
+  if (path === '/api/settings') return current.settings || undefined;
+  const saleDetailId = saleDetailPathId(path);
+  if (saleDetailId) return current.saleDetails?.find((detail) => detail.sale.id === saleDetailId);
   if (path === '/api/reports/summary') {
     if (current.summaryDirty) {
       const derived = deriveSummary(current);
@@ -227,6 +442,18 @@ export function cachedGet(path: string): unknown {
   const productMatch = path.match(/^\/api\/products\/([^/?]+)$/);
   if (productMatch) return current.products.find((product) => product.id === productMatch[1] && product.active);
   return undefined;
+}
+
+export function offlineMetadata(): OfflineMetadata | null {
+  const metadata = cache().metadata;
+  return metadata ? { ...metadata } : null;
+}
+
+export function offlineCacheIsStale(maxAgeMs = 24 * 60 * 60 * 1000): boolean {
+  const metadata = cache().metadata;
+  if (!metadata) return true;
+  const updated = Date.parse(metadata.updatedAt);
+  return !Number.isFinite(updated) || Date.now() - updated > maxAgeMs;
 }
 
 function productFromInput(operation: PendingOperation): Product {
@@ -277,18 +504,27 @@ function deriveSummary(current: OfflineCache): Summary | null {
   const active = current.products.filter((product) => product.active);
   let inventoryValue = 0;
   for (const product of active) {
-    inventoryValue += product.price_cents * product.stock_on_hand;
+    const lineValue = product.price_cents * product.stock_on_hand;
+    if (!Number.isSafeInteger(lineValue)) return null;
+    inventoryValue += lineValue;
     if (!Number.isSafeInteger(inventoryValue)) return null;
   }
 
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setUTCDate(end.getUTCDate() + 1);
+  // El servidor agrupa el resumen en el día local configurado, no en UTC.
+  const offset = current.settings?.utc_offset_minutes ?? 0;
+  if (!Number.isSafeInteger(offset)) return null;
+  const boundedOffset = Math.max(-840, Math.min(840, offset));
+  const localNow = new Date(Date.now() + boundedOffset * 60_000);
+  const start = Date.UTC(
+    localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()
+  ) - boundedOffset * 60_000;
+  const end = start + 86_400_000;
   let salesToday = 0;
   let revenue = 0;
   for (const sale of current.sales) {
-    const created = new Date(sale.created_at);
+    if (saleIsCancelledIn(current, sale.id)) continue;
+    const created = Date.parse(sale.created_at);
+    if (!Number.isFinite(created) || !Number.isSafeInteger(sale.total_cents)) return null;
     if (created >= start && created < end) {
       salesToday += 1;
       revenue += sale.total_cents;
@@ -393,7 +629,14 @@ export function enqueueMutation(operation: PendingOperation): unknown {
   }
 
   if (operation.method === 'POST' && operation.path === '/api/sales') {
-    const input = operation.body as unknown as { lines: SaleLineInput[] };
+    const input = operation.body as unknown as {
+      lines: SaleLineInput[];
+      customer_id?: string | null;
+      payment_method?: string | null;
+      notes?: string | null;
+      discount_cents?: number;
+      tax_cents?: number;
+    };
     if (!Array.isArray(input.lines) || !input.lines.length) throw new Error('La venta necesita líneas.');
     const quantities = new Map<string, number>();
     for (const line of input.lines) {
@@ -421,8 +664,15 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       id: `${operation.id}-${index}`,
       line_total_cents: line.quantity * line.unit_price_cents
     }));
-    const totalCents = lines.reduce((sum, line) => sum + line.line_total_cents, 0);
-    if (!Number.isSafeInteger(totalCents)) throw new Error('La venta excede el rango numérico permitido.');
+    const subtotalCents = lines.reduce((sum, line) => sum + line.line_total_cents, 0);
+    const discountCents = Number(input.discount_cents || 0);
+    const taxCents = Number(input.tax_cents || 0);
+    if (!Number.isSafeInteger(subtotalCents) || !Number.isSafeInteger(discountCents) || discountCents < 0 ||
+      !Number.isSafeInteger(taxCents) || taxCents < 0) {
+      throw new Error('El descuento, impuesto o total no es válido.');
+    }
+    const totalCents = subtotalCents + taxCents - discountCents;
+    if (!Number.isSafeInteger(totalCents) || totalCents < 0) throw new Error('La venta excede el rango numérico permitido.');
     const sale: Sale = {
       id: operation.id,
       lines,
@@ -430,6 +680,23 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       revision: 1,
       created_at: new Date().toISOString()
     };
+    const metadata = {
+      sale_id: sale.id,
+      status: 'completed',
+      customer_id: input.customer_id || null,
+      payment_method: input.payment_method || null,
+      notes: input.notes || null,
+      discount_cents: discountCents,
+      tax_cents: taxCents,
+      revision: 1,
+      updated_at: sale.created_at,
+      cancelled_at: null,
+      cancellation_reason: null
+    };
+    current.saleDetails = [
+      { sale, metadata },
+      ...(current.saleDetails || []).filter((detail) => detail.sale.id !== sale.id)
+    ];
     current.products = current.products.map((product) => {
       const quantity = quantities.get(product.id);
       return quantity ? { ...product, stock_on_hand: product.stock_on_hand - quantity, revision: product.revision + 1, updated_at: sale.created_at } : product;

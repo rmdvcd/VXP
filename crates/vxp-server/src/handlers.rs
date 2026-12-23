@@ -7,7 +7,13 @@ use axum::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use vxp_core::model::{NewProduct, Product, Role, Sale, SaleLineInput};
+use vxp_core::{
+    extra::{
+        AdvancedReport, AuditEvent, Backup, CancelSaleInput, Contact, ContactInput,
+        PurchaseOrder, PurchaseOrderInput, SaleDetail, Settings,
+    },
+    model::{NewProduct, Product, Role, Sale, SaleLineInput},
+};
 
 use crate::{
     auth::{
@@ -16,6 +22,7 @@ use crate::{
     },
     db::{Summary, UserRecord},
     error::{AppError, AppResult},
+    extended::{ContactKind, ExtendedSyncChanges, RestoreResult},
     AppState,
 };
 
@@ -59,6 +66,8 @@ struct StockRequest {
 #[derive(Debug, Deserialize)]
 struct SaleRequest {
     lines: Vec<SaleLineInput>,
+    #[serde(flatten)]
+    options: vxp_core::extra::SaleOptions,
 }
 
 fn decode_body<T: DeserializeOwned>(body: &serde_json::Value) -> AppResult<T> {
@@ -66,9 +75,31 @@ fn decode_body<T: DeserializeOwned>(body: &serde_json::Value) -> AppResult<T> {
         .map_err(|error| AppError::Validation(format!("Solicitud JSON no válida: {error}")))
 }
 
+async fn offload_blocking<T, F>(operation: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> AppResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| AppError::Internal("No se pudo completar la operación segura".into()))?
+}
+
 #[derive(Debug, Deserialize)]
 struct RevisionQuery {
     expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ContactQuery {
+    #[serde(default)]
+    include_inactive: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct AdvancedReportQuery {
+    from: Option<i64>,
+    to: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +110,8 @@ struct ProductQuery {
 #[derive(Debug, Deserialize)]
 struct SyncQuery {
     since: Option<i64>,
+    #[serde(default)]
+    all_now: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +149,26 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/products/{id}/stock", post(adjust_stock))
         .route("/api/sales", get(list_sales).post(create_sale))
+        .route("/api/sales/{id}", get(get_sale))
+        .route("/api/sales/{id}/cancel", post(cancel_sale))
+        .route("/api/customers", get(list_customers).post(create_customer))
+        .route(
+            "/api/customers/{id}",
+            get(get_customer).put(update_customer).delete(delete_customer),
+        )
+        .route("/api/suppliers", get(list_suppliers).post(create_supplier))
+        .route(
+            "/api/suppliers/{id}",
+            get(get_supplier).put(update_supplier).delete(delete_supplier),
+        )
+        .route("/api/purchase-orders", get(list_purchase_orders).post(create_purchase_order))
+        .route("/api/purchase-orders/{id}", get(get_purchase_order))
+        .route("/api/purchase-orders/{id}/receive", post(receive_purchase_order))
+        .route("/api/settings", get(get_settings).put(update_settings))
+        .route("/api/reports/advanced", get(advanced_report))
+        .route("/api/audit", get(list_audit))
+        .route("/api/backup", get(backup))
+        .route("/api/backup/restore", post(restore_backup))
         .route("/api/reports/summary", get(summary))
         .route("/api/reports/low-stock", get(low_stock))
         .route("/api/export/products.csv", get(export_products))
@@ -154,13 +207,27 @@ async fn setup(
     State(state): State<AppState>,
     Json(request): Json<CredentialsRequest>,
 ) -> AppResult<(StatusCode, Json<AuthResponse>)> {
+    {
+        let db = state.db()?;
+        if db.user_count()? != 0 {
+            return Err(AppError::Conflict(
+                "Ya existe una instalación configurada".into(),
+            ));
+        }
+    }
+    // No mantenemos el Mutex de SQLite mientras Argon2 ocupa un worker.
+    let password_hash = offload_blocking({
+        let password = request.password.clone();
+        move || hash_password(&password)
+    })
+    .await?;
     let mut db = state.db()?;
+    // La segunda comprobación cierra la carrera entre dos instalaciones.
     if db.user_count()? != 0 {
         return Err(AppError::Conflict(
             "Ya existe una instalación configurada".into(),
         ));
     }
-    let password_hash = hash_password(&request.password)?;
     let user = db.create_user(&request.username, password_hash, "admin")?;
     let token = create_session(&mut db, &user.id)?;
     Ok((
@@ -176,13 +243,21 @@ async fn login(
     State(state): State<AppState>,
     Json(request): Json<CredentialsRequest>,
 ) -> AppResult<Json<AuthResponse>> {
-    let mut db = state.db()?;
-    let user = db
-        .find_user_by_username(request.username.trim())?
-        .ok_or(AppError::Unauthorized)?;
-    if !verify_password(&request.password, &user.password_hash) {
+    let user = {
+        let db = state.db()?;
+        db.find_user_by_username(request.username.trim())?
+            .ok_or(AppError::Unauthorized)?
+    };
+    let valid = offload_blocking({
+        let password = request.password.clone();
+        let password_hash = user.password_hash.clone();
+        move || Ok(verify_password(&password, &password_hash))
+    })
+    .await?;
+    if !valid {
         return Err(AppError::Unauthorized);
     }
+    let mut db = state.db()?;
     let token = create_session(&mut db, &user.id)?;
     Ok(Json(AuthResponse {
         token,
@@ -346,7 +421,12 @@ async fn create_sale(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
     let operation_key = operation_key(&user, &headers)?;
-    let sale = db.create_sale_with_raw_body(request.lines, operation_key.as_deref(), &body)?;
+    let sale = db.create_sale_with_options_and_raw_body(
+        request.lines,
+        request.options,
+        operation_key.as_deref(),
+        &body,
+    )?;
     Ok((StatusCode::CREATED, Json(sale)))
 }
 
@@ -426,10 +506,16 @@ async fn sync_changes(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<SyncQuery>,
-) -> AppResult<Json<crate::db::SyncChanges>> {
+) -> AppResult<Json<ExtendedSyncChanges>> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.sync_changes(query.since.unwrap_or(0))?))
+    let since = if query.all_now.unwrap_or(false) {
+        // Una instantánea completa no depende de una marca temporal previa.
+        i64::MIN
+    } else {
+        query.since.unwrap_or(0)
+    };
+    Ok(Json(db.sync_changes_extended(since)?))
 }
 
 async fn list_users(
@@ -450,11 +536,365 @@ async fn create_user(
     headers: HeaderMap,
     Json(request): Json<UserRequest>,
 ) -> AppResult<(StatusCode, Json<UserResponse>)> {
+    {
+        let db = state.db()?;
+        authenticate_admin(&db, authorization(&headers))?;
+    }
+    let password_hash = offload_blocking({
+        let password = request.password.clone();
+        move || hash_password(&password)
+    })
+    .await?;
     let mut db = state.db()?;
-    let _user = authenticate_admin(&db, authorization(&headers))?;
-    let password_hash = hash_password(&request.password)?;
+    authenticate_admin(&db, authorization(&headers))?;
     let created = db.create_user(&request.username, password_hash, &request.role)?;
     Ok((StatusCode::CREATED, Json(user_response(created)?)))
+}
+
+async fn list_contacts_impl(
+    state: AppState,
+    headers: HeaderMap,
+    query: ContactQuery,
+    kind: ContactKind,
+) -> AppResult<Json<Vec<Contact>>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.list_contacts(kind, query.include_inactive)?))
+}
+
+async fn list_customers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ContactQuery>,
+) -> AppResult<Json<Vec<Contact>>> {
+    list_contacts_impl(state, headers, query, ContactKind::Customer).await
+}
+
+async fn list_suppliers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ContactQuery>,
+) -> AppResult<Json<Vec<Contact>>> {
+    list_contacts_impl(state, headers, query, ContactKind::Supplier).await
+}
+
+async fn get_contact_impl(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    kind: ContactKind,
+) -> AppResult<Json<Contact>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.get_contact(kind, &id)?.ok_or(AppError::NotFound)?))
+}
+
+async fn get_customer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> AppResult<Json<Contact>> {
+    get_contact_impl(state, headers, id, ContactKind::Customer).await
+}
+
+async fn get_supplier(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> AppResult<Json<Contact>> {
+    get_contact_impl(state, headers, id, ContactKind::Supplier).await
+}
+
+async fn create_contact_impl(
+    state: AppState,
+    headers: HeaderMap,
+    body: serde_json::Value,
+    kind: ContactKind,
+) -> AppResult<(StatusCode, Json<Contact>)> {
+    let input: ContactInput = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let contact = db.create_contact(
+        kind,
+        input,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok((StatusCode::CREATED, Json(contact)))
+}
+
+async fn create_customer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<(StatusCode, Json<Contact>)> {
+    create_contact_impl(state, headers, body, ContactKind::Customer).await
+}
+
+async fn create_supplier(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<(StatusCode, Json<Contact>)> {
+    create_contact_impl(state, headers, body, ContactKind::Supplier).await
+}
+
+async fn update_contact_impl(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    body: serde_json::Value,
+    kind: ContactKind,
+) -> AppResult<Json<Contact>> {
+    let input: ContactInput = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let contact = db.update_contact(
+        kind,
+        &id,
+        input,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok(Json(contact))
+}
+
+async fn update_customer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<Contact>> {
+    update_contact_impl(state, headers, id, body, ContactKind::Customer).await
+}
+
+async fn update_supplier(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<Contact>> {
+    update_contact_impl(state, headers, id, body, ContactKind::Supplier).await
+}
+
+async fn delete_contact_impl(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    query: RevisionQuery,
+    kind: ContactKind,
+) -> AppResult<StatusCode> {
+    let expected = query
+        .expected_revision
+        .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let body = serde_json::json!({ "expected_revision": expected });
+    db.deactivate_contact(
+        kind,
+        &id,
+        expected,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_customer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<RevisionQuery>,
+) -> AppResult<StatusCode> {
+    delete_contact_impl(state, headers, id, query, ContactKind::Customer).await
+}
+
+async fn delete_supplier(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<RevisionQuery>,
+) -> AppResult<StatusCode> {
+    delete_contact_impl(state, headers, id, query, ContactKind::Supplier).await
+}
+
+async fn list_purchase_orders(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Vec<PurchaseOrder>>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.list_purchase_orders()?))
+}
+
+async fn get_purchase_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> AppResult<Json<PurchaseOrder>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.get_purchase_order(&id)?))
+}
+
+async fn create_purchase_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<(StatusCode, Json<PurchaseOrder>)> {
+    let input: PurchaseOrderInput = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let order = db.create_purchase_order(
+        input,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok((StatusCode::CREATED, Json(order)))
+}
+
+async fn receive_purchase_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<PurchaseOrder>> {
+    let query: RevisionQuery = decode_body(&body)?;
+    let expected = query
+        .expected_revision
+        .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let order = db.receive_purchase_order(
+        &id,
+        expected,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok(Json(order))
+}
+
+async fn get_sale(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> AppResult<Json<SaleDetail>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.get_sale_detail(&id)?))
+}
+
+async fn cancel_sale(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<SaleDetail>> {
+    let input: CancelSaleInput = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager])?;
+    let operation_key = operation_key(&user, &headers)?;
+    let detail = db.cancel_sale(
+        &id,
+        input.expected_revision,
+        &input.reason,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok(Json(detail))
+}
+
+async fn get_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Settings>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.get_settings()?))
+}
+
+async fn update_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<Settings>> {
+    let settings: Settings = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin])?;
+    let operation_key = operation_key(&user, &headers)?;
+    Ok(Json(db.update_settings(
+        settings,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?))
+}
+
+async fn advanced_report(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdvancedReportQuery>,
+) -> AppResult<Json<AdvancedReport>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    let to = query.to.unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let from = query
+        .from
+        .unwrap_or_else(|| to - chrono::Duration::days(30).num_milliseconds());
+    Ok(Json(db.advanced_report(from, to)?))
+}
+
+async fn list_audit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Vec<AuditEvent>>> {
+    let db = state.db()?;
+    authenticate_admin(&db, authorization(&headers))?;
+    Ok(Json(db.list_audit_events()?))
+}
+
+async fn backup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    let db = state.db()?;
+    authenticate_admin(&db, authorization(&headers))?;
+    Ok(json_download("vxp-backup.json", db.backup()?))
+}
+
+async fn restore_backup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<RestoreResult>> {
+    let backup: Backup = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authenticate_admin(&db, authorization(&headers))?;
+    let operation_key = operation_key(&user, &headers)?;
+    Ok(Json(db.restore_backup(
+        backup,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?))
 }
 
 async fn openapi() -> Json<serde_json::Value> {
@@ -497,7 +937,7 @@ fn authorization(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-    authorization(headers)?.strip_prefix("Bearer ")
+    crate::auth::bearer_token(authorization(headers))
 }
 
 fn user_response(user: UserRecord) -> AppResult<UserResponse> {

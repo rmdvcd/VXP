@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, path::Path};
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
-use vxp_core::model::{CoreError, NewProduct, Product, Sale, SaleLine, SaleLineInput};
+use vxp_core::{
+    extra::SaleOptions,
+    model::{CoreError, NewProduct, Product, Sale, SaleLine, SaleLineInput},
+};
 
 use crate::error::{AppError, AppResult};
 
@@ -26,7 +29,7 @@ pub struct SyncChanges {
     pub server_time_ms: i64,
 }
 
-fn request_value<T: Serialize>(value: &T) -> AppResult<serde_json::Value> {
+pub(crate) fn request_value<T: Serialize>(value: &T) -> AppResult<serde_json::Value> {
     serde_json::to_value(value).map_err(|error| {
         AppError::Internal(format!(
             "No se pudo preparar la operación idempotente: {error}"
@@ -34,7 +37,7 @@ fn request_value<T: Serialize>(value: &T) -> AppResult<serde_json::Value> {
     })
 }
 
-fn operation_request_value(
+pub(crate) fn operation_request_value(
     method: &str,
     path: &str,
     body: &serde_json::Value,
@@ -116,7 +119,7 @@ fn operation_request_with_raw(
     }))
 }
 
-fn operation_request<T: Serialize>(
+pub(crate) fn operation_request<T: Serialize>(
     method: &str,
     path: &str,
     body: &T,
@@ -127,6 +130,16 @@ fn operation_request<T: Serialize>(
         ))
     })?;
     operation_request_value(method, path, &body)
+}
+
+/// Conserva el JSON recibido para que una clave idempotente no oculte
+/// campos desconocidos o cambios de formato entre reintentos.
+pub(crate) fn raw_operation_request(
+    method: &str,
+    path: &str,
+    raw_body: &serde_json::Value,
+) -> AppResult<serde_json::Value> {
+    operation_request_value(method, path, raw_body)
 }
 
 fn idempotency_conflict() -> AppError {
@@ -186,7 +199,7 @@ fn legacy_operation_key(key: &str) -> Option<(&str, &str, &str)> {
     Some((method, path, raw_key))
 }
 
-fn operation_receipt<T: DeserializeOwned>(
+pub(crate) fn operation_receipt<T: DeserializeOwned>(
     conn: &Connection,
     operation_key: Option<&str>,
     request: &serde_json::Value,
@@ -263,7 +276,7 @@ fn ensure_operation_receipt_columns(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn store_operation_receipt<T: Serialize>(
+pub(crate) fn store_operation_receipt<T: Serialize>(
     conn: &Connection,
     operation_key: Option<&str>,
     request: &serde_json::Value,
@@ -390,11 +403,16 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);",
         )?;
         ensure_operation_receipt_columns(&self.conn)?;
+        crate::extended::initialize(&self.conn)?;
         Ok(())
     }
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     pub fn user_count(&self) -> AppResult<i64> {
@@ -743,7 +761,7 @@ impl Database {
         lines: Vec<SaleLineInput>,
         operation_key: Option<&str>,
     ) -> AppResult<Sale> {
-        self.create_sale_inner(lines, operation_key, None)
+        self.create_sale_inner(lines, SaleOptions::default(), operation_key, None)
     }
 
     pub fn create_sale_with_raw_body(
@@ -752,21 +770,53 @@ impl Database {
         operation_key: Option<&str>,
         raw_body: &serde_json::Value,
     ) -> AppResult<Sale> {
-        self.create_sale_inner(lines, operation_key, Some(raw_body))
+        self.create_sale_inner(lines, SaleOptions::default(), operation_key, Some(raw_body))
+    }
+
+    pub fn create_sale_with_options(
+        &mut self,
+        lines: Vec<SaleLineInput>,
+        options: SaleOptions,
+        operation_key: Option<&str>,
+    ) -> AppResult<Sale> {
+        self.create_sale_inner(lines, options, operation_key, None)
+    }
+
+    pub fn create_sale_with_options_and_raw_body(
+        &mut self,
+        lines: Vec<SaleLineInput>,
+        options: SaleOptions,
+        operation_key: Option<&str>,
+        raw_body: &serde_json::Value,
+    ) -> AppResult<Sale> {
+        self.create_sale_inner(lines, options, operation_key, Some(raw_body))
     }
 
     fn create_sale_inner(
         &mut self,
         lines: Vec<SaleLineInput>,
+        options: SaleOptions,
         operation_key: Option<&str>,
         raw_body: Option<&serde_json::Value>,
     ) -> AppResult<Sale> {
+        let options_body = serde_json::json!({
+            "lines": lines.clone(),
+            "customer_id": options.customer_id.clone(),
+            "payment_method": options.payment_method.clone(),
+            "notes": options.notes.clone(),
+            "discount_cents": options.discount_cents,
+            "tax_cents": options.tax_cents,
+        });
         let request = match raw_body {
             Some(body) => {
-                let typed_body = request_value(&lines)?;
-                let canonical_raw_body = Some(request_value(&serde_json::json!({
-                    "lines": lines.clone(),
-                }))?);
+                let typed_body = if options == SaleOptions::default() {
+                    request_value(&lines)?
+                } else {
+                    request_value(&options_body)?
+                };
+                let canonical_raw_body = (options == SaleOptions::default())
+                    .then(|| request_value(&serde_json::json!({ "lines": lines.clone() })))
+                    .transpose()?;
                 operation_request_with_raw(
                     "POST",
                     "/api/sales",
@@ -775,15 +825,47 @@ impl Database {
                     canonical_raw_body,
                 )?
             }
-            None => operation_request("POST", "/api/sales", &lines)?,
+            None if options == SaleOptions::default() => {
+                operation_request("POST", "/api/sales", &lines)?
+            }
+            None => operation_request("POST", "/api/sales", &options_body)?,
         };
+        if options.discount_cents < 0 || options.tax_cents < 0 {
+            return Err(AppError::Validation(
+                "El descuento y el impuesto no pueden ser negativos".into(),
+            ));
+        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(sale) = operation_receipt(&tx, operation_key, &request)? {
             return Ok(sale);
         }
-        let sale = Sale::new(lines.clone())?;
+        if let Some(customer_id) = options.customer_id.as_deref() {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT active FROM customers WHERE id=?1",
+                    params![customer_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if active != Some(1) {
+                return Err(AppError::Validation(
+                    "El cliente no existe o está inactivo".into(),
+                ));
+            }
+        }
+        let mut sale = Sale::new(lines.clone())?;
+        let subtotal_cents = sale.total_cents;
+        sale.total_cents = subtotal_cents
+            .checked_add(options.tax_cents)
+            .and_then(|total| total.checked_sub(options.discount_cents))
+            .ok_or(CoreError::Overflow)?;
+        if sale.total_cents < 0 {
+            return Err(AppError::Validation(
+                "El descuento no puede superar el total de la venta".into(),
+            ));
+        }
         let mut quantities = BTreeMap::<String, i64>::new();
         for line in &lines {
             if line.product_id.trim().is_empty() {
@@ -855,6 +937,20 @@ impl Database {
                 ],
             )?;
         }
+        tx.execute(
+            "INSERT INTO sale_metadata
+             (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
+             VALUES (?1,'completed',?2,?3,?4,?5,?6,1,?7,NULL,NULL)",
+            params![
+                sale.id,
+                options.customer_id,
+                options.payment_method,
+                options.notes,
+                options.discount_cents,
+                options.tax_cents,
+                sale.created_at.timestamp_millis(),
+            ],
+        )?;
         store_operation_receipt(&tx, operation_key, &request, &sale)?;
         tx.commit()?;
         Ok(sale)
@@ -876,12 +972,24 @@ impl Database {
             [],
             |row| row.get(0),
         )?;
-        let start_of_today = Utc::now()
+        let utc_offset_minutes: i64 = self
+            .conn
+            .query_row(
+                "SELECT utc_offset_minutes FROM settings WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let local_now = Utc::now()
+            + chrono::Duration::minutes(utc_offset_minutes.clamp(-840, 840));
+        let start_of_today = local_now
             .date_naive()
             .and_hms_opt(0, 0, 0)
             .ok_or_else(|| AppError::Internal("No se pudo calcular el inicio del día".into()))?
             .and_utc()
-            .timestamp_millis();
+            .timestamp_millis()
+            - utc_offset_minutes.clamp(-840, 840) * 60_000;
         let end_of_today = start_of_today
             .checked_add(86_400_000)
             .ok_or_else(|| AppError::Internal("No se pudo calcular el fin del día".into()))?;
@@ -889,7 +997,10 @@ impl Database {
         let mut revenue_today_cents = 0i64;
         {
             let mut statement = self.conn.prepare(
-                "SELECT total_cents FROM sales WHERE created_at >= ?1 AND created_at < ?2",
+                "SELECT s.total_cents FROM sales s
+                 LEFT JOIN sale_metadata m ON m.sale_id=s.id
+                 WHERE s.created_at >= ?1 AND s.created_at < ?2
+                 AND COALESCE(m.status,'completed') <> 'cancelled'",
             )?;
             let rows = statement.query_map(params![start_of_today, end_of_today], |row| {
                 row.get::<_, i64>(0)
@@ -961,7 +1072,7 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
     })
 }
 
-fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
+pub(crate) fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
     Ok(Product {
         id: row.get(0)?,
         sku: row.get(1)?,
@@ -977,7 +1088,7 @@ fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
     })
 }
 
-fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
+pub(crate) fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     conn.query_row(
         "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1 AND active=1",
@@ -988,19 +1099,43 @@ fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     .map_err(AppError::from)
 }
 
+pub(crate) fn get_product_any_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
+    conn.query_row(
+        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+         low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1",
+        params![id],
+        product_from_row,
+    )
+    .optional()
+    .map_err(AppError::from)
+}
+
 fn list_products_conn(conn: &Connection) -> AppResult<Vec<Product>> {
-    let mut statement = conn.prepare(
+    list_products_where(conn, true)
+}
+
+pub(crate) fn list_all_products_conn(conn: &Connection) -> AppResult<Vec<Product>> {
+    list_products_where(conn, false)
+}
+
+fn list_products_where(conn: &Connection, active_only: bool) -> AppResult<Vec<Product>> {
+    let sql = if active_only {
         "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products
-         WHERE active=1 ORDER BY name COLLATE NOCASE",
-    )?;
+         WHERE active=1 ORDER BY name COLLATE NOCASE"
+    } else {
+        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+         low_stock_threshold, active, revision, updated_at FROM products
+         ORDER BY name COLLATE NOCASE"
+    };
+    let mut statement = conn.prepare(sql)?;
     let products = statement
         .query_map([], product_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(products)
 }
 
-fn list_sales_conn(conn: &Connection) -> AppResult<Vec<Sale>> {
+pub(crate) fn list_sales_conn(conn: &Connection) -> AppResult<Vec<Sale>> {
     let ids = {
         let mut statement = conn.prepare("SELECT id FROM sales ORDER BY created_at DESC")?;
         let ids = statement
@@ -1011,7 +1146,7 @@ fn list_sales_conn(conn: &Connection) -> AppResult<Vec<Sale>> {
     ids.iter().map(|id| get_sale_conn(conn, id)).collect()
 }
 
-fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
+pub(crate) fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
     let (total_cents, revision, created_at): (i64, i64, i64) = conn.query_row(
         "SELECT total_cents, revision, created_at FROM sales WHERE id=?1",
         params![id],
