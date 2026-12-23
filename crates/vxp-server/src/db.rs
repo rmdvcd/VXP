@@ -28,7 +28,9 @@ pub struct SyncChanges {
 
 fn request_value<T: Serialize>(value: &T) -> AppResult<serde_json::Value> {
     serde_json::to_value(value).map_err(|error| {
-        AppError::Internal(format!("No se pudo preparar la operación idempotente: {error}"))
+        AppError::Internal(format!(
+            "No se pudo preparar la operación idempotente: {error}"
+        ))
     })
 }
 
@@ -85,9 +87,7 @@ fn canonical_product_raw_body(
             "category" => serde_json::to_value(&input.category).ok()?,
             "price_cents" => serde_json::to_value(&input.price_cents).ok()?,
             "stock_on_hand" => serde_json::to_value(&input.stock_on_hand).ok()?,
-            "low_stock_threshold" => {
-                serde_json::to_value(&input.low_stock_threshold).ok()?
-            }
+            "low_stock_threshold" => serde_json::to_value(&input.low_stock_threshold).ok()?,
             _ => return None,
         };
         canonical.insert(key.clone(), typed_value);
@@ -122,7 +122,9 @@ fn operation_request<T: Serialize>(
     body: &T,
 ) -> AppResult<serde_json::Value> {
     let body = serde_json::to_value(body).map_err(|error| {
-        AppError::Internal(format!("No se pudo preparar la operación idempotente: {error}"))
+        AppError::Internal(format!(
+            "No se pudo preparar la operación idempotente: {error}"
+        ))
     })?;
     operation_request_value(method, path, &body)
 }
@@ -149,16 +151,14 @@ fn parse_operation_receipt<T: DeserializeOwned>(
         // Sin la huella original no podemos demostrar que sea el mismo cuerpo.
         return Err(idempotency_conflict());
     };
-    let stored_request: serde_json::Value = serde_json::from_str(&stored_request)
-        .map_err(|error| {
-            AppError::Internal(format!(
-                "No se pudo leer la solicitud idempotente: {error}"
-            ))
+    let stored_request: serde_json::Value =
+        serde_json::from_str(&stored_request).map_err(|error| {
+            AppError::Internal(format!("No se pudo leer la solicitud idempotente: {error}"))
         })?;
     let expected_request = if legacy {
-        request.get("body").ok_or_else(|| {
-            AppError::Internal("Recibo legacy sin cuerpo de solicitud".into())
-        })?
+        request
+            .get("body")
+            .ok_or_else(|| AppError::Internal("Recibo legacy sin cuerpo de solicitud".into()))?
     } else {
         request
     };
@@ -272,10 +272,14 @@ fn store_operation_receipt<T: Serialize>(
         return Ok(());
     };
     let request_body = serde_json::to_string(request).map_err(|error| {
-        AppError::Internal(format!("No se pudo guardar la solicitud idempotente: {error}"))
+        AppError::Internal(format!(
+            "No se pudo guardar la solicitud idempotente: {error}"
+        ))
     })?;
     let response_body = serde_json::to_string(value).map_err(|error| {
-        AppError::Internal(format!("No se pudo guardar la operación idempotente: {error}"))
+        AppError::Internal(format!(
+            "No se pudo guardar la operación idempotente: {error}"
+        ))
     })?;
     conn.execute(
         "INSERT INTO operation_receipts
@@ -541,13 +545,7 @@ impl Database {
         operation_key: Option<&str>,
         raw_body: &serde_json::Value,
     ) -> AppResult<Product> {
-        self.update_product_inner(
-            id,
-            input,
-            expected_revision,
-            operation_key,
-            Some(raw_body),
-        )
+        self.update_product_inner(id, input, expected_revision, operation_key, Some(raw_body))
     }
 
     fn update_product_inner(
@@ -612,11 +610,8 @@ impl Database {
         expected_revision: u64,
         operation_key: Option<&str>,
     ) -> AppResult<bool> {
-        let request = operation_request(
-            "DELETE",
-            &format!("/api/products/{id}"),
-            &expected_revision,
-        )?;
+        let request =
+            operation_request("DELETE", &format!("/api/products/{id}"), &expected_revision)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -649,14 +644,7 @@ impl Database {
         expected_revision: u64,
         operation_key: Option<&str>,
     ) -> AppResult<Product> {
-        self.adjust_stock_inner(
-            id,
-            delta,
-            reason,
-            expected_revision,
-            operation_key,
-            None,
-        )
+        self.adjust_stock_inner(id, delta, reason, expected_revision, operation_key, None)
     }
 
     pub fn adjust_stock_with_raw_body(
@@ -803,7 +791,9 @@ impl Database {
                 ));
             }
             let quantity = quantities.entry(line.product_id.clone()).or_default();
-            *quantity = quantity.checked_add(line.quantity).ok_or(CoreError::Overflow)?;
+            *quantity = quantity
+                .checked_add(line.quantity)
+                .ok_or(CoreError::Overflow)?;
         }
 
         for (product_id, quantity) in quantities {
@@ -912,12 +902,11 @@ impl Database {
         }
         let mut inventory_value_cents = 0i64;
         {
-            let mut statement = self.conn.prepare(
-                "SELECT price_cents, stock_on_hand FROM products WHERE active=1",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-            })?;
+            let mut statement = self
+                .conn
+                .prepare("SELECT price_cents, stock_on_hand FROM products WHERE active=1")?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
             for value in rows {
                 let (price, stock) = value?;
                 let line_value = price.checked_mul(stock).ok_or(CoreError::Overflow)?;
@@ -1116,11 +1105,8 @@ mod tests {
     fn revisions_prevent_lost_updates() {
         let mut db = Database::in_memory().unwrap();
         let product = db.create_product(input("B-1", 5), None).unwrap();
-        db.adjust_stock(&product.id, 1, "Entrada", 1, None)
-            .unwrap();
-        assert!(db
-            .adjust_stock(&product.id, 1, "Entrada", 1, None)
-            .is_err());
+        db.adjust_stock(&product.id, 1, "Entrada", 1, None).unwrap();
+        assert!(db.adjust_stock(&product.id, 1, "Entrada", 1, None).is_err());
     }
 
     #[test]
@@ -1278,11 +1264,7 @@ mod tests {
             .unwrap()
             .insert("extra".into(), serde_json::Value::from(1));
         let first = db
-            .create_product_with_raw_body(
-                input.clone(),
-                Some("raw-operation"),
-                &raw_body,
-            )
+            .create_product_with_raw_body(input.clone(), Some("raw-operation"), &raw_body)
             .unwrap();
         let retry = db
             .create_product_with_raw_body(input.clone(), Some("raw-operation"), &raw_body)
@@ -1312,9 +1294,7 @@ mod tests {
                 ],
             )
             .unwrap();
-        let replay = db
-            .create_product(input, Some("user-1:legacy"))
-            .unwrap();
+        let replay = db.create_product(input, Some("user-1:legacy")).unwrap();
         assert_eq!(replay.id, expected.id);
         assert!(db.list_products().unwrap().is_empty());
     }

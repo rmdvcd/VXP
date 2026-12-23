@@ -62,9 +62,8 @@ struct SaleRequest {
 }
 
 fn decode_body<T: DeserializeOwned>(body: &serde_json::Value) -> AppResult<T> {
-    serde_json::from_value(body.clone()).map_err(|error| {
-        AppError::Validation(format!("Solicitud JSON no válida: {error}"))
-    })
+    serde_json::from_value(body.clone())
+        .map_err(|error| AppError::Validation(format!("Solicitud JSON no válida: {error}")))
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,11 +346,7 @@ async fn create_sale(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
     let operation_key = operation_key(&user, &headers)?;
-    let sale = db.create_sale_with_raw_body(
-        request.lines,
-        operation_key.as_deref(),
-        &body,
-    )?;
+    let sale = db.create_sale_with_raw_body(request.lines, operation_key.as_deref(), &body)?;
     Ok((StatusCode::CREATED, Json(sale)))
 }
 
@@ -588,14 +583,8 @@ mod tests {
             role: Role::Admin,
         };
         let mut headers = HeaderMap::new();
-        assert_eq!(
-            operation_key(&user, &headers).unwrap(),
-            None
-        );
-        headers.insert(
-            "Idempotency-Key",
-            HeaderValue::from_static(" retry-key "),
-        );
+        assert_eq!(operation_key(&user, &headers).unwrap(), None);
+        headers.insert("Idempotency-Key", HeaderValue::from_static(" retry-key "));
         assert_eq!(
             operation_key(&user, &headers).unwrap().as_deref(),
             Some("user-1:retry-key")
