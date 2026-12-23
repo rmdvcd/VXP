@@ -85,9 +85,9 @@ fn canonical_product_raw_body(
             "sku" => serde_json::to_value(&input.sku).ok()?,
             "name" => serde_json::to_value(&input.name).ok()?,
             "category" => serde_json::to_value(&input.category).ok()?,
-            "price_cents" => serde_json::to_value(&input.price_cents).ok()?,
-            "stock_on_hand" => serde_json::to_value(&input.stock_on_hand).ok()?,
-            "low_stock_threshold" => serde_json::to_value(&input.low_stock_threshold).ok()?,
+            "price_cents" => serde_json::to_value(input.price_cents).ok()?,
+            "stock_on_hand" => serde_json::to_value(input.stock_on_hand).ok()?,
+            "low_stock_threshold" => serde_json::to_value(input.low_stock_threshold).ok()?,
             _ => return None,
         };
         canonical.insert(key.clone(), typed_value);
