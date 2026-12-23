@@ -46,7 +46,16 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace
-        run: cargo check --workspace --locked
+        shell: bash
+        run: |
+          set +e
+          cargo check --workspace --locked --message-format short > /tmp/vxp-cargo-check.log 2>&1
+          status=$?
+          cat /tmp/vxp-cargo-check.log
+          while IFS= read -r line; do
+            printf '::error::%s\n' "$line"
+          done < /tmp/vxp-cargo-check.log
+          exit "$status"
       - name: Clippy Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test domain and server
