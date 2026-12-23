@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod db;
 pub mod error;
+pub mod extended;
 pub mod handlers;
 
 use std::{
@@ -10,12 +11,12 @@ use std::{
 };
 
 use axum::{
-    http::{header, Method},
+    http::{header, HeaderValue, Method},
     Router,
 };
 use db::Database;
 use error::{AppError, AppResult};
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::CorsLayer;
 
 #[cfg(feature = "tls")]
 use axum_server::tls_rustls::RustlsConfig;
@@ -41,25 +42,41 @@ impl AppState {
     }
 }
 
+fn cors_layer() -> CorsLayer {
+    let mut layer = CorsLayer::new()
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("idempotency-key"),
+        ]);
+    // Sin una lista explícita no se conceden orígenes cruzados. Esto no
+    // afecta a la PWA servida por el mismo origen ni al proxy de Desktop.
+    if let Ok(configured) = std::env::var("VXP_ALLOW_ORIGINS") {
+        let origins = configured
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(HeaderValue::from_str)
+            .collect::<Result<Vec<_>, _>>();
+        match origins {
+            Ok(origins) if !origins.is_empty() => layer = layer.allow_origin(origins),
+            _ => tracing::warn!("VXP_ALLOW_ORIGINS no es válido; CORS permanece cerrado"),
+        }
+    }
+    layer
+}
+
 /// Router HTTP para la API y, con `static-web`, la PWA compilada de SvelteKit.
 /// Sin `static-web` solo expone la API.
 pub fn app(state: AppState) -> Router {
-    let application = handlers::router(state).layer(
-        CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods([
-                Method::GET,
-                Method::POST,
-                Method::PUT,
-                Method::DELETE,
-                Method::OPTIONS,
-            ])
-            .allow_headers([
-                header::AUTHORIZATION,
-                header::CONTENT_TYPE,
-                header::HeaderName::from_static("idempotency-key"),
-            ]),
-    );
+    let application = handlers::router(state).layer(cors_layer());
     #[cfg(feature = "static-web")]
     {
         let web_dist = std::env::var("VXP_WEB_DIST").unwrap_or_else(|_| {

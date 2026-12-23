@@ -27,6 +27,20 @@ let sales = [
   sale('sale-1002', [line('prod-te', 1, 800)]),
   sale('sale-1003', [line('prod-pan', 3, 450)])
 ];
+let customers = [
+  { id: 'customer-demo', name: 'Cliente de demostración', email: 'cliente@example.test', phone: null, active: true, revision: 1, updated_at: now() }
+];
+let suppliers = [
+  { id: 'supplier-demo', name: 'Proveedor de demostración', email: 'proveedor@example.test', phone: null, active: true, revision: 1, updated_at: now() }
+];
+let purchaseOrders = [];
+let settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
+const auditEvents = [];
+const saleMetadata = new Map(sales.map((item) => [item.id, {
+  sale_id: item.id, status: 'completed', customer_id: null, payment_method: null,
+  notes: null, discount_cents: 0, tax_cents: 0, revision: 1, updated_at: item.created_at,
+  cancelled_at: null, cancellation_reason: null
+}]));
 
 function product(idValue, sku, name, category, price_cents, stock_on_hand, low_stock_threshold) {
   return { id: idValue, sku, name, category, price_cents, stock_on_hand, stock_reserved: 0, low_stock_threshold, active: true, revision: 1, updated_at: now() };
@@ -69,9 +83,12 @@ async function body(request) {
   try { request.vxpBody = JSON.parse(value); } catch { throw new Error('JSON no válido'); }
   return request.vxpBody;
 }
+function bearerToken(value) {
+  const match = /^Bearer ([A-Za-z0-9_-]{1,256})$/i.exec(value || '');
+  return match?.[1] || null;
+}
 function authorized(request) {
-  const value = request.headers.authorization || '';
-  const valueToken = value.startsWith('Bearer ') ? value.slice(7) : '';
+  const valueToken = bearerToken(request.headers.authorization);
   if (!valueToken || !sessions.has(valueToken)) return null;
   const session = sessions.get(valueToken);
   return session.user;
@@ -81,6 +98,9 @@ function requireRole(user, roles) {
   if (!roles.includes(user.role)) throw Object.assign(new Error('No tienes permisos para realizar esta acción'), { status: 403 });
 }
 function publicUser(user) { return { id: user.id, username: user.username, role: user.role }; }
+function audit(actor, action, entityType, entityId) {
+  auditEvents.unshift({ id: id('audit'), actor_id: actor.id, action, entity_type: entityType, entity_id: entityId, created_at: now() });
+}
 function category(value) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') throw Object.assign(new Error('Categoría no válida'), { status: 400 });
@@ -97,10 +117,13 @@ function checkedSum(values) {
   return total;
 }
 function summary() {
-  const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-  const end = new Date(start); end.setUTCDate(end.getUTCDate() + 1);
+  const offset = Math.max(-840, Math.min(840, Number(settings.utc_offset_minutes) || 0));
+  const localNow = new Date(Date.now() + offset * 60_000);
+  const start = Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()) - offset * 60_000;
+  const end = start + 86_400_000;
   const today = sales.filter((item) => {
-    const created = new Date(item.created_at);
+    if (saleMetadata.get(item.id)?.status === 'cancelled') return false;
+    const created = Date.parse(item.created_at);
     return created >= start && created < end;
   });
   return {
@@ -117,8 +140,14 @@ function csvCell(value) {
   return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 function isIdempotentMutation(method, route) {
-  return (method === 'POST' && (route === '/api/products' || route === '/api/sales' || /\/stock$/.test(route))) ||
-    ((method === 'PUT' || method === 'DELETE') && /^\/api\/products\/[^/]+$/.test(route));
+  if (method === 'POST' && (
+    route === '/api/products' || route === '/api/sales' || route === '/api/customers' ||
+    route === '/api/suppliers' || route === '/api/purchase-orders' || route === '/api/backup/restore' ||
+    /\/(?:stock|receive|cancel)$/.test(route)
+  )) return true;
+  if (method === 'PUT' && (route === '/api/settings' || /^\/api\/(?:products|customers|suppliers)\/[^/]+$/.test(route))) return true;
+  if (method === 'DELETE' && /^\/api\/(?:products|customers|suppliers)\/[^/]+$/.test(route)) return true;
+  return false;
 }
 
 const server = http.createServer(async (request, response) => {
@@ -167,8 +196,8 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, { token: sessionToken, user: publicUser(user) });
     }
     if (route === '/api/auth/logout' && request.method === 'POST') {
-      const value = request.headers.authorization || '';
-      sessions.delete(value.replace('Bearer ', ''));
+      const valueToken = bearerToken(request.headers.authorization);
+      if (valueToken) sessions.delete(valueToken);
       return json(response, 204, {});
     }
 
@@ -216,6 +245,150 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/me') {
       if (!user) return error(response, 401, 'No autenticado');
       return json(response, 200, publicUser(user));
+    }
+    const contactRoute = route.match(/^\/api\/(customers|suppliers)(?:\/([^/]+))?$/);
+    if (contactRoute) {
+      const collection = contactRoute[1];
+      const contactId = contactRoute[2];
+      const list = collection === 'customers' ? customers : suppliers;
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      if (!contactId) {
+        if (request.method === 'GET') {
+          const includeInactive = url.searchParams.get('include_inactive') === 'true';
+          return json(response, 200, list.filter((item) => includeInactive || item.active));
+        }
+        if (request.method === 'POST') {
+          requireRole(user, ['admin', 'manager']);
+          const input = await readBody();
+          if (!input.name?.trim()) return error(response, 400, 'El nombre es obligatorio');
+          const created = { id: id(collection === 'customers' ? 'customer' : 'supplier'), name: input.name.trim(), email: input.email || null, phone: input.phone || null, active: true, revision: 1, updated_at: now() };
+          list.push(created);
+          audit(user, 'create', collection === 'customers' ? 'customer' : 'supplier', created.id);
+          return json(response, 201, created);
+        }
+      } else {
+        const item = list.find((entry) => entry.id === contactId);
+        if (!item) return error(response, 404, 'Recurso no encontrado');
+        if (request.method === 'GET') return json(response, 200, item);
+        if (request.method === 'PUT') {
+          requireRole(user, ['admin', 'manager']);
+          const input = await readBody();
+          if (!input.name?.trim()) return error(response, 400, 'El nombre es obligatorio');
+          if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
+          Object.assign(item, { name: input.name.trim(), email: input.email || null, phone: input.phone || null, revision: item.revision + 1, updated_at: now() });
+          audit(user, 'update', collection === 'customers' ? 'customer' : 'supplier', item.id);
+          return json(response, 200, item);
+        }
+        if (request.method === 'DELETE') {
+          requireRole(user, ['admin', 'manager']);
+          if (Number(url.searchParams.get('expected_revision')) !== item.revision) return error(response, 409, 'Conflicto de revisión');
+          item.active = false; item.revision += 1; item.updated_at = now();
+          audit(user, 'deactivate', collection === 'customers' ? 'customer' : 'supplier', item.id);
+          return json(response, 204, {});
+        }
+      }
+    }
+    if (route === '/api/settings' && request.method === 'GET') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      return json(response, 200, settings);
+    }
+    if (route === '/api/settings' && request.method === 'PUT') {
+      requireRole(user, ['admin']);
+      const input = await readBody();
+      const offset = Number(input.utc_offset_minutes);
+      if (!/^[A-Za-z]{3}$/.test(input.currency || '') || typeof input.locale !== 'string' || !input.locale.trim() ||
+          typeof input.time_zone !== 'string' || !input.time_zone.trim() ||
+          !Number.isSafeInteger(offset) || offset < -840 || offset > 840) {
+        return error(response, 400, 'Configuración regional no válida');
+      }
+      settings = { currency: input.currency.toUpperCase(), locale: input.locale.trim(), time_zone: input.time_zone.trim(), utc_offset_minutes: offset };
+      audit(user, 'update', 'settings', '1');
+      return json(response, 200, settings);
+    }
+    if (route === '/api/purchase-orders' && request.method === 'GET') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      return json(response, 200, [...purchaseOrders].reverse());
+    }
+    if (route === '/api/purchase-orders' && request.method === 'POST') {
+      requireRole(user, ['admin', 'manager']);
+      const input = await readBody();
+      if (!suppliers.some((item) => item.id === input.supplier_id && item.active) || !Array.isArray(input.lines) || !input.lines.length) return error(response, 400, 'Proveedor o líneas no válidos');
+      const orderLines = input.lines.map((item) => {
+        const product = products.find((entry) => entry.id === item.product_id && entry.active);
+        if (!product || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || !Number.isSafeInteger(item.unit_price_cents) || item.unit_price_cents < 0) throw Object.assign(new Error('Línea de compra no válida'), { status: 400 });
+        return { id: id('purchase-line'), product_id: item.product_id, quantity: item.quantity, unit_price_cents: item.unit_price_cents, received_quantity: 0, line_total_cents: item.quantity * item.unit_price_cents };
+      });
+      const created = { id: id('purchase'), supplier_id: input.supplier_id, status: 'pending', notes: input.notes || null, total_cents: checkedSum(orderLines.map((item) => item.line_total_cents)), revision: 1, created_at: now(), updated_at: now(), received_at: null, lines: orderLines };
+      purchaseOrders.push(created);
+      audit(user, 'create', 'purchase_order', created.id);
+      return json(response, 201, created);
+    }
+    const purchaseMatch = route.match(/^\/api\/purchase-orders\/([^/]+)(\/receive)?$/);
+    if (purchaseMatch) {
+      const order = purchaseOrders.find((item) => item.id === purchaseMatch[1]);
+      if (!order) return error(response, 404, 'Orden no encontrada');
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      if (!purchaseMatch[2] && request.method === 'GET') return json(response, 200, order);
+      if (purchaseMatch[2] && request.method === 'POST') {
+        requireRole(user, ['admin', 'manager']);
+        const input = await readBody();
+        if (input.expected_revision !== order.revision) return error(response, 409, 'Conflicto de revisión');
+        if (order.status !== 'pending') return error(response, 409, 'La orden ya fue recibida');
+        for (const line of order.lines) {
+          const product = products.find((item) => item.id === line.product_id);
+          if (!product) return error(response, 404, 'Producto no encontrado');
+          product.stock_on_hand += line.quantity; product.revision += 1; product.updated_at = now();
+          line.received_quantity = line.quantity;
+        }
+        order.status = 'received'; order.revision += 1; order.updated_at = now(); order.received_at = now();
+        audit(user, 'receive', 'purchase_order', order.id);
+        return json(response, 200, order);
+      }
+    }
+    if (route === '/api/reports/advanced') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      const to = Number(url.searchParams.get('to') || Date.now());
+      const from = Number(url.searchParams.get('from') || to - 30 * 86_400_000);
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from >= to) {
+        return error(response, 400, 'El rango de fechas no es válido');
+      }
+      const selected = sales.filter((item) => saleMetadata.get(item.id)?.status !== 'cancelled' && Date.parse(item.created_at) >= from && Date.parse(item.created_at) < to);
+      const total = checkedSum(selected.map((item) => item.total_cents));
+      const byProduct = new Map();
+      for (const item of selected) for (const line of item.lines) {
+        const current = byProduct.get(line.product_id) || { product_id: line.product_id, product_name: products.find((product) => product.id === line.product_id)?.name || line.product_id, quantity: 0, total_cents: 0 };
+        current.quantity += line.quantity; current.total_cents += line.line_total_cents; byProduct.set(line.product_id, current);
+      }
+      const offset = Math.max(-840, Math.min(840, Number(settings.utc_offset_minutes) || 0));
+      const days = new Map();
+      for (const item of selected) {
+        const day = new Date(Date.parse(item.created_at) + offset * 60_000).toISOString().slice(0, 10);
+        const current = days.get(day) || { day, sales_count: 0, total_cents: 0 };
+        current.sales_count += 1;
+        current.total_cents = checkedSum([current.total_cents, item.total_cents]);
+        days.set(day, current);
+      }
+      return json(response, 200, {
+        from_ms: from, to_ms: to, sales_count: selected.length, total_cents: total,
+        average_ticket_cents: selected.length ? Math.trunc(total / selected.length) : 0,
+        days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
+        top_products: [...byProduct.values()].sort((a, b) => b.total_cents - a.total_cents).slice(0, 10)
+      });
+    }
+    if (route === '/api/audit') { requireRole(user, ['admin']); return json(response, 200, auditEvents); }
+    if (route === '/api/backup' && request.method === 'GET') {
+      requireRole(user, ['admin']);
+      return jsonDownload(response, { format_version: 1, created_at: now(), products, sales: sales.map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) })), customers, suppliers, purchase_orders: purchaseOrders, settings }, 'vxp-backup.json');
+    }
+    if (route === '/api/backup/restore' && request.method === 'POST') {
+      requireRole(user, ['admin']);
+      const input = await readBody();
+      if (input.format_version !== 1 || !Array.isArray(input.products) || !Array.isArray(input.sales)) return error(response, 400, 'Respaldo no válido');
+      products = input.products; sales = input.sales.map((detail) => detail.sale); customers = input.customers || []; suppliers = input.suppliers || []; purchaseOrders = input.purchase_orders || []; settings = input.settings || settings;
+      saleMetadata.clear();
+      for (const detail of input.sales) saleMetadata.set(detail.sale.id, detail.metadata);
+      audit(user, 'restore', 'backup', '1');
+      return json(response, 200, { restored: true });
     }
     if (route === '/api/products' && request.method === 'GET') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
@@ -300,6 +473,10 @@ const server = http.createServer(async (request, response) => {
         quantities.set(item.id, aggregate);
         validatedLines.push({ item, quantity, unitPrice });
       }
+      if (input.customer_id !== undefined && input.customer_id !== null &&
+          !customers.some((item) => item.id === input.customer_id && item.active)) {
+        return error(response, 400, 'El cliente no existe o está inactivo');
+      }
       // Validate every line before changing any product, so a failed sale is atomic.
       for (const [productId, quantity] of quantities) {
         const item = products.find((entry) => entry.id === productId && entry.active);
@@ -309,7 +486,15 @@ const server = http.createServer(async (request, response) => {
       }
       const newLines = validatedLines.map(({ item, quantity, unitPrice }) => line(item.id, quantity, unitPrice));
       const total = newLines.reduce((sum, item) => sum + item.line_total_cents, 0);
-      if (!Number.isSafeInteger(total)) return error(response, 400, 'La venta excede el rango numérico permitido');
+      const discount = Number(input.discount_cents || 0);
+      const tax = Number(input.tax_cents || 0);
+      const withTax = total + tax;
+      const finalTotal = withTax - discount;
+      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(discount) || discount < 0 ||
+          !Number.isSafeInteger(tax) || tax < 0 || !Number.isSafeInteger(withTax) ||
+          !Number.isSafeInteger(finalTotal) || finalTotal < 0) {
+        return error(response, 400, 'La venta excede el rango numérico permitido');
+      }
       for (const [productId, quantity] of quantities) {
         const item = products.find((entry) => entry.id === productId);
         item.stock_on_hand -= quantity;
@@ -317,8 +502,44 @@ const server = http.createServer(async (request, response) => {
         item.updated_at = now();
       }
       const created = sale(id('sale'), newLines);
+      created.total_cents = finalTotal;
       sales.push(created);
+      saleMetadata.set(created.id, {
+        sale_id: created.id, status: 'completed', customer_id: input.customer_id || null,
+        payment_method: input.payment_method || null, notes: input.notes || null,
+        discount_cents: Number(input.discount_cents || 0), tax_cents: Number(input.tax_cents || 0),
+        revision: 1, updated_at: created.created_at, cancelled_at: null, cancellation_reason: null
+      });
+      audit(user, 'create', 'sale', created.id);
       return json(response, 201, created);
+    }
+    const saleDetailMatch = route.match(/^\/api\/sales\/([^/]+)$/);
+    if (saleDetailMatch && request.method === 'GET') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      const item = sales.find((entry) => entry.id === saleDetailMatch[1]);
+      if (!item) return error(response, 404, 'Venta no encontrada');
+      return json(response, 200, { sale: item, metadata: saleMetadata.get(item.id) });
+    }
+    const cancelSaleMatch = route.match(/^\/api\/sales\/([^/]+)\/cancel$/);
+    if (cancelSaleMatch && request.method === 'POST') {
+      requireRole(user, ['admin', 'manager']);
+      const item = sales.find((entry) => entry.id === cancelSaleMatch[1]);
+      if (!item) return error(response, 404, 'Venta no encontrada');
+      const metadata = saleMetadata.get(item.id);
+      const input = await readBody();
+      if (metadata.status === 'cancelled') return error(response, 409, 'La venta ya está cancelada');
+      if (input.expected_revision !== metadata.revision) return error(response, 409, 'Conflicto de revisión');
+      if (!input.reason?.trim()) return error(response, 400, 'El motivo es obligatorio');
+      const quantities = new Map();
+      for (const line of item.lines) quantities.set(line.product_id, (quantities.get(line.product_id) || 0) + line.quantity);
+      for (const [productId, quantity] of quantities) {
+        const product = products.find((entry) => entry.id === productId);
+        if (!product) return error(response, 404, 'Producto no encontrado');
+        product.stock_on_hand += quantity; product.revision += 1; product.updated_at = now();
+      }
+      Object.assign(metadata, { status: 'cancelled', revision: metadata.revision + 1, updated_at: now(), cancelled_at: now(), cancellation_reason: input.reason.trim() });
+      audit(user, 'cancel', 'sale', item.id);
+      return json(response, 200, { sale: item, metadata });
     }
     if (route === '/api/reports/summary') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, summary()); }
     if (route === '/api/reports/low-stock') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, products.filter((item) => item.active && item.stock_on_hand - item.stock_reserved <= item.low_stock_threshold)); }
@@ -336,7 +557,26 @@ const server = http.createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="vxp-${isProducts ? 'productos' : 'ventas'}.csv"` });
       return response.end([header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n'));
     }
-    if (route === '/api/sync/changes') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); const since = Number(url.searchParams.get('since') || 0); return json(response, 200, { products: products.filter((item) => Date.parse(item.updated_at) > since), sales: sales.filter((item) => Date.parse(item.created_at) > since), server_time_ms: Date.now() }); }
+    if (route === '/api/sync/changes') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      const allNow = url.searchParams.get('all_now') === 'true';
+      const since = allNow ? -Infinity : Number(url.searchParams.get('since') || 0);
+      return json(response, 200, {
+        products: products.filter((item) => Date.parse(item.updated_at) > since),
+        sales: sales.filter((item) => Date.parse(item.created_at) > since || Date.parse(saleMetadata.get(item.id)?.updated_at || item.created_at) > since),
+        customers: customers.filter((item) => Date.parse(item.updated_at) > since),
+        suppliers: suppliers.filter((item) => Date.parse(item.updated_at) > since),
+        purchase_orders: purchaseOrders.filter((item) => Date.parse(item.updated_at) > since),
+        sale_details: sales.filter((item) => Date.parse(item.created_at) > since || Date.parse(saleMetadata.get(item.id)?.updated_at || item.created_at) > since).map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) })),
+        settings,
+        tombstones: [
+          ...products.filter((item) => !item.active && Date.parse(item.updated_at) > since).map((item) => ({ entity_type: 'product', entity_id: item.id })),
+          ...customers.filter((item) => !item.active && Date.parse(item.updated_at) > since).map((item) => ({ entity_type: 'customer', entity_id: item.id })),
+          ...suppliers.filter((item) => !item.active && Date.parse(item.updated_at) > since).map((item) => ({ entity_type: 'supplier', entity_id: item.id }))
+        ],
+        server_time_ms: Date.now()
+      });
+    }
     if (route === '/api/users' && request.method === 'GET') { requireRole(user, ['admin']); return json(response, 200, users.map(publicUser)); }
     if (route === '/api/users' && request.method === 'POST') {
       requireRole(user, ['admin']);

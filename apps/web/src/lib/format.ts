@@ -1,21 +1,75 @@
-const money = new Intl.NumberFormat('es-ES', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2
-});
+import type { Settings } from './types';
 
-const date = new Intl.DateTimeFormat('es', {
-  dateStyle: 'medium',
-  timeStyle: 'short'
-});
+let regional: Settings = {
+  currency: 'USD',
+  locale: 'es-ES',
+  time_zone: 'UTC',
+  utc_offset_minutes: 0
+};
+let moneyFormatter: Intl.NumberFormat | null = null;
+let dateFormatter: Intl.DateTimeFormat | null = null;
+
+export function configureFormatting(input: Partial<Settings>): void {
+  regional = { ...regional, ...input };
+  moneyFormatter = null;
+  dateFormatter = null;
+}
+
+export function getFormattingSettings(): Settings {
+  return { ...regional };
+}
+
+function money(): Intl.NumberFormat {
+  if (!moneyFormatter) {
+    try {
+      moneyFormatter = new Intl.NumberFormat(regional.locale, {
+        style: 'currency',
+        currency: regional.currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    } catch {
+      moneyFormatter = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'USD' });
+    }
+  }
+  return moneyFormatter;
+}
+
+function date(): Intl.DateTimeFormat {
+  if (!dateFormatter) {
+    try {
+      dateFormatter = new Intl.DateTimeFormat(regional.locale, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: regional.time_zone
+      });
+    } catch {
+      dateFormatter = new Intl.DateTimeFormat('es-ES', {
+        dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'
+      });
+    }
+  }
+  return dateFormatter;
+}
 
 export function formatMoney(cents: number): string {
-  return money.format(cents / 100);
+  if (!Number.isFinite(cents)) return '—';
+  return money().format(cents / 100);
 }
 
 export function formatDate(value: string | number): string {
   const parsed = typeof value === 'number' ? value : Date.parse(value);
-  return Number.isNaN(parsed) ? '—' : date.format(new Date(parsed));
+  return Number.isNaN(parsed) ? '—' : date().format(new Date(parsed));
+}
+
+export function formatDay(value: string): string {
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed)) return value;
+  try {
+    return new Intl.DateTimeFormat(regional.locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(parsed));
+  } catch {
+    return value;
+  }
 }
 
 export function availableStock(product: { stock_on_hand: number; stock_reserved: number }): number {

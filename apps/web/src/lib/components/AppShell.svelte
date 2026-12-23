@@ -4,25 +4,35 @@
   import { page } from '$app/stores';
   import { user, signOut } from '$lib/session';
   import { initTheme, theme, toggleTheme } from '$lib/theme';
+  import { canAccessPath, roleLabel } from '$lib/authz';
+  import { pendingOfflineCount } from '$lib/api';
+  import ConnectionStatus from './ConnectionStatus.svelte';
   import Icon from './Icon.svelte';
 
   const links = [
     { href: '/', label: 'Resumen', icon: 'dashboard' },
     { href: '/productos', label: 'Productos', icon: 'box' },
     { href: '/ventas', label: 'Ventas', icon: 'cart' },
+    { href: '/clientes', label: 'Clientes', icon: 'box' },
+    { href: '/proveedores', label: 'Proveedores', icon: 'box' },
+    { href: '/compras', label: 'Compras', icon: 'cart' },
     { href: '/reportes', label: 'Reportes', icon: 'chart' },
+    { href: '/usuarios', label: 'Usuarios', icon: 'settings' },
     { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
   ];
 
   let menuOpen = false;
   let currentPath = '/';
   $: currentPath = $page.url.pathname;
+  $: visibleLinks = links.filter((link) => canAccessPath(link.href, $user?.role));
   $: if (currentPath) menuOpen = false;
 
   onMount(() => initTheme());
 
   async function leave(): Promise<void> {
-    await signOut();
+    const pending = pendingOfflineCount();
+    if (pending > 0 && !window.confirm('Hay operaciones offline pendientes. Se conservarán en este navegador. ¿Cerrar sesión de todos modos?')) return;
+    await signOut({ discardOffline: pending === 0 });
     await goto('/acceso');
   }
 </script>
@@ -35,7 +45,7 @@
       <span><strong>VXP</strong><small>Ventas e inventario</small></span>
     </a>
     <nav class="side-nav">
-      {#each links as link}
+      {#each visibleLinks as link}
         <a
           href={link.href}
           class:active={currentPath === link.href}
@@ -59,16 +69,17 @@
       </button>
       <div class="topbar-title">
         <span class="eyebrow">Espacio de trabajo</span>
-        <strong>{links.find((link) => link.href === currentPath)?.label || 'VXP'}</strong>
+        <strong>{visibleLinks.find((link) => link.href === currentPath)?.label || 'VXP'}</strong>
       </div>
       <div class="topbar-actions">
+        <ConnectionStatus />
         <button class="icon-button" type="button" aria-label={$theme === 'dark' ? 'Activar tema claro' : 'Activar tema oscuro'} title={$theme === 'dark' ? 'Tema claro' : 'Tema oscuro'} on:click={toggleTheme}>
           <Icon name={$theme === 'dark' ? 'sun' : 'moon'} />
         </button>
         {#if $user}
           <div class="user-chip" title={$user.username}>
             <span class="avatar">{$user.username.slice(0, 1).toUpperCase()}</span>
-            <span class="user-details"><strong>{$user.username}</strong><small>{$user.role}</small></span>
+            <span class="user-details"><strong>{$user.username}</strong><small>{roleLabel($user.role)}</small></span>
           </div>
           <button class="icon-button logout-button" type="button" aria-label="Cerrar sesión" title="Cerrar sesión" on:click={leave}>
             <Icon name="logout" />
@@ -81,7 +92,7 @@
 
     {#if menuOpen}
       <nav id="mobile-navigation" class="mobile-nav" aria-label="Navegación móvil">
-        {#each links as link}
+        {#each visibleLinks as link}
           <a href={link.href} class:active={currentPath === link.href} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
         {/each}
       </nav>
