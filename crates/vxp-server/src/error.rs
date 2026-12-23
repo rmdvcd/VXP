@@ -39,7 +39,6 @@ impl From<CoreError> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let message = self.to_string();
         let status = match &self {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
@@ -50,9 +49,41 @@ impl IntoResponse for AppError {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         };
+        let message = match &self {
+            Self::Database(error) => {
+                tracing::error!(error = %error, "Error de base de datos");
+                "Error interno del servidor".to_owned()
+            }
+            Self::Internal(error) => {
+                tracing::error!(error = %error, "Error interno");
+                "Error interno del servidor".to_owned()
+            }
+            Self::Io(error) => {
+                tracing::error!(error = %error, "Error de entrada/salida");
+                "Error interno del servidor".to_owned()
+            }
+            _ => self.to_string(),
+        };
         let body = json!({ "error": message });
         (status, Json(body)).into_response()
     }
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn internal_errors_do_not_expose_technical_details() {
+        let response = AppError::Internal("detalle privado".into()).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!body.contains("detalle privado"));
+        assert!(body.contains("Error interno del servidor"));
+    }
+}

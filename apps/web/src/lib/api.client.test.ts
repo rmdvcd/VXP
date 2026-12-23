@@ -117,6 +117,7 @@ describe('API client', () => {
     expect(JSON.parse(String(saleRequest?.[1]?.body))).toEqual({
       lines: [{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]
     });
+    expect(saleRequest?.[1]?.headers.get('Idempotency-Key')).toBeTruthy();
   });
 
   it('reports connection, API and non-JSON errors', async () => {
@@ -140,6 +141,7 @@ describe('API client', () => {
     const sale = await createSale([{ product_id: product.id, quantity: 2, unit_price_cents: 1000 }]);
     expect(sale.total_cents).toBe(2000);
     expect(pendingOfflineCount()).toBe(1);
+    const queuedOperation = JSON.parse(localStorage.getItem('vxp.offline.queue') || '[]')[0];
     expect((await listProducts())[0].stock_on_hand).toBe(3);
 
     fetchMock.mockReset();
@@ -147,6 +149,7 @@ describe('API client', () => {
     const result = await syncPendingOperations();
     expect(result).toMatchObject({ synced: 1, remaining: 0 });
     expect(pendingOfflineCount()).toBe(0);
+    expect(fetchMock.mock.calls[0][1]?.headers.get('Idempotency-Key')).toBe(queuedOperation.id);
   });
 
   it('maps a locally created product ID when syncing a later offline sale', async () => {
@@ -174,6 +177,85 @@ describe('API client', () => {
 
     fetchMock.mockRejectedValue(new TypeError('offline'));
     expect((await listProducts())[0].id).toBe('server-product-1');
+  });
+
+  it('refreshes cached reports and hides deactivated products offline', async () => {
+    saveSession(session);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([product]))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({
+        products: 1, low_stock: 0, sales_today: 0,
+        revenue_today_cents: 0, inventory_value_cents: 5000
+      }));
+    await listProducts();
+    await listSales();
+    await getSummary();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+
+    await createSale([{ product_id: product.id, quantity: 2, unit_price_cents: 1000 }]);
+    expect(await getSummary()).toMatchObject({
+      products: 1, sales_today: 1, revenue_today_cents: 2000,
+      inventory_value_cents: 3000
+    });
+
+    await deleteProduct(product.id, 2);
+    expect(await listProducts()).toEqual([]);
+    expect(await getSummary()).toMatchObject({
+      products: 0, sales_today: 1, revenue_today_cents: 2000,
+      inventory_value_cents: 0
+    });
+  });
+
+  it('rejects unsafe offline totals without leaving a queued operation', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    await expect(createSale([{
+      product_id: product.id,
+      quantity: Number.MAX_SAFE_INTEGER,
+      unit_price_cents: Number.MAX_SAFE_INTEGER
+    }])).rejects.toThrow('rango numérico');
+    expect(pendingOfflineCount()).toBe(0);
+  });
+
+  it('keeps online reads and offline mutations usable when the cache is full', async () => {
+    saveSession(session);
+    fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+    await listProducts();
+    const originalSetItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === 'vxp.offline.cache') throw new DOMException('Storage full', 'QuotaExceededError');
+      return originalSetItem.call(this, key, value);
+    });
+    try {
+      fetchMock.mockRejectedValue(new TypeError('offline'));
+      await expect(createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]))
+        .resolves.toMatchObject({ total_cents: 1000 });
+      expect(pendingOfflineCount()).toBe(1);
+      fetchMock.mockResolvedValueOnce(jsonResponse([product]));
+      await expect(listProducts()).resolves.toEqual([product]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not report an operation when the queue cannot be stored', async () => {
+    saveSession(session);
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    const originalSetItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === 'vxp.offline.queue') throw new DOMException('Storage full', 'QuotaExceededError');
+      return originalSetItem.call(this, key, value);
+    });
+    try {
+      await expect(createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]))
+        .rejects.toMatchObject({ status: 0 });
+      expect(pendingOfflineCount()).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('shares concurrent synchronization instead of sending an operation twice', async () => {

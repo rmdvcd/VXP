@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = fs.readFileSync(path.join(root, 'crates/vxp-server/src/handlers.rs'), 'utf8');
 const document = JSON.parse(fs.readFileSync(path.join(root, 'packages/api/openapi.json'), 'utf8'));
-const routes = [...source.matchAll(/\.route\(\s*"([^"]+)"/g)].map((match) => match[1]);
+// Los fallbacks /api y /api/{*path} son internos; no forman parte del contrato público.
+const internalFallbacks = new Set(['/api', '/api/{*path}']);
+const routes = [...source.matchAll(/\.route\(\s*"([^"]+)"/g)]
+  .map((match) => match[1])
+  .filter((route) => !internalFallbacks.has(route));
 const documentedPaths = Object.keys(document.paths ?? {});
 const missing = routes.filter((route) => !documentedPaths.includes(route));
 const stale = documentedPaths.filter((route) => !routes.includes(route));

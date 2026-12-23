@@ -46,8 +46,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace
-        run: cargo check --workspace
+        run: cargo check --workspace --locked
+      - name: Clippy Rust workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test domain and server
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Check OpenAPI routes
         run: node scripts/check-api-contract.mjs

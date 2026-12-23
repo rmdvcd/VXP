@@ -95,12 +95,16 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 - La caché permite consultas y exportaciones offline; una lectura en línea la actualiza.
 - Al cerrar sesión se limpian caché, cola y correspondencias de IDs.
 - Una operación offline no se presenta como confirmada hasta recibir respuesta del servidor.
+- Las mutaciones usan `Idempotency-Key`; un reintento idéntico reutiliza el recibo y una clave reutilizada con otro método, ruta o cuerpo recibe `409`.
+- Los recibos legacy sin huella de solicitud se rechazan con `409` para no repetir efectos sin poder comprobar el cuerpo original.
+- Los resúmenes y alertas derivados se recalculan solo con caché completa; si faltan datos, se invalidan en lugar de mostrar cifras obsoletas.
+- Una caché llena no impide lecturas online ni encolar la cola; se descarta la copia de caché obsoleta sin perder la operación.
 
 ## 6. Red y seguridad
 
 - Loopback es el valor seguro predeterminado de `VXP_LISTEN`.
 - Escuchar en LAN exige `VXP_ALLOW_LAN=true`; en redes no confiables usa TLS o HTTPS seguro.
-- CORS permite `Authorization` y `Content-Type` cuando la PWA estática usa otro origen.
+- CORS permite `Authorization`, `Content-Type` e `Idempotency-Key` cuando la PWA estática usa otro origen.
 - No hay cookies ni credenciales predeterminadas.
 - No guardes secretos, bases SQLite o datos personales en capturas y logs.
 
@@ -108,4 +112,4 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 
 `packages/api/openapi.json` documenta las rutas del servidor web. `node scripts/check-api-contract.mjs` comprueba coincidencia con los handlers Rust.
 
-Los comandos de validación son `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo test --workspace`, las comprobaciones de `apps/web` y el E2E de Playwright. En Windows, `scripts/test-desktop.ps1` valida además los dos procesos del EXE y el subsistema GUI. Los resultados deben ejecutarse y registrarse por separado.
+Los comandos de validación son `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, las comprobaciones de `apps/web` y el E2E de Playwright. En Docker Desktop, los servicios `test-web`, `test-rust` y `test-e2e` del perfil `test` reproducen esas comprobaciones en contenedores Linux. En Windows, `scripts/test-desktop.ps1` valida además los dos procesos del EXE y el subsistema GUI; no se valida dentro de esos contenedores. Los resultados deben ejecutarse y registrarse por separado.

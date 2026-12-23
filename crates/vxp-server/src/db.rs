@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use chrono::{DateTime, TimeZone, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde::Serialize;
-use vxp_core::model::{NewProduct, Product, Sale, SaleLine, SaleLineInput};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use serde::{de::DeserializeOwned, Serialize};
+use vxp_core::model::{CoreError, NewProduct, Product, Sale, SaleLine, SaleLineInput};
 
 use crate::error::{AppError, AppResult};
 
@@ -24,6 +24,275 @@ pub struct SyncChanges {
     pub products: Vec<Product>,
     pub sales: Vec<Sale>,
     pub server_time_ms: i64,
+}
+
+fn request_value<T: Serialize>(value: &T) -> AppResult<serde_json::Value> {
+    serde_json::to_value(value).map_err(|error| {
+        AppError::Internal(format!(
+            "No se pudo preparar la operación idempotente: {error}"
+        ))
+    })
+}
+
+fn operation_request_value(
+    method: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> AppResult<serde_json::Value> {
+    request_value(&serde_json::json!({
+        "method": method,
+        "path": path,
+        "body": body,
+    }))
+}
+
+fn canonical_product_raw_body(
+    raw_body: &serde_json::Value,
+    input: &NewProduct,
+    expected_revision: Option<u64>,
+) -> Option<serde_json::Value> {
+    let object = raw_body.as_object()?;
+    for required in [
+        "sku",
+        "name",
+        "price_cents",
+        "stock_on_hand",
+        "low_stock_threshold",
+    ] {
+        if !object.contains_key(required) {
+            return None;
+        }
+    }
+    if expected_revision.is_some() && !object.contains_key("expected_revision") {
+        return None;
+    }
+
+    let mut canonical = serde_json::Map::new();
+    for (key, value) in object {
+        if key.as_str() == "expected_revision" {
+            match (expected_revision, value) {
+                (Some(expected), _) => {
+                    canonical.insert(key.clone(), serde_json::json!(expected));
+                }
+                (None, value) if value.is_null() => {
+                    canonical.insert(key.clone(), serde_json::Value::Null);
+                }
+                _ => return None,
+            }
+            continue;
+        }
+        let typed_value = match key.as_str() {
+            "sku" => serde_json::to_value(&input.sku).ok()?,
+            "name" => serde_json::to_value(&input.name).ok()?,
+            "category" => serde_json::to_value(&input.category).ok()?,
+            "price_cents" => serde_json::to_value(input.price_cents).ok()?,
+            "stock_on_hand" => serde_json::to_value(input.stock_on_hand).ok()?,
+            "low_stock_threshold" => serde_json::to_value(input.low_stock_threshold).ok()?,
+            _ => return None,
+        };
+        canonical.insert(key.clone(), typed_value);
+    }
+    Some(serde_json::Value::Object(canonical))
+}
+
+fn operation_request_with_raw(
+    method: &str,
+    path: &str,
+    raw_body: &serde_json::Value,
+    typed_body: serde_json::Value,
+    canonical_raw_body: Option<serde_json::Value>,
+) -> AppResult<serde_json::Value> {
+    // Los recibos legacy guardaban la representación tipada. Si el JSON
+    // recibido tiene campos adicionales, no debe reutilizar ese recibo.
+    let legacy_body = match canonical_raw_body {
+        Some(canonical) if raw_body == &canonical => typed_body,
+        _ => raw_body.clone(),
+    };
+    request_value(&serde_json::json!({
+        "method": method,
+        "path": path,
+        "body": legacy_body,
+        "raw_body": raw_body,
+    }))
+}
+
+fn operation_request<T: Serialize>(
+    method: &str,
+    path: &str,
+    body: &T,
+) -> AppResult<serde_json::Value> {
+    let body = serde_json::to_value(body).map_err(|error| {
+        AppError::Internal(format!(
+            "No se pudo preparar la operación idempotente: {error}"
+        ))
+    })?;
+    operation_request_value(method, path, &body)
+}
+
+fn idempotency_conflict() -> AppError {
+    AppError::Conflict("Idempotency-Key ya se usó con otra solicitud".into())
+}
+
+fn parse_operation_receipt<T: DeserializeOwned>(
+    stored_request: Option<String>,
+    response_body: Option<String>,
+    request: &serde_json::Value,
+    legacy: bool,
+) -> AppResult<T> {
+    // Un 204 legacy puede guardarse como cadena vacía; su respuesta es null.
+    let response_body = if response_body.as_deref() == Some("")
+        && request.get("method").and_then(|value| value.as_str()) == Some("DELETE")
+    {
+        Some("null".to_owned())
+    } else {
+        response_body
+    };
+    let (Some(stored_request), Some(response_body)) = (stored_request, response_body) else {
+        // Sin la huella original no podemos demostrar que sea el mismo cuerpo.
+        return Err(idempotency_conflict());
+    };
+    let stored_request: serde_json::Value =
+        serde_json::from_str(&stored_request).map_err(|error| {
+            AppError::Internal(format!("No se pudo leer la solicitud idempotente: {error}"))
+        })?;
+    let expected_request = if legacy {
+        request
+            .get("body")
+            .ok_or_else(|| AppError::Internal("Recibo legacy sin cuerpo de solicitud".into()))?
+    } else {
+        request
+    };
+    if &stored_request != expected_request {
+        return Err(idempotency_conflict());
+    }
+    serde_json::from_str(&response_body).map_err(|error| {
+        AppError::Internal(format!("No se pudo leer la operación idempotente: {error}"))
+    })
+}
+
+fn legacy_operation_key(key: &str) -> Option<(&str, &str, &str)> {
+    let (user, rest) = key.split_once(':')?;
+    if user.is_empty() {
+        return None;
+    }
+    let (method, rest) = rest.split_once(':')?;
+    if !matches!(method, "POST" | "PUT" | "DELETE") {
+        return None;
+    }
+    let (path, raw_key) = rest.split_once(':')?;
+    if !path.starts_with("/api/") || raw_key.is_empty() {
+        return None;
+    }
+    Some((method, path, raw_key))
+}
+
+fn operation_receipt<T: DeserializeOwned>(
+    conn: &Connection,
+    operation_key: Option<&str>,
+    request: &serde_json::Value,
+) -> AppResult<Option<T>> {
+    let Some(operation_key) = operation_key else {
+        return Ok(None);
+    };
+    let receipt: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT request_body, response_body FROM operation_receipts WHERE operation_key=?1",
+            params![operation_key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((stored_request, response_body)) = receipt {
+        return parse_operation_receipt(stored_request, response_body, request, false).map(Some);
+    }
+
+    // Las iteraciones anteriores incluían método y ruta en operation_key.
+    // Buscamos ese formato sin reescribir la base y comparamos su cuerpo.
+    let Some((user, raw_key)) = operation_key.split_once(':') else {
+        return Ok(None);
+    };
+    let prefix = format!("{user}:");
+    let prefix_len = prefix.chars().count() as i64;
+    let mut statement = conn.prepare(
+        "SELECT operation_key, request_body, response_body FROM operation_receipts
+         WHERE substr(operation_key, 1, ?1) = ?2",
+    )?;
+    let rows = statement.query_map(params![prefix_len, prefix], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (stored_key, stored_request, response_body) = row?;
+        if stored_key == operation_key {
+            continue;
+        }
+        let Some((method, path, legacy_key)) = legacy_operation_key(&stored_key) else {
+            continue;
+        };
+        if legacy_key != raw_key {
+            continue;
+        }
+        let expected_method = request.get("method").and_then(|value| value.as_str());
+        let expected_path = request.get("path").and_then(|value| value.as_str());
+        if expected_method != Some(method) || expected_path != Some(path) {
+            return Err(idempotency_conflict());
+        }
+        return parse_operation_receipt(stored_request, response_body, request, true).map(Some);
+    }
+    Ok(None)
+}
+
+fn ensure_operation_receipt_columns(conn: &Connection) -> AppResult<()> {
+    let columns = {
+        let mut statement = conn.prepare("PRAGMA table_info(operation_receipts)")?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        columns
+    };
+    for column in ["request_body", "response_body"] {
+        if !columns.iter().any(|name| name.as_str() == column) {
+            conn.execute(
+                &format!("ALTER TABLE operation_receipts ADD COLUMN {column} TEXT"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn store_operation_receipt<T: Serialize>(
+    conn: &Connection,
+    operation_key: Option<&str>,
+    request: &serde_json::Value,
+    value: &T,
+) -> AppResult<()> {
+    let Some(operation_key) = operation_key else {
+        return Ok(());
+    };
+    let request_body = serde_json::to_string(request).map_err(|error| {
+        AppError::Internal(format!(
+            "No se pudo guardar la solicitud idempotente: {error}"
+        ))
+    })?;
+    let response_body = serde_json::to_string(value).map_err(|error| {
+        AppError::Internal(format!(
+            "No se pudo guardar la operación idempotente: {error}"
+        ))
+    })?;
+    conn.execute(
+        "INSERT INTO operation_receipts
+         (operation_key, request_body, response_body, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            operation_key,
+            request_body,
+            response_body,
+            Utc::now().timestamp_millis()
+        ],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,10 +379,17 @@ impl Database {
                  unit_price_cents INTEGER NOT NULL,
                  line_total_cents INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS operation_receipts (
+                 operation_key TEXT PRIMARY KEY,
+                 request_body TEXT NOT NULL,
+                 response_body TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
              CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
              CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
              CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);",
         )?;
+        ensure_operation_receipt_columns(&self.conn)?;
         Ok(())
     }
 
@@ -184,9 +460,51 @@ impl Database {
         get_product_conn(&self.conn, id)
     }
 
-    pub fn create_product(&mut self, input: NewProduct) -> AppResult<Product> {
+    pub fn create_product(
+        &mut self,
+        input: NewProduct,
+        operation_key: Option<&str>,
+    ) -> AppResult<Product> {
+        self.create_product_inner(input, operation_key, None)
+    }
+
+    pub fn create_product_with_raw_body(
+        &mut self,
+        input: NewProduct,
+        operation_key: Option<&str>,
+        raw_body: &serde_json::Value,
+    ) -> AppResult<Product> {
+        self.create_product_inner(input, operation_key, Some(raw_body))
+    }
+
+    fn create_product_inner(
+        &mut self,
+        input: NewProduct,
+        operation_key: Option<&str>,
+        raw_body: Option<&serde_json::Value>,
+    ) -> AppResult<Product> {
+        let request = match raw_body {
+            Some(body) => {
+                let typed_body = request_value(&input)?;
+                let canonical_raw_body = canonical_product_raw_body(body, &input, None);
+                operation_request_with_raw(
+                    "POST",
+                    "/api/products",
+                    body,
+                    typed_body,
+                    canonical_raw_body,
+                )?
+            }
+            None => operation_request("POST", "/api/products", &input)?,
+        };
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(product) = operation_receipt(&tx, operation_key, &request)? {
+            return Ok(product);
+        }
         let product = Product::new(input)?;
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO products
              (id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
               low_stock_threshold, active, revision, updated_at)
@@ -205,6 +523,8 @@ impl Database {
                 product.updated_at.timestamp_millis(),
             ],
         )?;
+        store_operation_receipt(&tx, operation_key, &request, &product)?;
+        tx.commit()?;
         Ok(product)
     }
 
@@ -213,8 +533,55 @@ impl Database {
         id: &str,
         input: NewProduct,
         expected_revision: u64,
+        operation_key: Option<&str>,
     ) -> AppResult<Product> {
-        let tx = self.conn.transaction()?;
+        self.update_product_inner(id, input, expected_revision, operation_key, None)
+    }
+
+    pub fn update_product_with_raw_body(
+        &mut self,
+        id: &str,
+        input: NewProduct,
+        expected_revision: u64,
+        operation_key: Option<&str>,
+        raw_body: &serde_json::Value,
+    ) -> AppResult<Product> {
+        self.update_product_inner(id, input, expected_revision, operation_key, Some(raw_body))
+    }
+
+    fn update_product_inner(
+        &mut self,
+        id: &str,
+        input: NewProduct,
+        expected_revision: u64,
+        operation_key: Option<&str>,
+        raw_body: Option<&serde_json::Value>,
+    ) -> AppResult<Product> {
+        let request = match raw_body {
+            Some(body) => {
+                let typed_body = request_value(&(&input, expected_revision))?;
+                let canonical_raw_body =
+                    canonical_product_raw_body(body, &input, Some(expected_revision));
+                operation_request_with_raw(
+                    "PUT",
+                    &format!("/api/products/{id}"),
+                    body,
+                    typed_body,
+                    canonical_raw_body,
+                )?
+            }
+            None => operation_request(
+                "PUT",
+                &format!("/api/products/{id}"),
+                &(&input, expected_revision),
+            )?,
+        };
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(product) = operation_receipt(&tx, operation_key, &request)? {
+            return Ok(product);
+        }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         product.check_revision(expected_revision)?;
         product.update_details(input)?;
@@ -233,12 +600,26 @@ impl Database {
                 expected_revision,
             ],
         )?;
+        store_operation_receipt(&tx, operation_key, &request, &product)?;
         tx.commit()?;
         Ok(product)
     }
 
-    pub fn delete_product(&mut self, id: &str, expected_revision: u64) -> AppResult<Product> {
-        let tx = self.conn.transaction()?;
+    pub fn delete_product(
+        &mut self,
+        id: &str,
+        expected_revision: u64,
+        operation_key: Option<&str>,
+    ) -> AppResult<bool> {
+        let request =
+            operation_request("DELETE", &format!("/api/products/{id}"), &expected_revision)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if operation_receipt::<serde_json::Value>(&tx, operation_key, &request)?.is_some() {
+            tx.commit()?;
+            return Ok(false);
+        }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         product.check_revision(expected_revision)?;
         product.active = false;
@@ -251,8 +632,9 @@ impl Database {
                 product.updated_at.timestamp_millis()
             ],
         )?;
+        store_operation_receipt(&tx, operation_key, &request, &serde_json::Value::Null)?;
         tx.commit()?;
-        Ok(product)
+        Ok(true)
     }
 
     pub fn adjust_stock(
@@ -261,8 +643,73 @@ impl Database {
         delta: i64,
         reason: &str,
         expected_revision: u64,
+        operation_key: Option<&str>,
     ) -> AppResult<Product> {
-        let tx = self.conn.transaction()?;
+        self.adjust_stock_inner(id, delta, reason, expected_revision, operation_key, None)
+    }
+
+    pub fn adjust_stock_with_raw_body(
+        &mut self,
+        id: &str,
+        delta: i64,
+        reason: &str,
+        expected_revision: u64,
+        operation_key: Option<&str>,
+        raw_body: &serde_json::Value,
+    ) -> AppResult<Product> {
+        self.adjust_stock_inner(
+            id,
+            delta,
+            reason,
+            expected_revision,
+            operation_key,
+            Some(raw_body),
+        )
+    }
+
+    fn adjust_stock_inner(
+        &mut self,
+        id: &str,
+        delta: i64,
+        reason: &str,
+        expected_revision: u64,
+        operation_key: Option<&str>,
+        raw_body: Option<&serde_json::Value>,
+    ) -> AppResult<Product> {
+        let normalized_reason = reason.trim();
+        if normalized_reason.is_empty() {
+            return Err(AppError::Validation(
+                "El motivo del movimiento de stock es obligatorio".into(),
+            ));
+        }
+        let request = match raw_body {
+            Some(body) => {
+                let typed_body = request_value(&(&delta, reason, expected_revision))?;
+                let canonical_raw_body = Some(request_value(&serde_json::json!({
+                    "delta": delta,
+                    "reason": reason,
+                    "expected_revision": expected_revision,
+                }))?);
+                operation_request_with_raw(
+                    "POST",
+                    &format!("/api/products/{id}/stock"),
+                    body,
+                    typed_body,
+                    canonical_raw_body,
+                )?
+            }
+            None => operation_request(
+                "POST",
+                &format!("/api/products/{id}/stock"),
+                &(&delta, reason, expected_revision),
+            )?,
+        };
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(product) = operation_receipt(&tx, operation_key, &request)? {
+            return Ok(product);
+        }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         product.check_revision(expected_revision)?;
         product.apply_stock_delta(delta)?;
@@ -282,17 +729,61 @@ impl Database {
                 uuid::Uuid::new_v4().to_string(),
                 product.id,
                 delta,
-                reason.trim(),
+                normalized_reason,
                 Utc::now().timestamp_millis(),
             ],
         )?;
+        store_operation_receipt(&tx, operation_key, &request, &product)?;
         tx.commit()?;
         Ok(product)
     }
 
-    pub fn create_sale(&mut self, lines: Vec<SaleLineInput>) -> AppResult<Sale> {
+    pub fn create_sale(
+        &mut self,
+        lines: Vec<SaleLineInput>,
+        operation_key: Option<&str>,
+    ) -> AppResult<Sale> {
+        self.create_sale_inner(lines, operation_key, None)
+    }
+
+    pub fn create_sale_with_raw_body(
+        &mut self,
+        lines: Vec<SaleLineInput>,
+        operation_key: Option<&str>,
+        raw_body: &serde_json::Value,
+    ) -> AppResult<Sale> {
+        self.create_sale_inner(lines, operation_key, Some(raw_body))
+    }
+
+    fn create_sale_inner(
+        &mut self,
+        lines: Vec<SaleLineInput>,
+        operation_key: Option<&str>,
+        raw_body: Option<&serde_json::Value>,
+    ) -> AppResult<Sale> {
+        let request = match raw_body {
+            Some(body) => {
+                let typed_body = request_value(&lines)?;
+                let canonical_raw_body = Some(request_value(&serde_json::json!({
+                    "lines": lines.clone(),
+                }))?);
+                operation_request_with_raw(
+                    "POST",
+                    "/api/sales",
+                    body,
+                    typed_body,
+                    canonical_raw_body,
+                )?
+            }
+            None => operation_request("POST", "/api/sales", &lines)?,
+        };
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(sale) = operation_receipt(&tx, operation_key, &request)? {
+            return Ok(sale);
+        }
         let sale = Sale::new(lines.clone())?;
-        let tx = self.conn.transaction()?;
         let mut quantities = BTreeMap::<String, i64>::new();
         for line in &lines {
             if line.product_id.trim().is_empty() {
@@ -300,7 +791,10 @@ impl Database {
                     "El producto de la línea es obligatorio".into(),
                 ));
             }
-            *quantities.entry(line.product_id.clone()).or_default() += line.quantity;
+            let quantity = quantities.entry(line.product_id.clone()).or_default();
+            *quantity = quantity
+                .checked_add(line.quantity)
+                .ok_or(CoreError::Overflow)?;
         }
 
         for (product_id, quantity) in quantities {
@@ -361,6 +855,7 @@ impl Database {
                 ],
             )?;
         }
+        store_operation_receipt(&tx, operation_key, &request, &sale)?;
         tx.commit()?;
         Ok(sale)
     }
@@ -384,19 +879,43 @@ impl Database {
         let start_of_today = Utc::now()
             .date_naive()
             .and_hms_opt(0, 0, 0)
-            .expect("medianight is valid")
+            .ok_or_else(|| AppError::Internal("No se pudo calcular el inicio del día".into()))?
             .and_utc()
             .timestamp_millis();
-        let (sales_today, revenue_today_cents): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(total_cents), 0) FROM sales WHERE created_at >= ?1",
-            params![start_of_today],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let inventory_value_cents: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(price_cents * stock_on_hand), 0) FROM products WHERE active=1",
-            [],
-            |row| row.get(0),
-        )?;
+        let end_of_today = start_of_today
+            .checked_add(86_400_000)
+            .ok_or_else(|| AppError::Internal("No se pudo calcular el fin del día".into()))?;
+        let mut sales_today = 0i64;
+        let mut revenue_today_cents = 0i64;
+        {
+            let mut statement = self.conn.prepare(
+                "SELECT total_cents FROM sales WHERE created_at >= ?1 AND created_at < ?2",
+            )?;
+            let rows = statement.query_map(params![start_of_today, end_of_today], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            for total in rows {
+                sales_today = sales_today.checked_add(1).ok_or(CoreError::Overflow)?;
+                revenue_today_cents = revenue_today_cents
+                    .checked_add(total?)
+                    .ok_or(CoreError::Overflow)?;
+            }
+        }
+        let mut inventory_value_cents = 0i64;
+        {
+            let mut statement = self
+                .conn
+                .prepare("SELECT price_cents, stock_on_hand FROM products WHERE active=1")?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+            for value in rows {
+                let (price, stock) = value?;
+                let line_value = price.checked_mul(stock).ok_or(CoreError::Overflow)?;
+                inventory_value_cents = inventory_value_cents
+                    .checked_add(line_value)
+                    .ok_or(CoreError::Overflow)?;
+            }
+        }
         Ok(Summary {
             products,
             low_stock,
@@ -547,13 +1066,16 @@ mod tests {
     #[test]
     fn product_and_sale_flow_is_transactional() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("A-1", 5)).unwrap();
+        let product = db.create_product(input("A-1", 5), None).unwrap();
         let sale = db
-            .create_sale(vec![SaleLineInput {
-                product_id: product.id.clone(),
-                quantity: 2,
-                unit_price_cents: 1_000,
-            }])
+            .create_sale(
+                vec![SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: 2,
+                    unit_price_cents: 1_000,
+                }],
+                None,
+            )
             .unwrap();
         assert_eq!(sale.total_cents, 2_000);
         assert_eq!(
@@ -562,11 +1084,14 @@ mod tests {
         );
         assert_eq!(db.summary().unwrap().sales_today, 1);
         assert!(db
-            .create_sale(vec![SaleLineInput {
-                product_id: product.id,
-                quantity: 99,
-                unit_price_cents: 1_000,
-            }])
+            .create_sale(
+                vec![SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: 99,
+                    unit_price_cents: 1_000,
+                }],
+                None,
+            )
             .is_err());
         assert_eq!(
             db.get_product(&sale.lines[0].product_id)
@@ -580,15 +1105,15 @@ mod tests {
     #[test]
     fn revisions_prevent_lost_updates() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("B-1", 5)).unwrap();
-        db.adjust_stock(&product.id, 1, "Entrada", 1).unwrap();
-        assert!(db.adjust_stock(&product.id, 1, "Entrada", 1).is_err());
+        let product = db.create_product(input("B-1", 5), None).unwrap();
+        db.adjust_stock(&product.id, 1, "Entrada", 1, None).unwrap();
+        assert!(db.adjust_stock(&product.id, 1, "Entrada", 1, None).is_err());
     }
 
     #[test]
     fn product_details_update_preserves_inventory_and_checks_revision() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("C-1", 5)).unwrap();
+        let product = db.create_product(input("C-1", 5), None).unwrap();
         let updated = db
             .update_product(
                 &product.id,
@@ -601,6 +1126,7 @@ mod tests {
                     low_stock_threshold: 4,
                 },
                 product.revision,
+                None,
             )
             .unwrap();
         assert_eq!(updated.sku, "C-1");
@@ -609,7 +1135,7 @@ mod tests {
         assert_eq!(updated.stock_on_hand, 5);
         assert_eq!(updated.revision, 2);
         assert!(db
-            .update_product(&product.id, input("C-1", 5), product.revision)
+            .update_product(&product.id, input("C-1", 5), product.revision, None)
             .is_err());
     }
 
@@ -628,6 +1154,205 @@ mod tests {
         assert_eq!(
             db.find_user_by_username("admin").unwrap().unwrap().id,
             user.id
+        );
+    }
+
+    #[test]
+    fn stock_adjustment_requires_a_reason() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db.create_product(input("D-1", 5), None).unwrap();
+        assert!(db
+            .adjust_stock(&product.id, 1, "  ", product.revision, None)
+            .is_err());
+        assert_eq!(
+            db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
+            5
+        );
+    }
+
+    #[test]
+    fn idempotent_product_retry_returns_the_original_record() {
+        let mut db = Database::in_memory().unwrap();
+        let first = db
+            .create_product(input("E-1", 5), Some("product-operation"))
+            .unwrap();
+        let retry = db
+            .create_product(input("E-1", 5), Some("product-operation"))
+            .unwrap();
+        assert_eq!(first.id, retry.id);
+        let conflict = db.create_product(input("OTHER", 99), Some("product-operation"));
+        assert!(matches!(conflict, Err(AppError::Conflict(_))));
+        assert_eq!(db.list_products().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn idempotent_delete_retry_does_not_require_the_product_again() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db.create_product(input("E-2", 5), None).unwrap();
+        assert!(db
+            .delete_product(&product.id, product.revision, Some("delete-operation"))
+            .unwrap());
+        assert!(!db
+            .delete_product(&product.id, product.revision, Some("delete-operation"))
+            .unwrap());
+        assert!(db.get_product(&product.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn idempotent_sale_retry_does_not_apply_stock_twice() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db.create_product(input("F-1", 5), None).unwrap();
+        let lines = || {
+            vec![SaleLineInput {
+                product_id: product.id.clone(),
+                quantity: 2,
+                unit_price_cents: 1_000,
+            }]
+        };
+        let first = db.create_sale(lines(), Some("sale-operation")).unwrap();
+        let second = db.create_sale(lines(), Some("sale-operation")).unwrap();
+        assert_eq!(first.id, second.id);
+        assert_eq!(db.list_sales().unwrap().len(), 1);
+        assert_eq!(
+            db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
+            3
+        );
+    }
+
+    #[test]
+    fn idempotency_key_cannot_be_reused_for_another_operation() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db
+            .create_product(input("I-1", 5), Some("shared-operation"))
+            .unwrap();
+        let conflict = db.create_sale(
+            vec![SaleLineInput {
+                product_id: product.id.clone(),
+                quantity: 1,
+                unit_price_cents: 1_000,
+            }],
+            Some("shared-operation"),
+        );
+        assert!(matches!(conflict, Err(AppError::Conflict(_))));
+        assert!(db.list_sales().unwrap().is_empty());
+        assert_eq!(
+            db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
+            5
+        );
+    }
+
+    #[test]
+    fn canonical_product_body_preserves_optional_fields() {
+        let input = input("R-0", 5);
+        let mut raw_body = serde_json::to_value(&input).unwrap();
+        raw_body.as_object_mut().unwrap().remove("category");
+        let canonical = canonical_product_raw_body(&raw_body, &input, None).unwrap();
+        assert_eq!(canonical, raw_body);
+        raw_body
+            .as_object_mut()
+            .unwrap()
+            .insert("unknown".into(), serde_json::Value::Null);
+        assert!(canonical_product_raw_body(&raw_body, &input, None).is_none());
+    }
+
+    #[test]
+    fn raw_body_change_conflicts_even_with_same_typed_input() {
+        let mut db = Database::in_memory().unwrap();
+        let input = input("R-1", 5);
+        let mut raw_body = serde_json::to_value(&input).unwrap();
+        raw_body
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::Value::from(1));
+        let first = db
+            .create_product_with_raw_body(input.clone(), Some("raw-operation"), &raw_body)
+            .unwrap();
+        let retry = db
+            .create_product_with_raw_body(input.clone(), Some("raw-operation"), &raw_body)
+            .unwrap();
+        assert_eq!(first.id, retry.id);
+        raw_body.as_object_mut().unwrap().remove("extra");
+        let conflict = db.create_product_with_raw_body(input, Some("raw-operation"), &raw_body);
+        assert!(matches!(conflict, Err(AppError::Conflict(_))));
+        assert_eq!(db.list_products().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn legacy_receipt_with_request_body_is_reused() {
+        let mut db = Database::in_memory().unwrap();
+        let input = input("L-1", 5);
+        let expected = Product::new(input.clone()).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO operation_receipts
+                 (operation_key, request_body, response_body, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    "user-1:POST:/api/products:legacy",
+                    serde_json::to_string(&input).unwrap(),
+                    serde_json::to_string(&expected).unwrap(),
+                    0
+                ],
+            )
+            .unwrap();
+        let replay = db.create_product(input, Some("user-1:legacy")).unwrap();
+        assert_eq!(replay.id, expected.id);
+        assert!(db.list_products().unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_receipt_without_request_body_fails_closed() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE operation_receipts (
+                 operation_key TEXT PRIMARY KEY,
+                 response_body TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
+             INSERT INTO operation_receipts
+             (operation_key, response_body, created_at)
+             VALUES ('user-1:POST:/api/products:legacy', 'null', 0);",
+        )
+        .unwrap();
+        let mut db = Database { conn };
+        db.initialize().unwrap();
+        let result = db.create_product(input("L-2", 5), Some("user-1:legacy"));
+        assert!(matches!(result, Err(AppError::Conflict(_))));
+        assert!(db.list_products().unwrap().is_empty());
+    }
+
+    #[test]
+    fn summary_rejects_arithmetic_overflow() {
+        let mut db = Database::in_memory().unwrap();
+        let mut product_input = input("H-1", 2);
+        product_input.price_cents = i64::MAX;
+        db.create_product(product_input, None).unwrap();
+        assert!(matches!(db.summary(), Err(AppError::Validation(_))));
+    }
+
+    #[test]
+    fn sale_quantities_cannot_overflow() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db.create_product(input("G-1", i64::MAX), None).unwrap();
+        let result = db.create_sale(
+            vec![
+                SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: i64::MAX,
+                    unit_price_cents: 0,
+                },
+                SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: i64::MAX,
+                    unit_price_cents: 0,
+                },
+            ],
+            None,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
+            i64::MAX
         );
     }
 }

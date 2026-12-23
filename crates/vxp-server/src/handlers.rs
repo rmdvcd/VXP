@@ -2,10 +2,10 @@ use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 use vxp_core::model::{NewProduct, Product, Role, Sale, SaleLineInput};
 
@@ -59,6 +59,11 @@ struct StockRequest {
 #[derive(Debug, Deserialize)]
 struct SaleRequest {
     lines: Vec<SaleLineInput>,
+}
+
+fn decode_body<T: DeserializeOwned>(body: &serde_json::Value) -> AppResult<T> {
+    serde_json::from_value(body.clone())
+        .map_err(|error| AppError::Validation(format!("Solicitud JSON no válida: {error}")))
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,7 +125,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sync/changes", get(sync_changes))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/openapi.json", get(openapi))
+        // Estos fallbacks internos impiden que el static-web devuelva HTML para API desconocidas.
+        .route("/api", any(api_not_found))
+        .route("/api/{*path}", any(api_not_found))
         .with_state(state)
+}
+
+async fn api_not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 async fn health(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
@@ -212,6 +224,12 @@ async fn list_products(
         products.retain(|product| {
             product.name.to_lowercase().contains(&needle)
                 || product.sku.to_lowercase().contains(&needle)
+                || product
+                    .category
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
         });
     }
     Ok(Json(products))
@@ -230,12 +248,18 @@ async fn get_product(
 async fn create_product(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(request): Json<ProductRequest>,
+    Json(body): Json<serde_json::Value>,
 ) -> AppResult<(StatusCode, Json<Product>)> {
+    let request: ProductRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let product = db.create_product(request.into_new_product())?;
+    let operation_key = operation_key(&user, &headers)?;
+    let product = db.create_product_with_raw_body(
+        request.into_new_product(),
+        operation_key.as_deref(),
+        &body,
+    )?;
     Ok((StatusCode::CREATED, Json(product)))
 }
 
@@ -243,15 +267,23 @@ async fn update_product(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(request): Json<ProductRequest>,
+    Json(body): Json<serde_json::Value>,
 ) -> AppResult<Json<Product>> {
+    let request: ProductRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
     let expected = request
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
-    let product = db.update_product(&id, request.into_new_product(), expected)?;
+    let operation_key = operation_key(&user, &headers)?;
+    let product = db.update_product_with_raw_body(
+        &id,
+        request.into_new_product(),
+        expected,
+        operation_key.as_deref(),
+        &body,
+    )?;
     Ok(Json(product))
 }
 
@@ -267,7 +299,9 @@ async fn delete_product(
     let expected = query
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
-    db.delete_product(&id, expected)?;
+    let operation_key = operation_key(&user, &headers)?;
+    db.delete_product(&id, expected, operation_key.as_deref())?;
+    // El reintento idempotente conserva la respuesta original: 204 sin cuerpo.
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -275,16 +309,20 @@ async fn adjust_stock(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(request): Json<StockRequest>,
+    Json(body): Json<serde_json::Value>,
 ) -> AppResult<Json<Product>> {
+    let request: StockRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
-    let product = db.adjust_stock(
+    let operation_key = operation_key(&user, &headers)?;
+    let product = db.adjust_stock_with_raw_body(
         &id,
         request.delta,
         &request.reason,
         request.expected_revision,
+        operation_key.as_deref(),
+        &body,
     )?;
     Ok(Json(product))
 }
@@ -301,12 +339,14 @@ async fn list_sales(
 async fn create_sale(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(request): Json<SaleRequest>,
+    Json(body): Json<serde_json::Value>,
 ) -> AppResult<(StatusCode, Json<Sale>)> {
+    let request: SaleRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
-    let sale = db.create_sale(request.lines)?;
+    let operation_key = operation_key(&user, &headers)?;
+    let sale = db.create_sale_with_raw_body(request.lines, operation_key.as_deref(), &body)?;
     Ok((StatusCode::CREATED, Json(sale)))
 }
 
@@ -428,6 +468,26 @@ async fn openapi() -> Json<serde_json::Value> {
     Json(document)
 }
 
+fn operation_key(user: &AuthUser, headers: &HeaderMap) -> AppResult<Option<String>> {
+    let Some(key) = headers.get("Idempotency-Key") else {
+        return Ok(None);
+    };
+    let key = key
+        .to_str()
+        .map_err(|_| {
+            AppError::Validation("Idempotency-Key no es una cabecera ASCII válida".into())
+        })?
+        .trim();
+    if key.is_empty() || key.len() > 128 {
+        return Err(AppError::Validation(
+            "Idempotency-Key debe tener entre 1 y 128 caracteres".into(),
+        ));
+    }
+    // La clave se guarda por usuario; método y ruta forman parte de la
+    // solicitud guardada para detectar también una operación diferente.
+    Ok(Some(format!("{}:{key}", user.id)))
+}
+
 fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUser> {
     authenticate(db, authorization(headers))
 }
@@ -459,10 +519,21 @@ fn parse_role(value: &str) -> AppResult<Role> {
 }
 
 fn csv_cell(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') {
-        format!("\"{}\"", value.replace('"', "\"\""))
+    let formula = value.starts_with('=')
+        || value.starts_with('+')
+        || value.starts_with('-')
+        || value.starts_with('@')
+        || value.starts_with('\t')
+        || value.starts_with('\r');
+    let value = if formula {
+        format!("'{value}")
     } else {
         value.to_owned()
+    };
+    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value
     }
 }
 
@@ -500,6 +571,27 @@ mod tests {
         assert_eq!(csv_cell("simple"), "simple");
         assert_eq!(csv_cell("a,b"), "\"a,b\"");
         assert_eq!(csv_cell("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_cell("=1+1"), "'=1+1");
+        assert_eq!(csv_cell("a\rb"), "\"a\rb\"");
+    }
+
+    #[test]
+    fn idempotency_keys_are_scoped_to_user_and_validated() {
+        let user = AuthUser {
+            id: "user-1".into(),
+            username: "admin".into(),
+            role: Role::Admin,
+        };
+        let mut headers = HeaderMap::new();
+        assert_eq!(operation_key(&user, &headers).unwrap(), None);
+        headers.insert("Idempotency-Key", HeaderValue::from_static(" retry-key "));
+        assert_eq!(
+            operation_key(&user, &headers).unwrap().as_deref(),
+            Some("user-1:retry-key")
+        );
+        let too_long = HeaderValue::from_str(&"x".repeat(129)).unwrap();
+        headers.insert("Idempotency-Key", too_long);
+        assert!(operation_key(&user, &headers).is_err());
     }
 
     #[test]

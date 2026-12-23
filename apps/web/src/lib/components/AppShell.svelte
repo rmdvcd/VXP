@@ -54,7 +54,7 @@
 
   <div class="app-main">
     <header class="topbar">
-      <button class="icon-button menu-button" type="button" aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={menuOpen} on:click={() => (menuOpen = !menuOpen)}>
+      <button class="icon-button menu-button" type="button" aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={menuOpen} aria-controls="mobile-navigation" on:click={() => (menuOpen = !menuOpen)}>
         <Icon name={menuOpen ? 'close' : 'menu'} />
       </button>
       <div class="topbar-title">
@@ -80,9 +80,9 @@
     </header>
 
     {#if menuOpen}
-      <nav class="mobile-nav" aria-label="Navegación móvil">
+      <nav id="mobile-navigation" class="mobile-nav" aria-label="Navegación móvil">
         {#each links as link}
-          <a href={link.href} class:active={currentPath === link.href}><Icon name={link.icon} />{link.label}</a>
+          <a href={link.href} class:active={currentPath === link.href} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
         {/each}
       </nav>
     {/if}

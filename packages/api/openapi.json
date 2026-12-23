@@ -153,8 +153,26 @@
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "400": {
+            "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "409": {
+            "description": "Conflicto de revisión o Idempotency-Key reutilizado con otra solicitud"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Clave opcional para reintentos seguros. Se limita al usuario; reutilizarla con otro método, ruta o cuerpo devuelve 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ]
       }
     },
     "/api/products/{id}": {
@@ -199,6 +217,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Clave opcional para reintentos seguros. Se limita al usuario; reutilizarla con otro método, ruta o cuerpo devuelve 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -217,6 +245,9 @@
           },
           "409": {
             "description": "Conflicto de revisión"
+          },
+          "400": {
+            "description": "Solicitud o Idempotency-Key no válida"
           }
         }
       },
@@ -243,6 +274,16 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Clave opcional para reintentos seguros. Se limita al usuario; reutilizarla con otro método, ruta o cuerpo devuelve 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
           }
         ],
         "responses": {
@@ -251,6 +292,9 @@
           },
           "409": {
             "description": "Conflicto de revisión"
+          },
+          "400": {
+            "description": "Solicitud o Idempotency-Key no válida"
           }
         }
       }
@@ -271,6 +315,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Clave opcional para reintentos seguros. Se limita al usuario; reutilizarla con otro método, ruta o cuerpo devuelve 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -289,6 +343,9 @@
           },
           "409": {
             "description": "Conflicto de revisión"
+          },
+          "400": {
+            "description": "Solicitud o Idempotency-Key no válida"
           }
         }
       }
@@ -327,8 +384,26 @@
         "responses": {
           "201": {
             "description": "Venta registrada"
+          },
+          "400": {
+            "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "409": {
+            "description": "Conflicto de revisión o Idempotency-Key reutilizado con otra solicitud"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Clave opcional para reintentos seguros. Se limita al usuario; reutilizarla con otro método, ruta o cuerpo devuelve 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ]
       }
     },
     "/api/reports/summary": {

@@ -56,7 +56,12 @@ pub fn hash_token(token: &str) -> String {
 
 pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
     let token = random_token();
-    let expires_at = (Utc::now() + Duration::hours(12)).timestamp();
+    let now = Utc::now();
+    db.conn().execute(
+        "DELETE FROM sessions WHERE expires_at <= ?1",
+        rusqlite::params![now.timestamp()],
+    )?;
+    let expires_at = (now + Duration::hours(12)).timestamp();
     db.conn().execute(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![hash_token(&token), user_id, expires_at],

@@ -10,6 +10,8 @@ pub enum CoreError {
     EmptyName,
     #[error("El SKU no puede estar vacío")]
     EmptySku,
+    #[error("El producto de la línea es obligatorio")]
+    EmptyProductId,
     #[error("El precio no puede ser negativo")]
     NegativePrice,
     #[error("El stock no puede ser negativo")]
@@ -97,7 +99,10 @@ impl Product {
             id: Uuid::new_v4().to_string(),
             sku,
             name,
-            category: input.category.map(|value| value.trim().to_owned()),
+            category: input.category.and_then(|value| {
+                let value = value.trim();
+                (!value.is_empty()).then(|| value.to_owned())
+            }),
             price_cents: input.price_cents,
             stock_on_hand: input.stock_on_hand,
             stock_reserved: 0,
@@ -211,6 +216,9 @@ impl Sale {
         let sale_lines = lines
             .into_iter()
             .map(|line| {
+                if line.product_id.trim().is_empty() {
+                    return Err(CoreError::EmptyProductId);
+                }
                 if line.quantity <= 0 {
                     return Err(CoreError::InvalidQuantity);
                 }
@@ -322,6 +330,12 @@ mod tests {
         assert!(Sale::new(vec![SaleLineInput {
             product_id: "one".into(),
             quantity: 0,
+            unit_price_cents: 500,
+        }])
+        .is_err());
+        assert!(Sale::new(vec![SaleLineInput {
+            product_id: " ".into(),
+            quantity: 1,
             unit_price_cents: 500,
         }])
         .is_err());

@@ -9,7 +9,7 @@ use axum::{
     extract::State,
     http::{header, HeaderMap, Method, StatusCode, Uri},
     response::Response,
-    routing::{any, get},
+    routing::any,
     Router,
 };
 use reqwest::Url;
@@ -167,6 +167,12 @@ fn normalize_server_url(value: &str) -> Result<String, String> {
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("La URL del primario debe ser HTTP o HTTPS con un host".into());
     }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("La URL del primario no debe incluir credenciales".into());
+    }
+    if url.path() != "/" {
+        return Err("La URL del primario no debe incluir una ruta base".into());
+    }
     if url.query().is_some() || url.fragment().is_some() {
         return Err("La URL del primario no debe incluir consulta ni fragmento".into());
     }
@@ -204,6 +210,7 @@ fn content_type(name: &str) -> &'static str {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "json" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -246,7 +253,7 @@ fn web_response(path: &str) -> Response {
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, content_type(name));
-            if name == "index.html" {
+            if matches!(name, "index.html" | "sw.js" | "manifest.webmanifest") {
                 builder = builder.header(header::CACHE_CONTROL, "no-cache");
             }
             builder
@@ -259,6 +266,14 @@ fn web_response(path: &str) -> Response {
 
 async fn embedded_web(uri: Uri) -> Response {
     web_response(uri.path())
+}
+
+async fn embedded_fallback(uri: Uri) -> Response {
+    if is_api_path(uri.path()) {
+        text_response(StatusCode::NOT_FOUND, "Ruta de API no encontrada")
+    } else {
+        embedded_web(uri).await
+    }
 }
 
 fn is_api_path(path: &str) -> bool {
@@ -282,7 +297,12 @@ async fn proxy_request(
         Err(error) => return text_response(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let mut request = state.client.request(request_method.clone(), target);
-    for name in [header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT] {
+    for name in [
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        header::ACCEPT,
+        header::HeaderName::from_static("idempotency-key"),
+    ] {
         if let Some(value) = headers.get(&name) {
             if let Ok(value) = value.to_str() {
                 request = request.header(name.as_str(), value);
@@ -309,6 +329,11 @@ async fn proxy_request(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let content_disposition = response
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let contents = match response.bytes().await {
         Ok(contents) => contents,
         Err(error) => {
@@ -321,6 +346,9 @@ async fn proxy_request(
     let mut builder = Response::builder().status(status);
     if let Some(content_type) = content_type {
         builder = builder.header(header::CONTENT_TYPE, content_type);
+    }
+    if let Some(content_disposition) = content_disposition {
+        builder = builder.header(header::CONTENT_DISPOSITION, content_disposition);
     }
     builder
         .body(Body::from(contents.to_vec()))
@@ -378,8 +406,8 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
             let data_dir = config.data_dir.unwrap_or_else(default_data_dir);
             let database = Database::open(&data_dir.join("vxp.db"))
                 .map_err(|error| format!("No se pudo abrir SQLite: {error}"))?;
-            let application =
-                vxp_server::handlers::router(AppState::new(database)).fallback(get(embedded_web));
+            let application = vxp_server::handlers::router(AppState::new(database))
+                .fallback(any(embedded_fallback));
             Ok(spawn_server(
                 listener,
                 application,
@@ -557,6 +585,8 @@ mod tests {
         let address: SocketAddr = config.listen.parse().unwrap();
         assert!(validate_listen(&config, address).is_err());
         assert!(normalize_server_url("file:///tmp/vxp.db").is_err());
+        assert!(normalize_server_url("https://user:secret@example.com").is_err());
+        assert!(normalize_server_url("https://example.com/base").is_err());
     }
 
     #[test]
@@ -564,6 +594,12 @@ mod tests {
         assert!(asset_named("index.html").is_some());
         assert!(is_api_path("/api/products"));
         assert!(!is_api_path("/productos"));
+    }
+
+    #[tokio::test]
+    async fn unknown_api_routes_do_not_return_the_web_index() {
+        let response = embedded_fallback(Uri::from_static("/api/no-existe")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
