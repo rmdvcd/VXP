@@ -46,16 +46,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace
-        shell: bash
-        run: |
-          set +e
-          CARGO_TERM_COLOR=never cargo check --workspace --locked --message-format short > /tmp/vxp-cargo-check.log 2>&1
-          status=$?
-          cat /tmp/vxp-cargo-check.log
-          grep -E 'error|Error|Caused by|failed|expected|mismatch|cannot|unable|not found|no method|missing' /tmp/vxp-cargo-check.log | while IFS= read -r line; do
-            printf '::error::%s\n' "$line"
-          done
-          exit "$status"
+        run: cargo check --workspace --locked
       - name: Clippy Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test domain and server

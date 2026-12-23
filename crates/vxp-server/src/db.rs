@@ -247,9 +247,10 @@ fn operation_receipt<T: DeserializeOwned>(
 fn ensure_operation_receipt_columns(conn: &Connection) -> AppResult<()> {
     let columns = {
         let mut statement = conn.prepare("PRAGMA table_info(operation_receipts)")?;
-        statement
+        let columns = statement
             .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        columns
     };
     for column in ["request_body", "response_body"] {
         if !columns.iter().any(|name| name.as_str() == column) {
