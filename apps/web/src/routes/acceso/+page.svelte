@@ -10,20 +10,34 @@
   let username = '';
   let password = '';
   let loading = false;
+  let checkingStatus = true;
+  let statusAvailable = false;
   let error = '';
   let needsSetup = true;
 
-  onMount(async () => {
+  async function checkStatus(): Promise<void> {
+    checkingStatus = true;
+    error = '';
     try {
       const status = await authStatus();
       needsSetup = status.needs_setup;
       mode = needsSetup ? 'setup' : 'login';
+      statusAvailable = true;
     } catch (cause) {
+      statusAvailable = false;
       error = errorMessage(cause);
+    } finally {
+      checkingStatus = false;
     }
-  });
+  }
+
+  onMount(() => { void checkStatus(); });
 
   async function submit(): Promise<void> {
+    if (!statusAvailable) {
+      await checkStatus();
+      return;
+    }
     error = '';
     loading = true;
     try {
@@ -63,17 +77,17 @@
       <form on:submit|preventDefault={submit}>
         <div class="field">
           <label for="username">Usuario</label>
-          <input id="username" name="username" bind:value={username} autocomplete="username" required placeholder="Ej. admin" />
+          <input id="username" name="username" bind:value={username} autocomplete="username" required={statusAvailable} placeholder="Ej. admin" />
         </div>
         <div class="field">
           <label for="password">Contraseña</label>
-          <input id="password" name="password" type="password" bind:value={password} autocomplete={mode === 'setup' ? 'new-password' : 'current-password'} minlength={mode === 'setup' ? 12 : undefined} required placeholder={mode === 'setup' ? 'Mínimo 12 caracteres' : 'Tu contraseña'} />
+          <input id="password" name="password" type="password" bind:value={password} autocomplete={mode === 'setup' ? 'new-password' : 'current-password'} minlength={statusAvailable && mode === 'setup' ? 12 : undefined} required={statusAvailable} placeholder={mode === 'setup' ? 'Mínimo 12 caracteres' : 'Tu contraseña'} />
           {#if mode === 'setup'}<span class="field-hint">Usa una contraseña única y guárdala en un gestor seguro.</span>{/if}
         </div>
-        <button class="button button-primary button-full" type="submit" disabled={loading || Boolean(error && needsSetup && !username)}>
-          {#if loading}<span class="spinner"></span>{/if}
-          {mode === 'setup' ? 'Crear administrador' : 'Entrar'}
-          {#if !loading}<Icon name="arrow" size={17} />{/if}
+        <button class="button button-primary button-full" type="submit" disabled={loading || checkingStatus} aria-busy={loading || checkingStatus}>
+          {#if loading || checkingStatus}<span class="spinner"></span>{/if}
+          {checkingStatus ? 'Comprobando…' : !statusAvailable ? 'Reintentar' : mode === 'setup' ? 'Crear administrador' : 'Entrar'}
+          {#if !loading && !checkingStatus}<Icon name="arrow" size={17} />{/if}
         </button>
       </form>
       {#if !needsSetup}

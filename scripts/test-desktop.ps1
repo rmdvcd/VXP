@@ -87,6 +87,12 @@ try {
     )
     Wait-ForHttp "$secondaryUrl/healthz" | Out-Null
     Wait-ForHttp "$secondaryUrl/" | Out-Null
+    foreach ($asset in @('/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png')) {
+        $assetResponse = Invoke-WebRequest -Uri "$secondaryUrl$asset" -UseBasicParsing -TimeoutSec 5
+        if ($assetResponse.StatusCode -ne 200 -or $assetResponse.ContentLength -eq 0) {
+            throw "El asset PWA embebido no está disponible: $asset"
+        }
+    }
 
     if ($primary.HasExited -or $secondary.HasExited) {
         throw "Una de las dos instancias se cerró durante el smoke test"
@@ -120,6 +126,30 @@ try {
         throw "La secundaria no compartió el estado de autenticación de la primaria"
     }
 
+    # El reintento atraviesa el proxy de la secundaria con la misma clave.
+    $saleBody = @{
+        lines = @(@{
+            product_id = $product.id
+            quantity = 1
+            unit_price_cents = 1250
+        })
+    } | ConvertTo-Json -Depth 5
+    $saleHeaders = @{
+        Authorization = "Bearer $token"
+        "Idempotency-Key" = "desktop-smoke-sale-1"
+    }
+    $sale = Invoke-RestMethod -Method Post -Uri "$secondaryUrl/api/sales" `
+        -Headers $saleHeaders -ContentType "application/json" -Body $saleBody
+    $saleRetry = Invoke-RestMethod -Method Post -Uri "$secondaryUrl/api/sales" `
+        -Headers $saleHeaders -ContentType "application/json" -Body $saleBody
+    if ($saleRetry.id -ne $sale.id) {
+        throw "La secundaria creó una venta duplicada al reintentar"
+    }
+    $productAfterSale = Invoke-RestMethod -Uri "$secondaryUrl/api/products/$($product.id)" -Headers $headers
+    if ($productAfterSale.stock_on_hand -ne 3) {
+        throw "El reintento de la venta aplicó existencias dos veces"
+    }
+
     Copy-Item $exe (Join-Path $artifacts "VXP-Portable.exe")
     $evidence = [ordered]@{
         executable = "VXP-Portable.exe"
@@ -139,6 +169,9 @@ try {
             webUi = "ok"
             sharedProduct = $products[0].sku
             sharedAuthentication = $true
+            pwaAssets = $true
+            idempotentSale = $true
+            stockAfterRetry = $productAfterSale.stock_on_hand
         }
     }
     $evidence | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $artifacts "desktop-smoke.json")

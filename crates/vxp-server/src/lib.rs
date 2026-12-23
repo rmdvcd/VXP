@@ -54,7 +54,11 @@ pub fn app(state: AppState) -> Router {
                 Method::DELETE,
                 Method::OPTIONS,
             ])
-            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]),
+            .allow_headers([
+                header::AUTHORIZATION,
+                header::CONTENT_TYPE,
+                header::HeaderName::from_static("idempotency-key"),
+            ]),
     );
     #[cfg(feature = "static-web")]
     {
@@ -90,12 +94,12 @@ pub async fn run_from_env() -> AppResult<()> {
             "Para escuchar en LAN debes confirmar VXP_ALLOW_LAN=true".into(),
         ));
     }
-    if !address.ip().is_loopback() {
-        tracing::warn!("API expuesta en LAN sin TLS; usa una red de confianza o configura VXP_TLS_CERT y VXP_TLS_KEY");
-    }
-
     let certificate = std::env::var("VXP_TLS_CERT").ok();
     let key = std::env::var("VXP_TLS_KEY").ok();
+    let tls_configured = certificate.is_some() && key.is_some();
+    if !address.ip().is_loopback() && !tls_configured {
+        tracing::warn!("API expuesta en LAN sin TLS; usa una red de confianza o configura VXP_TLS_CERT y VXP_TLS_KEY");
+    }
 
     #[cfg(feature = "tls")]
     match (certificate, key) {

@@ -14,6 +14,7 @@ import {
   cacheGet,
   cachedGet,
   clearOfflineData,
+  createOperationId,
   enqueueMutation,
   enqueueOperation,
   flushPendingOperations,
@@ -63,8 +64,9 @@ export function saveSession(session: AuthResponse): void {
 
 export function clearSession(): void {
   if (!browser) return;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
+  for (const key of [TOKEN_KEY, USER_KEY]) {
+    try { localStorage.removeItem(key); } catch { /* continúa con la siguiente clave */ }
+  }
   clearOfflineData();
 }
 
@@ -91,11 +93,11 @@ async function responseError(response: Response): Promise<ApiError> {
 function isOfflineMutation(path: string, options: RequestInit): boolean {
   const method = (options.method || 'GET').toUpperCase();
   if (method === 'POST' && (path === '/api/products' || path === '/api/sales' || /\/stock$/.test(path))) return true;
-  if ((method === 'PUT' || method === 'DELETE') && /^\/api\/products\/[^/]+/.test(path)) return true;
+  if ((method === 'PUT' || method === 'DELETE') && /^\/api\/products\/[^/?]+(?:\?|$)/.test(path)) return true;
   return false;
 }
 
-function offlineMutation<T>(path: string, options: RequestInit): T {
+function offlineMutation<T>(path: string, options: RequestInit, operationId: string): T {
   const method = (options.method || 'POST').toUpperCase() as PendingOperation['method'];
   let body: Record<string, unknown> = {};
   if (options.body) {
@@ -106,11 +108,17 @@ function offlineMutation<T>(path: string, options: RequestInit): T {
     const expected = new URLSearchParams(path.split('?')[1] || '').get('expected_revision');
     if (expected) body.expected_revision = Number(expected);
   }
-  const operation = enqueueOperation(method, path.split('?')[0], body);
+  let operation: PendingOperation;
+  try {
+    operation = enqueueOperation(method, path.split('?')[0], body, operationId);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'No se pudo guardar la operación offline.';
+    throw new ApiError(message, 0);
+  }
   try {
     return enqueueMutation(operation) as T;
   } catch (cause) {
-    removeOperation(operation.id);
+    try { removeOperation(operation.id); } catch { /* conserva el error original */ }
     const message = cause instanceof Error ? cause.message : 'No se pudo guardar la operación offline.';
     throw new ApiError(message, 0);
   }
@@ -122,12 +130,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const method = (options.method || 'GET').toUpperCase();
+  const canQueueOffline = isOfflineMutation(path, options);
+  const operationId = canQueueOffline ? createOperationId() : null;
+  if (operationId) headers.set('Idempotency-Key', operationId);
 
   let response: Response;
   try {
     response = await fetch(apiUrl(path), { ...options, headers });
   } catch {
-    if (isOfflineMutation(path, options)) return offlineMutation<T>(path, options);
+    if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
     if (method === 'GET') {
       const cached = cachedGet(path);
       if (cached !== undefined) return cached as T;
@@ -203,6 +214,7 @@ export function syncPendingOperations(): Promise<FlushResult> {
       ? `${mapped.path}?expected_revision=${encodeURIComponent(String(mapped.body.expected_revision))}`
       : mapped.path;
     const headers = authHeaders();
+    headers.set('Idempotency-Key', operation.id);
     if (mapped.method !== 'DELETE') headers.set('Content-Type', 'application/json');
     const response = await fetch(apiUrl(path), {
       method: mapped.method,
@@ -240,7 +252,8 @@ async function downloadFile(path: string, filename: string): Promise<void> {
 
 function csvCell(value: unknown): string {
   const text = String(value ?? '');
-  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
 function offlineExport(kind: 'products' | 'sales', format: 'csv' | 'json'): void {

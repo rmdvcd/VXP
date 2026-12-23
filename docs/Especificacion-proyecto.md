@@ -49,7 +49,7 @@ No se incluyen aplicaciones Android o iOS, binds UniFFI, emparejamiento QR, rela
 
 ## 5. Offline PWA
 
-La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. Valida contra la caché, actualiza la copia local y reenvía en orden al recuperar red. Un error de red o un conflicto detiene la cola sin perder la operación. Las altas offline se remapan al ID autoritativo cuando el servidor responde. Cerrar sesión limpia caché, cola y remap.
+La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. Valida contra la caché, actualiza la copia local y reenvía en orden al recuperar red. Un error de red o un conflicto detiene la cola sin perder la operación. Las altas offline se remapan al ID autoritativo cuando el servidor responde. Las mutaciones incluyen `Idempotency-Key` para evitar duplicados en reintentos; reutilizarla con otro método, ruta o cuerpo se rechaza. Los derivados offline se recalculan solo con datos completos. Cerrar sesión limpia caché, cola y remap.
 
 ## 6. Seguridad
 
@@ -63,13 +63,14 @@ La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. 
 
 | Nivel | Comando |
 |---|---|
-| Rust | `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` |
+| Rust | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Docker Desktop | `docker compose --profile test run --rm test-web`, `test-rust` y `test-e2e`; requiere WSL2 y contenedores Linux |
 | Contrato | `node scripts/check-api-contract.mjs` |
 | Web | `npm --prefix apps/web run check`, `test:coverage`, `build` |
 | E2E | `npm --prefix apps/web run test:e2e` con Chromium |
 | Accesibilidad | axe cuando esté disponible + revisión manual de teclado, foco, etiquetas, contraste y temas |
 
-Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una cobertura global ficticia.
+Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una cobertura global ficticia. Docker Desktop ejecuta las pruebas web/Rust/E2E en contenedores Linux; el EXE Windows requiere una ejecución aparte en el host Windows. Un asistente de IA puede revisar fallos y evidencia, pero no sustituye la ejecución del comando.
 
 ## 8. Criterios de aceptación
 
@@ -79,13 +80,13 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 - [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [x] `Cargo.lock` regenerado con Cargo para incluir `vxp-desktop` y metadatos del workspace verificados.
-- [x] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE en CI general y Windows.
-- [x] EXE portable compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos.
+- [ ] `Cargo.lock` debe validarse con Cargo en un entorno Rust disponible; la regeneración y las comprobaciones del workspace actual están pendientes.
+- [ ] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE actual: pendiente de toolchain Rust y CI; ver `VALIDACION.md`.
+- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: pendiente de entorno Windows.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza.
 
 ## 9. Ejecución y evidencia
 
 Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
 
-Validación actual de este cambio: CI general `50955130236` y Desktop Windows `50955130333`, ambos exitosos. El smoke test registró subsystem GUI `2`, UI y health correctos en ambas instancias y lectura del producto `DESKTOP-1` desde la secundaria.
+La validación de esta iteración se registra en [VALIDACION.md](VALIDACION.md). Los runs y artefactos históricos pertenecen a versiones anteriores y no se atribuyen a los cambios actuales.

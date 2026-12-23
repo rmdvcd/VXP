@@ -38,15 +38,15 @@
   function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
     return Array.from({ length: 7 }, (_, index) => {
       const date = new Date();
-      date.setHours(0, 0, 0, 0);
-      date.setDate(date.getDate() - (6 - index));
+      date.setUTCHours(0, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() - (6 - index));
       const next = new Date(date);
-      next.setDate(next.getDate() + 1);
+      next.setUTCDate(next.getUTCDate() + 1);
       const total = salesToGroup.filter((sale) => {
         const created = new Date(sale.created_at);
         return created >= date && created < next;
       }).reduce((sum, sale) => sum + sale.total_cents, 0);
-      return { label: date.toLocaleDateString('es', { weekday: 'short' }), total };
+      return { label: date.toLocaleDateString('es', { weekday: 'short', timeZone: 'UTC' }), total };
     });
   }
 
@@ -86,7 +86,7 @@
   </section>
 
   <div class="dashboard-grid">
-    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Últimos 7 días</p><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos siete días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div><p class="field-hint">Pasa el cursor sobre una barra para ver el total en centavos convertidos a dólares.</p></section>
+    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Últimos 7 días</p><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos siete días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div><p class="field-hint">Cada barra incluye su total en la etiqueta accesible; los importes se muestran en dólares.</p></section>
     <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Reposición</p><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><span class="state-icon"><Icon name="box" /></span><h3>Todo en orden</h3><p>No hay productos por debajo del umbral configurado.</p></div>{/if}</section>
   </div>
 {/if}

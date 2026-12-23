@@ -10,6 +10,9 @@
   $: isStandalone = $page.url.pathname.startsWith('/promo') || $page.url.pathname === '/acceso';
 
   onMount(() => {
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }
     const synchronize = () => { void syncPendingOperations().catch(() => undefined); };
     window.addEventListener('online', synchronize);
     void (async () => {

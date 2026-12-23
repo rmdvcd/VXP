@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createSale, listProducts, listSales } from '$lib/api';
+  import { createSale, listProducts, listSales, pendingOfflineCount } from '$lib/api';
   import { availableStock, errorMessage, formatDate, formatMoney } from '$lib/format';
   import type { Product, Sale, SaleLineInput } from '$lib/types';
   import Icon from '$lib/components/Icon.svelte';
@@ -59,17 +59,37 @@
     lines = lines.length === 1 ? [newLine()] : lines.filter((_, position) => position !== index);
   }
 
+  function validLines(): boolean {
+    const quantities = new Map<string, number>();
+    for (const line of lines) {
+      const quantity = Number(line.quantity);
+      const price = Number(line.unit_price_cents);
+      if (!line.product_id.trim() || !Number.isSafeInteger(quantity) || quantity <= 0 ||
+        !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(quantity * price)) {
+        return false;
+      }
+      const aggregate = (quantities.get(line.product_id) || 0) + quantity;
+      if (!Number.isSafeInteger(aggregate)) return false;
+      quantities.set(line.product_id, aggregate);
+    }
+    return Number.isSafeInteger(totalCents);
+  }
+
   async function submitSale(): Promise<void> {
     error = '';
     success = '';
-    if (lines.some((line) => !line.product_id || Number(line.quantity) <= 0 || Number(line.unit_price_cents) < 0)) {
-      error = 'Completa el producto, la cantidad y el precio de todas las líneas.';
+    if (!validLines()) {
+      error = 'Completa productos, cantidades enteras y precios dentro del rango permitido.';
       return;
     }
     saving = true;
     try {
+      const pendingBefore = pendingOfflineCount();
       await createSale(lines);
-      success = 'Venta registrada y existencias actualizadas.';
+      const queuedOffline = pendingOfflineCount() > pendingBefore;
+      success = queuedOffline
+        ? 'Venta guardada offline; se enviará al recuperar la conexión.'
+        : 'Venta registrada y existencias actualizadas.';
       lines = [newLine()];
       await load();
     } catch (cause) {
