@@ -49,12 +49,12 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo check --workspace --locked --message-format short > /tmp/vxp-cargo-check.log 2>&1
+          CARGO_TERM_COLOR=never cargo check --workspace --locked --message-format short > /tmp/vxp-cargo-check.log 2>&1
           status=$?
           cat /tmp/vxp-cargo-check.log
-          while IFS= read -r line; do
+          grep -E 'error|Error|Caused by|failed|expected|mismatch|cannot|unable|not found|no method|missing' /tmp/vxp-cargo-check.log | while IFS= read -r line; do
             printf '::error::%s\n' "$line"
-          done < /tmp/vxp-cargo-check.log
+          done
           exit "$status"
       - name: Clippy Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
