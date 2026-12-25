@@ -22,7 +22,7 @@ Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md) y [Especificacion-proyecto.md](
 
 ## Instalacion rápida
 
-Para desarrollo sin contenedores: Node.js 22 o superior, npm y Rust stable con Cargo. Para las pruebas web y Rust con Docker Desktop se necesita Docker Compose v2 y WSL2; las imágenes aportan Node y Rust.
+Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; el EXE requiere además Windows, PowerShell y WebView2.
 
 ### Desarrollo con API de demostración
 
@@ -139,23 +139,37 @@ El ejecutable se genera en `target/release/vxp-desktop.exe`. Al abrirlo sin argu
 
 La interfaz secundaria siempre escucha en loopback. Para exponer la API primaria en una LAN de confianza se requiere `--allow-lan`; no uses una red no fiable sin TLS. `scripts/test-desktop.ps1` ejecuta los dos procesos reales, comprueba el subsistema GUI del PE y verifica que la secundaria lee los datos creados por la primaria.
 
-## Docker Compose para desarrollo
+## Pruebas locales
+
+Ejecuta las comprobaciones web y el contrato directamente desde la raíz:
 
 ```bash
-docker compose up --build
+npm --prefix apps/web ci --no-audit --no-fund
+npm --prefix apps/web run check
+npm --prefix apps/web run test:coverage
+npm --prefix apps/web run build
+node scripts/check-api-contract.mjs
 ```
 
-Compose inicia la API de demostración en el puerto 8787 y Vite en 5173. Para usar el servidor Rust con SQLite en su lugar, sirve la web compilada desde `vxp-server` o adapta los servicios de Compose a esa ejecución.
+Para Rust:
 
-Los servicios de prueba están en el perfil `test` y no se arrancan con `docker compose up` ordinario. Desde PowerShell en la PC con Docker Desktop:
-
-```powershell
-docker compose --profile test run --rm test-web
-docker compose --profile test run --rm test-rust
-docker compose --profile test run --rm test-e2e
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-`test-web` cubre Svelte/TypeScript, unit tests, cobertura, build y contrato; `test-rust` cubre formato, check, tests y Clippy; `test-e2e` instala Chromium y ejecuta el flujo crítico. Ninguno valida el EXE Windows: esa prueba se ejecuta en el host Windows con PowerShell. Consulta [AGENTE.md](AGENTE.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
+Para el E2E, instala Chromium y ejecuta Playwright:
+
+```bash
+cd apps/web
+npx playwright install chromium
+npm run test:e2e
+cd ..
+```
+
+Ninguna de estas pruebas valida por sí sola el EXE Windows: esa prueba se ejecuta en el host Windows con PowerShell. Consulta [AGENTES.md](AGENTES.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
 
 ## Funcionalidad
 
@@ -186,14 +200,16 @@ make check
 El E2E necesita Chromium de Playwright:
 
 ```bash
-cd apps/web && npx playwright install chromium
-npm --prefix apps/web run test:e2e
+cd apps/web
+npx playwright install chromium
+npm run test:e2e
+cd ..
 ```
 
 GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. El workflow `.github/workflows/desktop.yml` compila en Windows el EXE portable, ejecuta las pruebas Rust/Desktop y el smoke test de las dos instancias. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.
 
 ## Documentación
 
-- [Guía operativa y de depuración](AGENTE.md)
+- [Guía operativa y de depuración](AGENTES.md)
 - [Contrato OpenAPI](packages/api/openapi.json)
 - [Identidad visual](packages/design/README.md)

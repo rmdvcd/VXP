@@ -64,13 +64,12 @@ La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. 
 | Nivel | Comando |
 |---|---|
 | Rust | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| Docker Desktop | `docker compose --profile test run --rm test-web`, `test-rust` y `test-e2e`; requiere WSL2 y contenedores Linux |
 | Contrato | `node scripts/check-api-contract.mjs` |
 | Web | `npm --prefix apps/web run check`, `test:coverage`, `build` |
 | E2E | `npm --prefix apps/web run test:e2e` con Chromium |
 | Accesibilidad | axe cuando esté disponible + revisión manual de teclado, foco, etiquetas, contraste y temas |
 
-Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una cobertura global ficticia. Docker Desktop ejecuta las pruebas web/Rust/E2E en contenedores Linux; el EXE Windows requiere una ejecución aparte en el host Windows. Un asistente de IA puede revisar fallos y evidencia, pero no sustituye la ejecución del comando.
+Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una cobertura global ficticia. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo; el EXE Windows requiere una ejecución aparte en el host Windows. Un asistente de IA puede revisar fallos y evidencia, pero no sustituye la ejecución del comando.
 
 ## 8. Criterios de aceptación
 
@@ -87,6 +86,6 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 
 ## 9. Ejecución y evidencia
 
-Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
+Los comandos y resultados reales se documentan en `AGENTES.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
 
 La validación de esta iteración se registra con los resultados de los comandos. Los runs y artefactos históricos pertenecen a versiones anteriores y no se atribuyen a los cambios actuales.

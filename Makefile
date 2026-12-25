@@ -1,4 +1,4 @@
-.PHONY: web-install web-dev web-build web-check web-test api-check rust-check rust-test rust-fmt rust-clippy check demo docker-web-check docker-rust-check docker-e2e docker-check
+.PHONY: web-install web-dev web-build web-check web-test api-check rust-check rust-test rust-fmt rust-clippy check demo
 
 web-install:
 	npm --prefix apps/web ci --no-audit --no-fund
@@ -36,14 +36,3 @@ check: web-check api-check rust-fmt rust-check rust-test rust-clippy
 demo:
 	node scripts/dev-api.mjs &
 	npm --prefix apps/web run dev -- --host 0.0.0.0
-
-docker-web-check:
-	docker compose --profile test run --rm test-web
-
-docker-rust-check:
-	docker compose --profile test run --rm test-rust
-
-docker-e2e:
-	docker compose --profile test run --rm test-e2e
-
-docker-check: docker-web-check docker-rust-check

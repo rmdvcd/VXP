@@ -1,4 +1,4 @@
-# AGENTE.md — ejecución, depuración y evidencia
+# AGENTES.md — ejecución, depuración y evidencia
 
 > Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, más un EXE portable de Windows en `crates/vxp-desktop` que embebe esa PWA. No se reintroducen Android, iOS, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
 >
@@ -16,21 +16,11 @@
 8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, comando, versión y salida real.
 9. La demo JavaScript, el servidor Rust/SQLite y el EXE Windows son superficies distintas. No transfieras un resultado de una a otra.
 
-## 2. Preparación en la PC con Docker Desktop
+## 2. Preparación en la PC
 
-Para las pruebas web y Rust en contenedores Linux se requiere Windows compatible con WSL2, Docker Desktop en ejecución y Docker Compose v2. Node y Rust no son requisitos del host para estos servicios: las imágenes `node:22-bookworm` y `rust:1-bookworm` los proporcionan. La primera ejecución puede descargar imágenes y dependencias.
+Las pruebas se ejecutan directamente en el equipo con las herramientas instaladas en el host. Para web, API demo y E2E necesitas Node.js 22 o superior, npm y las dependencias del proyecto. Para Rust necesitas Rust stable con Cargo. Para compilar y ejecutar el EXE necesitas Windows, PowerShell, Rust y WebView2.
 
-En PowerShell, desde la raíz:
-
-```powershell
-docker compose version
-docker info --format "{{.ServerVersion}}"
-docker compose config --quiet
-```
-
-Si falta WSL2 o Docker Desktop no está disponible, instala/habilita WSL2 y contenedores Linux antes de continuar. No uses contenedores Windows para estas pruebas: el EXE Tauri se valida aparte en Windows. Los servicios con perfil `test` no se inician con `docker compose up` ordinario.
-
-Para desarrollo local sin Docker, comprueba las herramientas del host:
+Desde la raíz, comprueba el estado y las versiones:
 
 ```bash
 git status --short --branch
@@ -40,25 +30,37 @@ rustc --version
 cargo --version
 ```
 
-Instala únicamente dependencias necesarias desde fuentes oficiales. No des por válida una compilación si el toolchain no pudo descargarse o enlazar.
+Instala únicamente dependencias necesarias desde fuentes oficiales. No des por válida una compilación si el toolchain no pudo descargarse o enlazar. Si falta una herramienta requerida para una superficie, marca esa superficie `PENDIENTE` y documenta el motivo.
 
 ## 3. Web, contrato y API demo
 
-### Pruebas en Docker Desktop
+### Pruebas web y contrato
 
-```powershell
-docker compose --profile test run --rm test-web
+```bash
+npm --prefix apps/web ci --no-audit --no-fund
+npm --prefix apps/web run check
+npm --prefix apps/web run test:coverage
+npm --prefix apps/web run build
+node scripts/check-api-contract.mjs
 ```
 
-`test-web` ejecuta `npm ci`, `svelte-check`, Vitest con cobertura, build de SvelteKit y el contrato OpenAPI. Es una ejecución aislada; su resultado no incluye Playwright ni compila Rust.
+Estos comandos cubren Svelte/TypeScript, Vitest con cobertura, build de SvelteKit y el contrato OpenAPI. No incluyen Playwright ni compilación Rust; registra cada resultado por separado.
 
-Para la demo manual:
+### Demo manual
 
-```powershell
-docker compose up --build demo-api web
+En una terminal:
+
+```bash
+node scripts/dev-api.mjs
 ```
 
-Abre `http://localhost:5173` en el navegador de la PC. `demo-api` es la API Node en memoria de `scripts/dev-api.mjs`; sus datos se pierden al reiniciarla y **no** es el servidor Rust/SQLite. Vite reenvía `/api` y `/healthz` a `demo-api:8787`. Detén la demo con `docker compose down`.
+En otra terminal:
+
+```bash
+npm --prefix apps/web run dev
+```
+
+Abre `http://localhost:5173` en el navegador de la PC. `scripts/dev-api.mjs` es la API Node en memoria; sus datos se pierden al reiniciarla y **no** es el servidor Rust/SQLite. Vite reenvía `/api` y `/healthz` a `http://127.0.0.1:8787` de forma predeterminada. Detén los procesos con `Ctrl+C`.
 
 Para generar y cargar el historial demo de aproximadamente dos años:
 
@@ -70,36 +72,11 @@ VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 
 `--apply --replace` sustituye datos comerciales en la API de demostración; sin `--replace` se rechaza si ya existen. El seed crea cinco usuarios `secundaria-01`…`secundaria-05` con roles comerciales existentes. Para cinco proxies Node de demostración, compila la web y ejecuta `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs`; no los presentes como EXE Desktop.
 
-Como alternativa sin contenedores:
-
-```bash
-npm --prefix apps/web ci
-npm --prefix apps/web run check
-npm --prefix apps/web run test:coverage
-npm --prefix apps/web run build
-node scripts/check-api-contract.mjs
-node scripts/dev-api.mjs
-```
-
-En otra terminal:
-
-```bash
-npm --prefix apps/web run dev
-```
-
 Prueba acceso, productos, edición, stock, venta atómica, reportes, CSV/JSON, temas, teclado/foco y cola offline. Al recuperar red, comprueba el reenvío ordenado y que un conflicto detiene la cola.
 
 ## 4. Rust y servidor web
 
-### Pruebas en Docker Desktop
-
-```powershell
-docker compose --profile test run --rm test-rust
-```
-
-El servicio instala `rustfmt` y `clippy` en el contenedor y ejecuta, con `--locked`, formato, `cargo check`, tests del workspace y Clippy. En Linux el módulo `cfg(windows)` del EXE no se compila; este comando no valida el EXE.
-
-Como alternativa con Rust instalado en el host:
+Ejecuta las comprobaciones del workspace desde la raíz:
 
 ```bash
 cargo fmt --all -- --check
@@ -116,7 +93,7 @@ Abre `http://127.0.0.1:8787`. Para LAN de confianza:
 VXP_LISTEN=0.0.0.0:8787 VXP_ALLOW_LAN=true cargo run -p vxp-server
 ```
 
-Verifica que la web compilada y la API se sirvan desde el mismo origen. Si el navegador está en otro dispositivo, utiliza la IP LAN del servidor; nunca uses `localhost` del navegador para localizar el servidor del equipo de desarrollo. Compose de desarrollo sigue usando la demo; no lo presentes como despliegue persistente de Rust.
+Verifica que la web compilada y la API se sirvan desde el mismo origen. Si el navegador está en otro dispositivo, utiliza la IP LAN del servidor; nunca uses `localhost` del navegador para localizar el servidor del equipo de desarrollo.
 
 Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace` contra el servidor Rust. La carga usa el respaldo y conserva usuarios/sesiones; no uses `--replace` si los datos comerciales deben conservarse.
 
@@ -124,7 +101,7 @@ Como artefacto demo local, con Node 22.5+ también puedes ejecutar `node scripts
 
 ## 5. EXE portable y dos instancias
 
-Esta prueba requiere el **host Windows**, PowerShell, Rust y WebView2; no se ejecuta dentro del contenedor Linux de Docker Desktop.
+Esta prueba requiere el **host Windows**, PowerShell, Rust y WebView2. Ejecuta:
 
 ```powershell
 npm --prefix apps/web ci --no-audit --no-fund
@@ -138,20 +115,16 @@ Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secu
 
 ## 6. E2E y accesibilidad
 
-En Docker Desktop:
-
-```powershell
-docker compose --profile test run --rm test-e2e
-```
-
-El servicio instala Chromium y sus dependencias en el contenedor, inicia la demo y Vite mediante Playwright y ejecuta el flujo crítico. Registra la salida real; una instalación de Chromium no equivale a un E2E pasado.
-
-Como alternativa en el host:
+Desde la raíz, instala Chromium y ejecuta el flujo crítico:
 
 ```bash
-cd apps/web && npx playwright install chromium
-npm --prefix apps/web run test:e2e
+cd apps/web
+npx playwright install chromium
+npm run test:e2e
+cd ..
 ```
+
+Playwright inicia la API demo y Vite mediante su configuración `webServer` cuando no hay servicios ya activos. Registra la salida real; una instalación de Chromium no equivale a un E2E pasado.
 
 Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
 
@@ -164,7 +137,7 @@ Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas cl
 
 `.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias.
 
-Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual. Los servicios Docker locales son una forma de reproducción, no sustituyen los runs de CI.
+Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual. Los runs de CI no sustituyen la ejecución local requerida para validar una PC concreta.
 
 ## 8. Revisión con asistente de IA, capturas y cierre
 
@@ -191,9 +164,11 @@ Copia y pega esta consigna en el asistente de IA de tu PC:
 ```text
 Trabaja en la PC Windows desde la raíz del repositorio y en la rama activa. No ejecutes commits, push, merges ni cierres de PR salvo que yo lo pida expresamente.
 
-1. Para Rust, usa Docker Desktop/WSL2 o Rust stable local y ejecuta:
-   docker compose --profile test run --rm test-rust
-   Si prefieres el host, ejecuta por separado: cargo fmt --all -- --check; cargo check --workspace --locked; cargo test --workspace --locked; cargo clippy --workspace --all-targets --locked -- -D warnings.
+1. Para Rust, usa Rust stable instalado en el host y ejecuta por separado:
+   cargo fmt --all -- --check
+   cargo check --workspace --locked
+   cargo test --workspace --locked
+   cargo clippy --workspace --all-targets --locked -- -D warnings
 
 2. Para el EXE Desktop, en Windows nativo con PowerShell, Rust y WebView2:
    npm --prefix apps/web ci --no-audit --no-fund
@@ -204,7 +179,7 @@ Trabaja en la PC Windows desde la raíz del repositorio y en la rama activa. No 
 
 3. Para cinco secundarias Desktop reales, no uses los proxies Node de scripts/dev-secondary.mjs como sustituto. Ejecuta una primaria y cinco procesos secundarios del EXE en los puertos 15174–15178, conectándolos a la misma primaria. Comprueba en cada secundaria /healthz, la PWA, el estado de autenticación compartido, la lectura de un producto creado en la primaria y una venta idempotente sin duplicar stock. El script actual cubre una secundaria; si lo amplías para cinco, incluye el diff y vuelve a ejecutarlo.
 
-4. Devuelve una tabla con OK, FALLO o PENDIENTE, comando, versión de la herramienta y salida real sanitizada. No declares OK sin una salida observable de la ejecución. Si falta Windows, WSL2, Docker, Rust o WebView2, marca PENDIENTE con el motivo. No guardes contraseñas, tokens, bases SQLite ni datos personales en logs o capturas.
+4. Devuelve una tabla con OK, FALLO o PENDIENTE, comando, versión de la herramienta y salida real sanitizada. No declares OK sin una salida observable de la ejecución. Si falta Windows, Rust, Node, WebView2 o una dependencia de Playwright, marca PENDIENTE con el motivo. No guardes contraseñas, tokens, bases SQLite ni datos personales en logs o capturas.
 ```
 
 La evidencia debe quedar en `artifacts/` solo si está ignorada por Git y sin secretos. Una instalación de dependencias, una compilación o un workflow presente no equivalen a una prueba superada.
