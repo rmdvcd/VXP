@@ -1,4 +1,4 @@
-# AGENTES.md — ejecución, depuración y evidencia
+# AGENTE.md — ejecución, depuración y evidencia
 
 > Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, más un EXE portable de Windows en `crates/vxp-desktop` que embebe esa PWA. No se reintroducen Android, iOS, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
 >
@@ -45,6 +45,12 @@ node scripts/check-api-contract.mjs
 ```
 
 Estos comandos cubren Svelte/TypeScript, Vitest con cobertura, build de SvelteKit y el contrato OpenAPI. No incluyen Playwright ni compilación Rust; registra cada resultado por separado.
+
+### Estilo del panel y temas
+
+El tema oscuro es el predeterminado. Mantén la paleta de la referencia `b`: fondo `#121212`, superficies `#1e1e1e` y `#292929`, y acento azul `#0189fd`. El modo claro usa la referencia `c`: fondo `#f4f5f9`, tarjetas blancas y gráficos `#29ca88`, conservando el azul de las acciones.
+
+El panel incluye tarjetas destacadas y `SalesChart.svelte`, alimentado por los totales reales de ventas de los últimos siete días. No inventes datos ni sustituyas el gráfico por una captura estática. Al cambiar de tema, comprueba tarjetas, navegación, formularios, gráficos, foco y anchos responsive; la preferencia se guarda en `vxp.theme`.
 
 ### Demo manual
 
@@ -126,7 +132,7 @@ cd ..
 
 Playwright inicia la API demo y Vite mediante su configuración `webServer` cuando no hay servicios ya activos. Registra la salida real; una instalación de Chromium no equivale a un E2E pasado.
 
-Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
+Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro, tarjetas destacadas, gráfico de área y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
 
 ## 7. CI
 
@@ -158,6 +164,8 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 ### Pruebas pendientes para ejecutar con IA en tu PC
 
 Quedan pendientes la validación del workspace Rust y la prueba real del EXE Desktop. La demo Node, el seed, el SQLite local, las pruebas web y el E2E son resultados separados; no los uses para certificar esas dos superficies.
+
+La validación visual de ambos temas y del gráfico de área debe ejecutarse en la PC; no atribuyas los resultados de CI a esa ejecución local.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 
