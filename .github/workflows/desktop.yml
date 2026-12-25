@@ -5,22 +5,31 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions: {}
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   desktop:
     name: EXE portable, dos instancias y pruebas
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install and build web
         run: |
           npm --prefix apps/web ci --no-audit --no-fund
@@ -47,7 +56,7 @@ jobs:
         if: always()
         run: node -e "const fs=require('fs'); for (const [file,title] of [['artifacts/desktop-smoke.json','Desktop smoke'],['artifacts/desktop-smoke.log','Desktop smoke log']]) { if (fs.existsSync(file)) { const text=fs.readFileSync(file,'utf8'); console.log('::notice title='+title+'::'+text.replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')); } }"
       - name: Upload portable executable and smoke evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: vxp-portable-windows
           path: |

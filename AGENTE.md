@@ -16,6 +16,41 @@
 8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, comando, versión y salida real.
 9. La demo JavaScript, el servidor Rust/SQLite y el EXE Windows son superficies distintas. No transfieras un resultado de una a otra.
 
+## Skills aplicadas al proyecto
+
+| Skill adjunta | Aplicación en VXP |
+|---|---|
+| `product-craft` | [`design-system.md`](design-system.md) centraliza tokens y reglas UI/UX/IX; conserva estados, feedback, accesibilidad y movimiento reducido. |
+| `security-baseline` | Revisa autorización en servidor, consultas parametrizadas, Argon2id, hash de tokens, CORS explícito y exports CSV. La sesión bearer actual se conserva. |
+| `sql-databases` | SQLite usa WAL, foreign keys, `busy_timeout`, `synchronous=NORMAL` y transacciones `Immediate`. No se aplica sintaxis PostgreSQL ni una migración `STRICT` sin tarea aparte. |
+| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas, acciones fijadas por SHA y Dependabot limitado a Actions. `actionlint`/`zizmor` no se ejecutaron porque no están instalados en este entorno. |
+| `git-workflow` | Commits atómicos y revisión de PR; la rama Arena asignada no se renombra ni se reescribe sin solicitud expresa. |
+| `rust-engineering` | Se respeta `edition = "2021"`; fmt, Clippy y tests se validan cuando haya toolchain. No se migra a Rust 2024 en esta tarea. |
+| `svelte-sveltekit` | El lockfile fija Svelte 5.61.1 y SvelteKit 2.70.4. No se migra a SvelteKit 3; el componente nuevo usa runes sin reescribir todo el código legacy. |
+
+Las recomendaciones de las skills que exigen cambiar stack, ramas o infraestructura no se ejecutan automáticamente. Toda migración de ese tipo requiere solicitud expresa y validación independiente.
+
+La revisión estática de `extended.rs` muestra nombres de tabla dinámica solo mediante el enum `ContactKind` con una allowlist fija (`customers`/`suppliers`); los IDs y valores usan parámetros. Esto no equivale a ejecutar las pruebas de abuso Rust, que quedan pendientes.
+
+La auditoría completa `npm audit` detectó 12 vulnerabilidades en dependencias de desarrollo (2 bajas, 5 moderadas, 3 altas y 2 críticas); `npm audit --omit=dev` no encontró vulnerabilidades de producción. No se aplicó `npm audit fix --force`, porque los arreglos propuestos incluyen cambios rompientes de SvelteKit/Vitest. La actualización y sus pruebas quedan como seguimiento separado.
+
+## Registro de la última pasada
+
+Fecha: **2026-12-18**. Entorno web: Node.js `v22.22.3` y npm `10.9.8`. Este registro describe ejecuciones concretas; no sustituye repetir las comprobaciones después de cambiar código o dependencias.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
+| Pruebas unitarias | `OK` | `npm --prefix apps/web run test:coverage`: 4 archivos y 29/29 pruebas. |
+| Build web | `OK` | `npm --prefix apps/web run build`: build de producción completado; aviso de `adapter-static` sobre el fallback. |
+| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 7/7. No valida el servidor Rust. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 33 rutas Rust y 33 paths. |
+| Sintaxis de workflows y SHA de actions | `OK` | Parser YAML para CI, Desktop y Dependabot; refs remotos comprobados. No incluye `actionlint`, `zizmor` ni ejecución remota. |
+| Auditoría de dependencias | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo; `npm audit --omit=dev`: 0 de producción. No se forzaron actualizaciones. |
+| Servidor Rust | `PENDIENTE` | `rustc` y `cargo` no están instalados en este entorno. |
+| EXE Desktop Windows | `PENDIENTE` | Requiere Windows, PowerShell, Rust y WebView2; no se ejecutó aquí. |
+| E2E y validación visual/accesibilidad | `PENDIENTE` | Falta Chromium y la revisión visual en el host; no se certifican por las pruebas unitarias. |
+
 ## 2. Preparación en la PC
 
 Las pruebas se ejecutan directamente en el equipo con las herramientas instaladas en el host. Para web, API demo y E2E necesitas Node.js 22 o superior, npm y las dependencias del proyecto. Para Rust necesitas Rust stable con Cargo. Para compilar y ejecutar el EXE necesitas Windows, PowerShell, Rust y WebView2.
@@ -163,9 +198,9 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 
 ### Pruebas pendientes para ejecutar con IA en tu PC
 
-Quedan pendientes la validación del workspace Rust y la prueba real del EXE Desktop. La demo Node, el seed, el SQLite local, las pruebas web y el E2E son resultados separados; no los uses para certificar esas dos superficies.
+Quedan pendientes la validación del workspace Rust, la prueba real del EXE Desktop, `actionlint`/`zizmor`, el E2E con Chromium, la validación visual y la actualización de las dependencias signaladas por `npm audit`. La demo Node, el seed, el SQLite local y las pruebas web son resultados separados; no los uses para certificar Rust, Desktop o E2E.
 
-La validación visual de ambos temas y del gráfico de área debe ejecutarse en la PC; no atribuyas los resultados de CI a esa ejecución local.
+La validación visual de ambos temas y del gráfico de área debe ejecutarse en la PC; no atribuyas los resultados de CI a esa ejecución local. Consulta el registro anterior para distinguir las comprobaciones ya observadas de las que siguen pendientes.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 

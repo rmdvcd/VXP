@@ -236,7 +236,7 @@ main:focus { outline: none; }
 .vxp-card-flat { box-shadow: none; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .stat-label { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .78rem; font-weight: 500; }
-.stat-value { display: block; margin: .35rem 0 0; color: var(--text); font-size: clamp(1.25rem, 2.5vw, 1.6rem); font-weight: 700; letter-spacing: -.03em; }
+.stat-value { display: block; margin: .35rem 0 0; color: var(--text); font-size: clamp(1.25rem, 2.5vw, 1.6rem); font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .stat-note { margin-top: .15rem; color: var(--muted); font-size: .72rem; }
 .stat-card-featured { background: var(--stat-featured-bg); color: var(--stat-featured-text); }
 .stat-card-featured .stat-label, .stat-card-featured .stat-note { color: var(--stat-featured-muted); }
@@ -252,7 +252,7 @@ main:focus { outline: none; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: .65rem; transition: border-color var(--transition); }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th { padding: .65rem .75rem; background: var(--surface-alt); color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
-td { padding: .7rem .75rem; border-top: 1px solid var(--border); vertical-align: middle; }
+td { padding: .7rem .75rem; border-top: 1px solid var(--border); vertical-align: middle; font-variant-numeric: tabular-nums; }
 tbody tr { transition: background-color var(--transition); }
 tbody tr:hover { background: color-mix(in srgb, var(--primary-soft) 45%, transparent); }
 td strong { display: block; color: var(--text); }

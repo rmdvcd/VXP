@@ -2,9 +2,9 @@
   import { formatMoney } from '$lib/format';
 
   type Day = { label: string; total: number };
+  type Props = { days?: Day[]; chartId?: string };
 
-  export let days: Day[] = [];
-  export let chartId = 'revenue';
+  let { days = [], chartId = 'revenue' }: Props = $props();
 
   const width = 720;
   const height = 240;
@@ -13,20 +13,24 @@
   const top = 24;
   const bottom = 42;
 
-  $: maxValue = Math.max(...days.map((day) => day.total), 1);
-  $: points = days.map((day, index) => {
+  let maxValue = $derived(Math.max(...days.map((day) => day.total), 1));
+  let points = $derived(days.map((day, index) => {
     const x = days.length === 1 ? width / 2 : left + (index * (width - left - right)) / (days.length - 1);
     const y = height - bottom - (day.total / maxValue) * (height - top - bottom);
     return { ...day, x, y };
-  });
-  $: linePath = smoothPath(points);
-  $: areaPath = points.length > 0
-    ? `${linePath} L ${points[points.length - 1].x} ${height - bottom} L ${points[0].x} ${height - bottom} Z`
-    : '';
-  $: hasRevenue = days.some((day) => day.total > 0);
-  $: chartLabel = days.length > 0
-    ? `Ingresos de los últimos días: ${days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ')}`
-    : 'Sin datos de ventas';
+  }));
+  let linePath = $derived(smoothPath(points));
+  let areaPath = $derived(
+    points.length > 0
+      ? `${linePath} L ${points[points.length - 1].x} ${height - bottom} L ${points[0].x} ${height - bottom} Z`
+      : ''
+  );
+  let hasRevenue = $derived(days.some((day) => day.total > 0));
+  let chartLabel = $derived(
+    days.length > 0
+      ? `Ingresos de los últimos días: ${days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ')}`
+      : 'Sin datos de ventas'
+  );
 
   function smoothPath(pointsToDraw: { x: number; y: number }[]): string {
     if (pointsToDraw.length === 0) return '';
