@@ -9,8 +9,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 use vxp_core::{
     extra::{
-        AdvancedReport, AuditEvent, Backup, CancelSaleInput, Contact, ContactInput,
-        PurchaseOrder, PurchaseOrderInput, SaleDetail, Settings,
+        AdvancedReport, AuditEvent, Backup, CancelSaleInput, Contact, ContactInput, PurchaseOrder,
+        PurchaseOrderInput, SaleDetail, Settings,
     },
     model::{NewProduct, Product, Role, Sale, SaleLineInput},
 };
@@ -154,16 +154,26 @@ pub fn router(state: AppState) -> Router {
         .route("/api/customers", get(list_customers).post(create_customer))
         .route(
             "/api/customers/{id}",
-            get(get_customer).put(update_customer).delete(delete_customer),
+            get(get_customer)
+                .put(update_customer)
+                .delete(delete_customer),
         )
         .route("/api/suppliers", get(list_suppliers).post(create_supplier))
         .route(
             "/api/suppliers/{id}",
-            get(get_supplier).put(update_supplier).delete(delete_supplier),
+            get(get_supplier)
+                .put(update_supplier)
+                .delete(delete_supplier),
         )
-        .route("/api/purchase-orders", get(list_purchase_orders).post(create_purchase_order))
+        .route(
+            "/api/purchase-orders",
+            get(list_purchase_orders).post(create_purchase_order),
+        )
         .route("/api/purchase-orders/{id}", get(get_purchase_order))
-        .route("/api/purchase-orders/{id}/receive", post(receive_purchase_order))
+        .route(
+            "/api/purchase-orders/{id}/receive",
+            post(receive_purchase_order),
+        )
         .route("/api/settings", get(get_settings).put(update_settings))
         .route("/api/reports/advanced", get(advanced_report))
         .route("/api/audit", get(list_audit))
@@ -616,13 +626,7 @@ async fn create_contact_impl(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
     let operation_key = operation_key(&user, &headers)?;
-    let contact = db.create_contact(
-        kind,
-        input,
-        operation_key.as_deref(),
-        &body,
-        &user.id,
-    )?;
+    let contact = db.create_contact(kind, input, operation_key.as_deref(), &body, &user.id)?;
     Ok((StatusCode::CREATED, Json(contact)))
 }
 
@@ -654,14 +658,7 @@ async fn update_contact_impl(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
     let operation_key = operation_key(&user, &headers)?;
-    let contact = db.update_contact(
-        kind,
-        &id,
-        input,
-        operation_key.as_deref(),
-        &body,
-        &user.id,
-    )?;
+    let contact = db.update_contact(kind, &id, input, operation_key.as_deref(), &body, &user.id)?;
     Ok(Json(contact))
 }
 
@@ -756,12 +753,7 @@ async fn create_purchase_order(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
     let operation_key = operation_key(&user, &headers)?;
-    let order = db.create_purchase_order(
-        input,
-        operation_key.as_deref(),
-        &body,
-        &user.id,
-    )?;
+    let order = db.create_purchase_order(input, operation_key.as_deref(), &body, &user.id)?;
     Ok((StatusCode::CREATED, Json(order)))
 }
 
@@ -779,13 +771,8 @@ async fn receive_purchase_order(
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
     let operation_key = operation_key(&user, &headers)?;
-    let order = db.receive_purchase_order(
-        &id,
-        expected,
-        operation_key.as_deref(),
-        &body,
-        &user.id,
-    )?;
+    let order =
+        db.receive_purchase_order(&id, expected, operation_key.as_deref(), &body, &user.id)?;
     Ok(Json(order))
 }
 
@@ -855,7 +842,9 @@ async fn advanced_report(
 ) -> AppResult<Json<AdvancedReport>> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    let to = query.to.unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let to = query
+        .to
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     let from = query
         .from
         .unwrap_or_else(|| to - chrono::Duration::days(30).num_milliseconds());
@@ -871,10 +860,7 @@ async fn list_audit(
     Ok(Json(db.list_audit_events()?))
 }
 
-async fn backup(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+async fn backup(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
     authenticate_admin(&db, authorization(&headers))?;
     Ok(json_download("vxp-backup.json", db.backup()?))

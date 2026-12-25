@@ -64,9 +64,9 @@ pub fn bearer_token(authorization: Option<&str>) -> Option<&str> {
     if !scheme.eq_ignore_ascii_case("bearer")
         || token.is_empty()
         || token.len() > 256
-        || !token.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
-        })
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     {
         return None;
     }
@@ -185,7 +185,10 @@ mod tests {
 
     #[test]
     fn bearer_parser_rejects_ambiguous_or_non_session_tokens() {
-        assert_eq!(bearer_token(Some("Bearer abc-DEF_123")), Some("abc-DEF_123"));
+        assert_eq!(
+            bearer_token(Some("Bearer abc-DEF_123")),
+            Some("abc-DEF_123")
+        );
         assert_eq!(bearer_token(Some("bearer abc")), Some("abc"));
         for value in [
             "",
@@ -202,6 +205,9 @@ mod tests {
             assert_eq!(bearer_token(Some(value)), None, "debe rechazar {value:?}");
         }
         assert_eq!(bearer_token(None), None);
-        assert_eq!(bearer_token(Some(&format!("Bearer {}", "a".repeat(257)))), None);
+        assert_eq!(
+            bearer_token(Some(&format!("Bearer {}", "a".repeat(257)))),
+            None
+        );
     }
 }

@@ -981,8 +981,7 @@ impl Database {
             )
             .optional()?
             .unwrap_or(0);
-        let local_now = Utc::now()
-            + chrono::Duration::minutes(utc_offset_minutes.clamp(-840, 840));
+        let local_now = Utc::now() + chrono::Duration::minutes(utc_offset_minutes.clamp(-840, 840));
         let start_of_today = local_now
             .date_naive()
             .and_hms_opt(0, 0, 0)

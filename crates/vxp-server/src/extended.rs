@@ -63,7 +63,9 @@ pub struct RestoreResult {
 }
 
 fn timestamp(value: i64) -> DateTime<Utc> {
-    Utc.timestamp_millis_opt(value).single().unwrap_or_else(Utc::now)
+    Utc.timestamp_millis_opt(value)
+        .single()
+        .unwrap_or_else(Utc::now)
 }
 
 fn clean_optional(value: Option<String>) -> Option<String> {
@@ -271,9 +273,10 @@ impl Database {
             )
         };
         let mut statement = self.conn().prepare(&sql)?;
-        Ok(statement
+        let contacts = statement
             .query_map([], contact_from_row)?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(contacts)
     }
 
     pub fn get_contact(&self, kind: ContactKind, id: &str) -> AppResult<Option<Contact>> {
@@ -289,40 +292,33 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<Contact> {
         let path = format!("/api/{}", kind.table());
-        write_operation(
-            self,
-            "POST",
-            &path,
-            raw_body,
-            operation_key,
-            move |tx| {
-                let contact = Contact {
-                    id: Uuid::new_v4().to_string(),
-                    name: clean_name(&input.name, "El nombre")?,
-                    email: clean_optional(input.email),
-                    phone: clean_optional(input.phone),
-                    active: true,
-                    revision: 1,
-                    updated_at: Utc::now(),
-                };
-                tx.execute(
-                    &format!(
-                        "INSERT INTO {}(id,name,email,phone,active,revision,updated_at)
+        write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
+            let contact = Contact {
+                id: Uuid::new_v4().to_string(),
+                name: clean_name(&input.name, "El nombre")?,
+                email: clean_optional(input.email),
+                phone: clean_optional(input.phone),
+                active: true,
+                revision: 1,
+                updated_at: Utc::now(),
+            };
+            tx.execute(
+                &format!(
+                    "INSERT INTO {}(id,name,email,phone,active,revision,updated_at)
                          VALUES(?1,?2,?3,?4,1,1,?5)",
-                        kind.table()
-                    ),
-                    params![
-                        contact.id,
-                        contact.name,
-                        contact.email,
-                        contact.phone,
-                        contact.updated_at.timestamp_millis()
-                    ],
-                )?;
-                record_audit_conn(tx, actor_id, "create", kind.entity(), &contact.id)?;
-                Ok(contact)
-            },
-        )
+                    kind.table()
+                ),
+                params![
+                    contact.id,
+                    contact.name,
+                    contact.email,
+                    contact.phone,
+                    contact.updated_at.timestamp_millis()
+                ],
+            )?;
+            record_audit_conn(tx, actor_id, "create", kind.entity(), &contact.id)?;
+            Ok(contact)
+        })
     }
 
     pub fn update_contact(
@@ -334,50 +330,42 @@ impl Database {
         raw_body: &Value,
         actor_id: &str,
     ) -> AppResult<Contact> {
-        let expected = input.expected_revision.ok_or_else(|| {
-            AppError::Validation("expected_revision es obligatorio".into())
-        })?;
+        let expected = input
+            .expected_revision
+            .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
         let path = format!("/api/{}/{id}", kind.table());
-        write_operation(
-            self,
-            "PUT",
-            &path,
-            raw_body,
-            operation_key,
-            move |tx| {
-                let mut contact = get_contact_conn(tx, kind, id, false)?
-                    .ok_or(AppError::NotFound)?;
-                if contact.revision != expected {
-                    return Err(AppError::from(CoreError::RevisionConflict {
-                        expected,
-                        actual: contact.revision,
-                    }));
-                }
-                contact.name = clean_name(&input.name, "El nombre")?;
-                contact.email = clean_optional(input.email);
-                contact.phone = clean_optional(input.phone);
-                contact.revision = contact.revision.checked_add(1).ok_or(CoreError::Overflow)?;
-                contact.updated_at = Utc::now();
-                tx.execute(
-                    &format!(
-                        "UPDATE {} SET name=?2,email=?3,phone=?4,revision=?5,updated_at=?6
+        write_operation(self, "PUT", &path, raw_body, operation_key, move |tx| {
+            let mut contact = get_contact_conn(tx, kind, id, false)?.ok_or(AppError::NotFound)?;
+            if contact.revision != expected {
+                return Err(AppError::from(CoreError::RevisionConflict {
+                    expected,
+                    actual: contact.revision,
+                }));
+            }
+            contact.name = clean_name(&input.name, "El nombre")?;
+            contact.email = clean_optional(input.email);
+            contact.phone = clean_optional(input.phone);
+            contact.revision = contact.revision.checked_add(1).ok_or(CoreError::Overflow)?;
+            contact.updated_at = Utc::now();
+            tx.execute(
+                &format!(
+                    "UPDATE {} SET name=?2,email=?3,phone=?4,revision=?5,updated_at=?6
                          WHERE id=?1 AND revision=?7",
-                        kind.table()
-                    ),
-                    params![
-                        contact.id,
-                        contact.name,
-                        contact.email,
-                        contact.phone,
-                        contact.revision,
-                        contact.updated_at.timestamp_millis(),
-                        expected
-                    ],
-                )?;
-                record_audit_conn(tx, actor_id, "update", kind.entity(), &contact.id)?;
-                Ok(contact)
-            },
-        )
+                    kind.table()
+                ),
+                params![
+                    contact.id,
+                    contact.name,
+                    contact.email,
+                    contact.phone,
+                    contact.revision,
+                    contact.updated_at.timestamp_millis(),
+                    expected
+                ],
+            )?;
+            record_audit_conn(tx, actor_id, "update", kind.entity(), &contact.id)?;
+            Ok(contact)
+        })
     }
 
     pub fn deactivate_contact(
@@ -390,44 +378,36 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<Contact> {
         let path = format!("/api/{}/{id}", kind.table());
-        write_operation(
-            self,
-            "DELETE",
-            &path,
-            raw_body,
-            operation_key,
-            move |tx| {
-                let mut contact = get_contact_conn(tx, kind, id, true)?
-                    .ok_or(AppError::NotFound)?;
-                if !contact.active {
-                    return Err(AppError::Conflict("El contacto ya está inactivo".into()));
-                }
-                if contact.revision != expected_revision {
-                    return Err(AppError::from(CoreError::RevisionConflict {
-                        expected: expected_revision,
-                        actual: contact.revision,
-                    }));
-                }
-                contact.active = false;
-                contact.revision = contact.revision.checked_add(1).ok_or(CoreError::Overflow)?;
-                contact.updated_at = Utc::now();
-                tx.execute(
-                    &format!(
-                        "UPDATE {} SET active=0,revision=?2,updated_at=?3
+        write_operation(self, "DELETE", &path, raw_body, operation_key, move |tx| {
+            let mut contact = get_contact_conn(tx, kind, id, true)?.ok_or(AppError::NotFound)?;
+            if !contact.active {
+                return Err(AppError::Conflict("El contacto ya está inactivo".into()));
+            }
+            if contact.revision != expected_revision {
+                return Err(AppError::from(CoreError::RevisionConflict {
+                    expected: expected_revision,
+                    actual: contact.revision,
+                }));
+            }
+            contact.active = false;
+            contact.revision = contact.revision.checked_add(1).ok_or(CoreError::Overflow)?;
+            contact.updated_at = Utc::now();
+            tx.execute(
+                &format!(
+                    "UPDATE {} SET active=0,revision=?2,updated_at=?3
                          WHERE id=?1 AND revision=?4",
-                        kind.table()
-                    ),
-                    params![
-                        contact.id,
-                        contact.revision,
-                        contact.updated_at.timestamp_millis(),
-                        expected_revision
-                    ],
-                )?;
-                record_audit_conn(tx, actor_id, "deactivate", kind.entity(), &contact.id)?;
-                Ok(contact)
-            },
-        )
+                    kind.table()
+                ),
+                params![
+                    contact.id,
+                    contact.revision,
+                    contact.updated_at.timestamp_millis(),
+                    expected_revision
+                ],
+            )?;
+            record_audit_conn(tx, actor_id, "deactivate", kind.entity(), &contact.id)?;
+            Ok(contact)
+        })
     }
 }
 
@@ -454,9 +434,7 @@ fn purchase_order_from_row(row: &Row<'_>) -> rusqlite::Result<PurchaseOrder> {
         revision: row.get::<_, i64>(5)? as u64,
         created_at: timestamp(row.get(6)?),
         updated_at: timestamp(row.get(7)?),
-        received_at: row
-            .get::<_, Option<i64>>(8)?
-            .map(timestamp),
+        received_at: row.get::<_, Option<i64>>(8)?.map(timestamp),
         lines: Vec::new(),
     })
 }
@@ -489,14 +467,13 @@ impl Database {
             let mut statement = self
                 .conn()
                 .prepare("SELECT id FROM purchase_orders ORDER BY created_at DESC")?;
-            statement
+            let ids = statement
                 .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids
         };
         ids.iter()
-            .map(|id| {
-                get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound)
-            })
+            .map(|id| get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound))
             .collect()
     }
 
@@ -567,7 +544,9 @@ impl Database {
                         .quantity
                         .checked_mul(line.unit_price_cents)
                         .ok_or(CoreError::Overflow)?;
-                    total_cents = total_cents.checked_add(line_total).ok_or(CoreError::Overflow)?;
+                    total_cents = total_cents
+                        .checked_add(line_total)
+                        .ok_or(CoreError::Overflow)?;
                     lines.push(PurchaseOrderLine {
                         id: Uuid::new_v4().to_string(),
                         product_id: line.product_id.clone(),
@@ -632,78 +611,74 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<PurchaseOrder> {
         let path = format!("/api/purchase-orders/{id}/receive");
-        write_operation(
-            self,
-            "POST",
-            &path,
-            raw_body,
-            operation_key,
-            move |tx| {
-                let mut order = get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)?;
-                if order.revision != expected_revision {
-                    return Err(AppError::from(CoreError::RevisionConflict {
-                        expected: expected_revision,
-                        actual: order.revision,
-                    }));
+        write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
+            let mut order = get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)?;
+            if order.revision != expected_revision {
+                return Err(AppError::from(CoreError::RevisionConflict {
+                    expected: expected_revision,
+                    actual: order.revision,
+                }));
+            }
+            if order.status != "pending" {
+                return Err(AppError::Conflict("La orden ya fue recibida".into()));
+            }
+            let now = Utc::now();
+            for line in &order.lines {
+                let mut product =
+                    get_product_any_conn(tx, &line.product_id)?.ok_or(AppError::NotFound)?;
+                if !product.active {
+                    return Err(AppError::Validation(
+                        "No se puede recibir un producto inactivo".into(),
+                    ));
                 }
-                if order.status != "pending" {
-                    return Err(AppError::Conflict("La orden ya fue recibida".into()));
-                }
-                let now = Utc::now();
-                for line in &order.lines {
-                    let mut product = get_product_any_conn(tx, &line.product_id)?
-                        .ok_or(AppError::NotFound)?;
-                    if !product.active {
-                        return Err(AppError::Validation(
-                            "No se puede recibir un producto inactivo".into(),
-                        ));
-                    }
-                    product.apply_stock_delta(line.quantity)?;
-                    tx.execute(
-                        "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
-                        params![
-                            product.id,
-                            product.stock_on_hand,
-                            product.revision,
-                            product.updated_at.timestamp_millis()
-                        ],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
-                         VALUES(?1,?2,?3,?4,?5)",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            product.id,
-                            line.quantity,
-                            format!("Recepción de compra {id}"),
-                            now.timestamp_millis()
-                        ],
-                    )?;
-                    tx.execute(
-                        "UPDATE purchase_order_items SET received_quantity=quantity WHERE id=?1",
-                        params![line.id],
-                    )?;
-                }
-                order.status = "received".into();
-                order.revision = order.revision.checked_add(1).ok_or(CoreError::Overflow)?;
-                order.updated_at = now;
-                order.received_at = Some(now);
+                product.apply_stock_delta(line.quantity)?;
                 tx.execute(
-                    "UPDATE purchase_orders SET status=?2,revision=?3,updated_at=?4,received_at=?5
-                     WHERE id=?1 AND revision=?6",
+                    "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
                     params![
-                        order.id,
-                        order.status,
-                        order.revision,
-                        order.updated_at.timestamp_millis(),
-                        order.received_at.as_ref().map(|value| value.timestamp_millis()),
-                        expected_revision
+                        product.id,
+                        product.stock_on_hand,
+                        product.revision,
+                        product.updated_at.timestamp_millis()
                     ],
                 )?;
-                record_audit_conn(tx, actor_id, "receive", "purchase_order", id)?;
-                get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)
-            },
-        )
+                tx.execute(
+                    "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
+                         VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        product.id,
+                        line.quantity,
+                        format!("Recepción de compra {id}"),
+                        now.timestamp_millis()
+                    ],
+                )?;
+                tx.execute(
+                    "UPDATE purchase_order_items SET received_quantity=quantity WHERE id=?1",
+                    params![line.id],
+                )?;
+            }
+            order.status = "received".into();
+            order.revision = order.revision.checked_add(1).ok_or(CoreError::Overflow)?;
+            order.updated_at = now;
+            order.received_at = Some(now);
+            tx.execute(
+                "UPDATE purchase_orders SET status=?2,revision=?3,updated_at=?4,received_at=?5
+                     WHERE id=?1 AND revision=?6",
+                params![
+                    order.id,
+                    order.status,
+                    order.revision,
+                    order.updated_at.timestamp_millis(),
+                    order
+                        .received_at
+                        .as_ref()
+                        .map(|value| value.timestamp_millis()),
+                    expected_revision
+                ],
+            )?;
+            record_audit_conn(tx, actor_id, "receive", "purchase_order", id)?;
+            get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)
+        })
     }
 }
 
@@ -785,66 +760,65 @@ impl Database {
     ) -> AppResult<SaleDetail> {
         let reason = clean_name(reason, "El motivo de cancelación")?;
         let path = format!("/api/sales/{id}/cancel");
-        write_operation(
-            self,
-            "POST",
-            &path,
-            raw_body,
-            operation_key,
-            move |tx| {
-                let sale = get_sale_conn(tx, id).map_err(|error| match error {
-                    AppError::Database(rusqlite::Error::QueryReturnedNoRows) => AppError::NotFound,
-                    other => other,
-                })?;
-                let mut metadata = get_sale_metadata_conn(tx, id)?;
-                if metadata.status == "cancelled" {
-                    return Err(AppError::Conflict("La venta ya está cancelada".into()));
-                }
-                if metadata.revision != expected_revision {
-                    return Err(AppError::from(CoreError::RevisionConflict {
-                        expected: expected_revision,
-                        actual: metadata.revision,
-                    }));
-                }
-                let mut quantities = BTreeMap::<String, i64>::new();
-                for line in &sale.lines {
-                    let quantity = quantities.entry(line.product_id.clone()).or_default();
-                    *quantity = quantity.checked_add(line.quantity).ok_or(CoreError::Overflow)?;
-                }
-                let now = Utc::now();
-                for (product_id, quantity) in quantities {
-                    let mut product = get_product_any_conn(tx, &product_id)?
-                        .ok_or(AppError::NotFound)?;
-                    product.apply_stock_delta(quantity)?;
-                    tx.execute(
-                        "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
-                        params![
-                            product.id,
-                            product.stock_on_hand,
-                            product.revision,
-                            product.updated_at.timestamp_millis()
-                        ],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
-                         VALUES(?1,?2,?3,?4,?5)",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            product.id,
-                            quantity,
-                            format!("Cancelación de venta {id}"),
-                            now.timestamp_millis()
-                        ],
-                    )?;
-                }
-                metadata.status = "cancelled".into();
-                metadata.revision = metadata.revision.checked_add(1).ok_or(CoreError::Overflow)?;
-                metadata.updated_at = now;
-                metadata.cancelled_at = Some(now);
-                metadata.cancellation_reason = Some(reason);
-                // Las ventas anteriores a sale_metadata no tienen fila propia.
-                // El upsert crea esa fila sin perder datos de ventas nuevas.
+        write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
+            let sale = get_sale_conn(tx, id).map_err(|error| match error {
+                AppError::Database(rusqlite::Error::QueryReturnedNoRows) => AppError::NotFound,
+                other => other,
+            })?;
+            let mut metadata = get_sale_metadata_conn(tx, id)?;
+            if metadata.status == "cancelled" {
+                return Err(AppError::Conflict("La venta ya está cancelada".into()));
+            }
+            if metadata.revision != expected_revision {
+                return Err(AppError::from(CoreError::RevisionConflict {
+                    expected: expected_revision,
+                    actual: metadata.revision,
+                }));
+            }
+            let mut quantities = BTreeMap::<String, i64>::new();
+            for line in &sale.lines {
+                let quantity = quantities.entry(line.product_id.clone()).or_default();
+                *quantity = quantity
+                    .checked_add(line.quantity)
+                    .ok_or(CoreError::Overflow)?;
+            }
+            let now = Utc::now();
+            for (product_id, quantity) in quantities {
+                let mut product =
+                    get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
+                product.apply_stock_delta(quantity)?;
                 tx.execute(
+                    "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
+                    params![
+                        product.id,
+                        product.stock_on_hand,
+                        product.revision,
+                        product.updated_at.timestamp_millis()
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
+                         VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        product.id,
+                        quantity,
+                        format!("Cancelación de venta {id}"),
+                        now.timestamp_millis()
+                    ],
+                )?;
+            }
+            metadata.status = "cancelled".into();
+            metadata.revision = metadata
+                .revision
+                .checked_add(1)
+                .ok_or(CoreError::Overflow)?;
+            metadata.updated_at = now;
+            metadata.cancelled_at = Some(now);
+            metadata.cancellation_reason = Some(reason);
+            // Las ventas anteriores a sale_metadata no tienen fila propia.
+            // El upsert crea esa fila sin perder datos de ventas nuevas.
+            tx.execute(
                     "INSERT INTO sale_metadata
                      (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
                      VALUES(?1,'cancelled',NULL,NULL,NULL,0,0,?2,?3,?4,?5)
@@ -861,10 +835,9 @@ impl Database {
                         expected_revision
                     ],
                 )?;
-                record_audit_conn(tx, actor_id, "cancel", "sale", id)?;
-                Ok(SaleDetail { sale, metadata })
-            },
-        )
+            record_audit_conn(tx, actor_id, "cancel", "sale", id)?;
+            Ok(SaleDetail { sale, metadata })
+        })
     }
 
     pub fn get_settings(&self) -> AppResult<Settings> {
@@ -901,9 +874,7 @@ impl Database {
         }
         let locale = settings.locale.trim().to_owned();
         let time_zone = settings.time_zone.trim().to_owned();
-        if locale.is_empty()
-            || locale.chars().count() > 35
-            || locale.chars().any(char::is_control)
+        if locale.is_empty() || locale.chars().count() > 35 || locale.chars().any(char::is_control)
         {
             return Err(AppError::Validation("Locale no válido".into()));
         }
@@ -949,7 +920,9 @@ impl Database {
 
     pub fn advanced_report(&self, from_ms: i64, to_ms: i64) -> AppResult<AdvancedReport> {
         if from_ms >= to_ms {
-            return Err(AppError::Validation("El rango de fechas no es válido".into()));
+            return Err(AppError::Validation(
+                "El rango de fechas no es válido".into(),
+            ));
         }
         let offset = self.get_settings()?.utc_offset_minutes.clamp(-840, 840);
         let mut days = BTreeMap::<String, (i64, i64)>::new();
@@ -974,20 +947,31 @@ impl Database {
                 .to_string();
             let day = days.entry(local_date).or_default();
             day.0 = day.0.checked_add(1).ok_or(CoreError::Overflow)?;
-            day.1 = day.1.checked_add(detail.sale.total_cents).ok_or(CoreError::Overflow)?;
+            day.1 = day
+                .1
+                .checked_add(detail.sale.total_cents)
+                .ok_or(CoreError::Overflow)?;
             for line in detail.sale.lines {
                 let product = get_product_any_conn(self.conn(), &line.product_id)?;
                 let name = product
                     .map(|product| product.name)
                     .unwrap_or_else(|| line.product_id.clone());
-                let entry = products.entry(line.product_id.clone()).or_insert(ReportProduct {
-                    product_id: line.product_id.clone(),
-                    product_name: name,
-                    quantity: 0,
-                    total_cents: 0,
-                });
-                entry.quantity = entry.quantity.checked_add(line.quantity).ok_or(CoreError::Overflow)?;
-                entry.total_cents = entry.total_cents.checked_add(line.line_total_cents).ok_or(CoreError::Overflow)?;
+                let entry = products
+                    .entry(line.product_id.clone())
+                    .or_insert(ReportProduct {
+                        product_id: line.product_id.clone(),
+                        product_name: name,
+                        quantity: 0,
+                        total_cents: 0,
+                    });
+                entry.quantity = entry
+                    .quantity
+                    .checked_add(line.quantity)
+                    .ok_or(CoreError::Overflow)?;
+                entry.total_cents = entry
+                    .total_cents
+                    .checked_add(line.line_total_cents)
+                    .ok_or(CoreError::Overflow)?;
             }
         }
         let days = days
@@ -1011,7 +995,11 @@ impl Database {
             to_ms,
             sales_count,
             total_cents,
-            average_ticket_cents: if sales_count == 0 { 0 } else { total_cents / sales_count },
+            average_ticket_cents: if sales_count == 0 {
+                0
+            } else {
+                total_cents / sales_count
+            },
             days,
             top_products,
         })
@@ -1022,7 +1010,7 @@ impl Database {
             "SELECT id,actor_id,action,entity_type,entity_id,created_at
              FROM audit_events ORDER BY created_at DESC LIMIT 500",
         )?;
-        Ok(statement
+        let events = statement
             .query_map([], |row| {
                 Ok(AuditEvent {
                     id: row.get(0)?,
@@ -1033,7 +1021,8 @@ impl Database {
                     created_at: timestamp(row.get(5)?),
                 })
             })?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(events)
     }
 
     pub fn sync_changes_extended(&self, since_ms: i64) -> AppResult<ExtendedSyncChanges> {
@@ -1075,16 +1064,17 @@ impl Database {
         let mut tombstones = Vec::new();
         for product in list_all_products_conn(self.conn())?
             .into_iter()
-            .filter(|product| {
-                !product.active && product.updated_at.timestamp_millis() > since_ms
-            })
+            .filter(|product| !product.active && product.updated_at.timestamp_millis() > since_ms)
         {
             tombstones.push(Tombstone {
                 entity_type: "product".into(),
                 entity_id: product.id,
             });
         }
-        for (kind, entity) in [(ContactKind::Customer, "customer"), (ContactKind::Supplier, "supplier")] {
+        for (kind, entity) in [
+            (ContactKind::Customer, "customer"),
+            (ContactKind::Supplier, "supplier"),
+        ] {
             for contact in self
                 .list_contacts(kind, true)?
                 .into_iter()
@@ -1235,7 +1225,10 @@ impl Database {
                             metadata.tax_cents,
                             metadata.revision,
                             metadata.updated_at.timestamp_millis(),
-                            metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
+                            metadata
+                                .cancelled_at
+                                .as_ref()
+                                .map(|value| value.timestamp_millis()),
                             metadata.cancellation_reason
                         ],
                     )?;
@@ -1302,4 +1295,3 @@ impl Database {
         })
     }
 }
-
