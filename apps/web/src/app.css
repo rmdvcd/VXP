@@ -2,31 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+:root,
+:root[data-theme='dark'] {
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --bg: #f3f6fa;
-  --surface: #ffffff;
-  --surface-alt: #f2f4f7;
-  --surface-raised: #ffffff;
-  --text: #101828;
-  --muted: #475467;
-  --border: #e4e7ec;
-  --primary: #0d5078;
-  --primary-strong: #093e60;
-  --primary-soft: #eaf2f8;
+  /* Paleta oscura inspirada en la referencia b: negro, gris y azul eléctrico. */
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface-alt: #292929;
+  --surface-raised: #242424;
+  --text: #f5f5f5;
+  --muted: #a3a3a3;
+  --border: #363636;
+  --primary: #0189fd;
+  --primary-strong: #4aa8ff;
+  --primary-soft: #122433;
   --on-primary: #ffffff;
-  --accent: #b54708;
-  --warning-text: #93370d;
-  --warning-bg: #fffaeb;
-  --danger: #b42318;
-  --danger-bg: #fef3f2;
-  --success: #067647;
-  --success-bg: #ecfdf3;
-  --focus: #175cd3;
-  --selection-bg: #d1e9ff;
-  --selection-text: #102a43;
-  --overlay: rgba(16, 24, 40, .45);
-  --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .04);
+  --accent: #5fb0e8;
+  --chart: #5fb0e8;
+  --chart-strong: #0189fd;
+  --chart-grid: #363636;
+  --stat-featured-bg: #f5f5f5;
+  --stat-featured-text: #121212;
+  --stat-featured-muted: #52525b;
+  --warning-text: #fbbf24;
+  --warning-bg: #3b2f1b;
+  --danger: #fda29b;
+  --danger-bg: #3b1d1d;
+  --success: #75e0a7;
+  --success-bg: #173b2a;
+  --focus: #5fb0e8;
+  --selection-bg: #17314b;
+  --selection-text: #f5f5f5;
+  --overlay: rgba(0, 0, 0, .72);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .18);
   --transition: 150ms ease;
   font-family: var(--font-sans);
   font-size: 100%;
@@ -34,36 +42,41 @@
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
-  color-scheme: light;
+  color-scheme: dark;
 }
 
-:root[data-theme='dark'] {
-  --bg: #101820;
-  --surface: #1d2939;
-  --surface-alt: #252f3f;
-  --surface-raised: #252f3f;
-  --text: #f2f4f7;
-  --muted: #d0d5dd;
-  --border: #344054;
-  --primary: #84adff;
-  --primary-strong: #b2ccff;
-  --primary-soft: #243b53;
-  --on-primary: #102a43;
-  --accent: #fdb022;
-  --warning-text: #fdb022;
-  --warning-bg: #3b2f1b;
-  --danger: #fda29b;
-  --danger-bg: #3b1d1d;
-  --success: #75e0a7;
-  --success-bg: #173b2a;
-  --focus: #b2ccff;
-  --selection-bg: #344054;
-  --selection-text: #f2f4f7;
-  --overlay: rgba(0, 0, 0, .65);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 4px 12px rgba(0, 0, 0, .12);
-  color: var(--text);
-  background: var(--bg);
-  color-scheme: dark;
+:root[data-theme='light'] {
+  /* Referencia c: fondo gris claro, tarjetas blancas y acentos verdes. */
+  --bg: #f4f5f9;
+  --surface: #ffffff;
+  --surface-alt: #f0f1f5;
+  --surface-raised: #ffffff;
+  --text: #26262a;
+  --muted: #6f7076;
+  --border: #e4e5ea;
+  --primary: #0074d9;
+  --primary-strong: #005fb3;
+  --primary-soft: #e8f3ff;
+  --on-primary: #ffffff;
+  --accent: #005fb3;
+  --chart: #29ca88;
+  --chart-strong: #21b573;
+  --chart-grid: #e7e9ee;
+  --stat-featured-bg: #ffffff;
+  --stat-featured-text: #26262a;
+  --stat-featured-muted: #6f7076;
+  --warning-text: #b7791f;
+  --warning-bg: #fff7ed;
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --success: #15966a;
+  --success-bg: #ecfdf5;
+  --focus: #0074d9;
+  --selection-bg: #d9e5dd;
+  --selection-text: #26262a;
+  --overlay: rgba(36, 38, 45, .35);
+  --shadow: 0 8px 24px rgba(36, 38, 45, .06), 0 2px 6px rgba(36, 38, 45, .04);
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -219,12 +232,16 @@ main:focus { outline: none; }
 .section-header > a { display: inline-flex; align-items: center; gap: .25rem; margin-left: auto; white-space: nowrap; }
 .section-header > a svg { display: inline-block; }
 .section-header h2 { margin: 0; }
-.vxp-card { padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .75rem; box-shadow: var(--shadow); transition: background-color var(--transition), border-color var(--transition); }
+.vxp-card { padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 1rem; box-shadow: var(--shadow); transition: background-color var(--transition), border-color var(--transition); }
 .vxp-card-flat { box-shadow: none; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .stat-label { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .78rem; font-weight: 500; }
 .stat-value { display: block; margin: .35rem 0 0; color: var(--text); font-size: clamp(1.25rem, 2.5vw, 1.6rem); font-weight: 700; letter-spacing: -.03em; }
 .stat-note { margin-top: .15rem; color: var(--muted); font-size: .72rem; }
+.stat-card-featured { background: var(--stat-featured-bg); color: var(--stat-featured-text); }
+.stat-card-featured .stat-label, .stat-card-featured .stat-note { color: var(--stat-featured-muted); }
+.stat-card-featured .stat-value { color: var(--stat-featured-text); }
+.dashboard-chart-card { margin-bottom: 1rem; }
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 1rem; }
 .dashboard-grid > * { min-width: 0; }
 .vxp-stack { display: grid; gap: 1rem; }
@@ -306,7 +323,8 @@ td small { display: block; margin-top: .15rem; color: var(--muted); }
 .auth-form .field { margin-bottom: .75rem; }
 .chart { display: flex; align-items: end; gap: .5rem; height: 180px; padding: .75rem 0 0; }
 .chart-bar-wrap { display: grid; flex: 1; min-width: 0; grid-template-rows: minmax(0, 1fr) auto; align-items: end; gap: .4rem; height: 100%; text-align: center; }
-.chart-bar { min-height: 4px; border-radius: .25rem .25rem 0 0; background: var(--primary); transition: height var(--transition), background-color var(--transition); }
+.chart-bar { min-height: 4px; border-radius: .25rem .25rem 0 0; background: var(--chart); transition: height var(--transition), background-color var(--transition); }
+.chart-bar-wrap:hover .chart-bar { background: var(--chart-strong); }
 .chart-label { color: var(--muted); font-size: .65rem; line-height: 1.3; overflow-wrap: anywhere; }
 
 @media (max-width: 1100px) {
