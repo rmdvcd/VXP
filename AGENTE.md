@@ -40,7 +40,7 @@ La auditoría de dependencias debe repetirse ante cada cambio de dependencias y 
 
 > La evidencia se registra por entorno y commit. No uses un resultado histórico para validar cambios posteriores.
 
-### Pasada local actual
+### Resultados de esta sandbox
 
 Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js `v22.22.3` y npm `10.9.8`.
 
@@ -58,9 +58,67 @@ Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js 
 | Auditoría de producción | `OK` | `npm --prefix apps/web audit --omit=dev`: found 0 vulnerabilities. |
 | Auditoría completa | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo (2 bajas, 5 moderadas, 3 altas y 2 críticas). `npm audit fix --dry-run` solo propuso actualizaciones rompientes; no se aplicó ningún fix. |
 | actionlint | `PENDIENTE` | Binario no instalado; la descarga del release oficial no está disponible en este sandbox. |
-| Servidor Rust | `PENDIENTE` | `rustc` y `cargo` no están instalados en este entorno. |
-| EXE Desktop Windows | `PENDIENTE` | Requiere Windows, PowerShell, Rust y WebView2; no está disponible en este entorno. |
-| E2E y validación visual/accesibilidad | `PENDIENTE` | Chromium no está instalado y su descarga no está disponible en este sandbox; falta la revisión visual en el host. |
+| Servidor Rust | `PENDIENTE en este sandbox` | `rustc` y `cargo` no están instalados; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| E2E y validación visual/accesibilidad | `PENDIENTE en este sandbox` | Chromium no está instalado y su descarga no está disponible; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+
+### Evidencia de PC heredada de main (2026-12-25)
+
+Estas filas se conservan de `origin/main`. Fueron registradas en otra PC y no se reejecutaron en este sandbox; deben repetirse para validar el diff actual.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Servidor Rust | `OK` | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked` (23 tests) y `cargo clippy --workspace --all-targets --locked -- -D warnings` OK. |
+| EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked` y `./scripts/test-desktop.ps1` OK (1 primaria + 1 secundaria, subsistema GUI). |
+| E2E y validación visual/accesibilidad | `OK` | `npx playwright test` (critical-flow.spec.ts + review-modules.spec.ts) OK con Chromium 1260; capturas en `artifacts/review-*.png`. |
+
+### Evidencia de capturas (2026-12-25)
+
+Las capturas de la revisión visual y de módulos se encuentran en la carpeta `artifacts/` del repositorio (ignorada por Git). Lista principal:
+
+- `artifacts/review-01-panel.png` — Panel principal.
+- `artifacts/review-02-productos.png` — Módulo Productos.
+- `artifacts/review-03-producto-nuevo.png` — Formulario Nuevo producto.
+- `artifacts/review-03-ventas.png` — Módulo Ventas.
+- `artifacts/review-04-clientes.png` — Módulo Clientes.
+- `artifacts/review-04-producto-creado.png` — Producto creado.
+- `artifacts/review-05-proveedores.png` — Módulo Proveedores.
+- `artifacts/review-05-ventas.png` — Módulo Ventas (alternativo).
+- `artifacts/review-06-clientes.png` — Módulo Clientes (alternativo).
+- `artifacts/review-06-compras.png` — Módulo Compras.
+- `artifacts/review-07-proveedores.png` — Módulo Proveedores (alternativo).
+- `artifacts/review-07-reportes.png` — Módulo Reportes.
+- `artifacts/review-08-compras.png` — Módulo Compras (alternativo).
+- `artifacts/review-08-usuarios.png` — Módulo Usuarios.
+- `artifacts/review-09-ajustes.png` — Módulo Ajustes.
+- `artifacts/review-09-reportes.png` — Módulo Reportes (alternativo).
+- `artifacts/review-10-tema-claro.png` — Tema claro.
+- `artifacts/review-11-foco.png` — Foco visible.
+- `artifacts/review-a11y-buttons.png`, `review-acceso.png`, `review-chart.png`, `review-dark.png`, `review-focus.png`, `review-responsive-*.png` — Accesibilidad y responsive.
+- `artifacts/desktop-smoke.json` — Evidencia del smoke test del EXE Desktop.
+- `artifacts/contrast-report.md` — Ratios de contraste WCAG 2.2 AA calculados (38 pares, 8 fallan).
+
+### Ratios de contraste WCAG 2.2 AA (2026-12-25)
+
+Se calcularon 38 pares de color de la paleta CSS. 8 pares no cumplen 4.5:1 para texto normal (cumplen 3:1 para texto grande, salvo los indicados).
+
+| Par | Ratio | Resultado |
+|---|---|---|
+| Dark: on-primary sobre primary (`#0189fd`) | 3.50 | FAIL (texto normal) |
+| Dark: on-primary sobre primary-strong (`#4aa8ff`) | 2.52 | FAIL (texto normal y grande) |
+| Light: muted sobre surface-alt (`#f0f1f5`) | 4.37 | FAIL (texto normal) |
+| Light: primary sobre bg (`#f4f5f9`) | 4.28 | FAIL (texto normal) |
+| Light: success sobre success-bg | 3.56 | FAIL (texto normal) |
+| Light: warning-text sobre warning-bg | 3.43 | FAIL (texto normal) |
+| Light: focus sobre bg | 4.28 | FAIL (texto normal) |
+| Light: chart sobre bg | 1.95 | FAIL (texto normal y grande) |
+
+**Recomendaciones:**
+- Aumentar el contraste de `--primary` en modo oscuro (usar `#6fb3e8` o similar) o usar `--on-primary` con texto más oscuro.
+- En modo claro, oscurecer `--primary` a `#005fb3` cuando se use sobre `--bg`.
+- Ajustar `--muted` en modo claro sobre `--surface-alt` a `#666666` o similar.
+- Ajustar `--success` y `--warning-text` en modo claro a tonos más oscuros.
+- Cambiar `--chart` en modo claro a un verde más oscuro (`#15966a`) sobre fondo claro.
 
 La [CI del PR #16](https://github.com/rmdvcd/VXP/pull/16) reportó Web, Rust y Desktop en `OK`; es evidencia remota histórica y no sustituye las pruebas locales de esta pasada.
 
@@ -211,7 +269,7 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 
 ### Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
-Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` sí se ejecutó aquí sin hallazgos. La corrección completa de `npm audit` requiere una tarea aparte porque los fixes propuestos son rompientes. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
+Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` sí se ejecutó aquí sin hallazgos. Las filas `OK` de la subsección de evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de esta sandbox. La corrección completa de `npm audit` requiere una tarea aparte porque los fixes propuestos son rompientes. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 
