@@ -60,6 +60,16 @@ docker compose up --build demo-api web
 
 Abre `http://localhost:5173` en el navegador de la PC. `demo-api` es la API Node en memoria de `scripts/dev-api.mjs`; sus datos se pierden al reiniciarla y **no** es el servidor Rust/SQLite. Vite reenvía `/api` y `/healthz` a `demo-api:8787`. Detén la demo con `docker compose down`.
 
+Para generar y cargar el historial demo de aproximadamente dos años:
+
+```bash
+node scripts/seed-demo.mjs --output artifacts/vxp-demo-2years.json
+node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs
+VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
+```
+
+`--apply --replace` sustituye datos comerciales en la API de demostración; sin `--replace` se rechaza si ya existen. El seed crea cinco usuarios `secundaria-01`…`secundaria-05` con roles comerciales existentes. Para cinco proxies Node de demostración, compila la web y ejecuta `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs`; no los presentes como EXE Desktop.
+
 Como alternativa sin contenedores:
 
 ```bash
@@ -107,6 +117,10 @@ VXP_LISTEN=0.0.0.0:8787 VXP_ALLOW_LAN=true cargo run -p vxp-server
 ```
 
 Verifica que la web compilada y la API se sirvan desde el mismo origen. Si el navegador está en otro dispositivo, utiliza la IP LAN del servidor; nunca uses `localhost` del navegador para localizar el servidor del equipo de desarrollo. Compose de desarrollo sigue usando la demo; no lo presentes como despliegue persistente de Rust.
+
+Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace` contra el servidor Rust. La carga usa el respaldo y conserva usuarios/sesiones; no uses `--replace` si los datos comerciales deben conservarse.
+
+Como artefacto demo local, con Node 22.5+ también puedes ejecutar `node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output artifacts/vxp-demo-2years.db` y `node --test scripts/seed-sqlite.test.mjs`. Este importador no valida ni sustituye el servidor Rust.
 
 ## 5. EXE portable y dos instancias
 
@@ -167,3 +181,30 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 3. El asistente puede diagnosticar y proponer cambios, pero el resultado `OK` exige ejecutarlo de nuevo y observar el resultado. Si no hay asistente o herramienta disponible, marca `PENDIENTE` con el motivo.
 4. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan el diff actual.
 5. Una tarea solo se cierra con comando ejecutado, salida observada y evidencia saneada. No atribuyas resultados históricos a los cambios actuales.
+
+### Pruebas pendientes para ejecutar con IA en tu PC
+
+Quedan pendientes la validación del workspace Rust y la prueba real del EXE Desktop. La demo Node, el seed, el SQLite local, las pruebas web y el E2E son resultados separados; no los uses para certificar esas dos superficies.
+
+Copia y pega esta consigna en el asistente de IA de tu PC:
+
+```text
+Trabaja en la PC Windows desde la raíz del repositorio y en la rama activa. No ejecutes commits, push, merges ni cierres de PR salvo que yo lo pida expresamente.
+
+1. Para Rust, usa Docker Desktop/WSL2 o Rust stable local y ejecuta:
+   docker compose --profile test run --rm test-rust
+   Si prefieres el host, ejecuta por separado: cargo fmt --all -- --check; cargo check --workspace --locked; cargo test --workspace --locked; cargo clippy --workspace --all-targets --locked -- -D warnings.
+
+2. Para el EXE Desktop, en Windows nativo con PowerShell, Rust y WebView2:
+   npm --prefix apps/web ci --no-audit --no-fund
+   npm --prefix apps/web run build
+   cargo test --workspace --locked
+   cargo build -p vxp-desktop --release --locked
+   ./scripts/test-desktop.ps1
+
+3. Para cinco secundarias Desktop reales, no uses los proxies Node de scripts/dev-secondary.mjs como sustituto. Ejecuta una primaria y cinco procesos secundarios del EXE en los puertos 15174–15178, conectándolos a la misma primaria. Comprueba en cada secundaria /healthz, la PWA, el estado de autenticación compartido, la lectura de un producto creado en la primaria y una venta idempotente sin duplicar stock. El script actual cubre una secundaria; si lo amplías para cinco, incluye el diff y vuelve a ejecutarlo.
+
+4. Devuelve una tabla con OK, FALLO o PENDIENTE, comando, versión de la herramienta y salida real sanitizada. No declares OK sin una salida observable de la ejecución. Si falta Windows, WSL2, Docker, Rust o WebView2, marca PENDIENTE con el motivo. No guardes contraseñas, tokens, bases SQLite ni datos personales en logs o capturas.
+```
+
+La evidencia debe quedar en `artifacts/` solo si está ignorada por Git y sin secretos. Una instalación de dependencias, una compilación o un workflow presente no equivalen a una prueba superada.

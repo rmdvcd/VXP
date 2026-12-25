@@ -41,6 +41,34 @@ npm --prefix apps/web run dev
 
 Abre la dirección que muestra Vite. El proxy de desarrollo reenvía `/api` y `/healthz` al puerto 8787.
 
+#### Seed de dos años y cinco secundarias demo
+
+El seed genera un `Backup` versión 1 con aproximadamente 730 días de ventas, compras, contactos y existencias. Por defecto crea cinco usuarios `secundaria-01`…`secundaria-05` con rol comercial `operator`; `secondary` sigue siendo la función de conexión de Desktop, no un rol comercial nuevo.
+
+Para generar el archivo sin contactar ninguna API:
+
+```bash
+node scripts/seed-demo.mjs --output artifacts/vxp-demo-2years.json
+node --test scripts/seed-data.test.mjs
+```
+
+Para cargar una API de demostración limpia (la restauración sustituye los datos comerciales existentes):
+
+```bash
+VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
+```
+
+Sin `--replace`, el seed se niega a reemplazar datos comerciales ya presentes. Los usuarios y sesiones existentes se conservan. `artifacts/` está ignorado por Git; no versiona bases SQLite, tokens ni contraseñas.
+
+Para servir cinco proxies secundarios de demostración, con la PWA ya compilada y la API primaria en el puerto 8787:
+
+```bash
+npm --prefix apps/web run build
+SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs
+```
+
+Las secundarias de demo escuchan en `8788`–`8792`, sirven la PWA compilada y reenvían `/api` y `/healthz` a la primaria. Son una demostración Node de la topología, **no** el EXE Desktop de Windows. La prueba real de una primaria y varias secundarias Desktop sigue requiriendo Windows, PowerShell y el ejecutable compilado.
+
 ### Web y servidor Rust persistentes
 
 ```bash
@@ -50,6 +78,23 @@ cargo run -p vxp-server
 ```
 
 Abre `http://127.0.0.1:8787`. En el primer inicio crea el administrador; no hay credenciales predeterminadas. El servidor sirve `apps/web/build` y SQLite en `vxp.db` de forma predeterminada.
+
+El mismo respaldo generado por `seed-demo.mjs` se puede aplicar a Rust/SQLite; en una instancia de demostración:
+
+```bash
+VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
+```
+
+La carga usa `/api/backup/restore`, conserva los usuarios y sesiones y conserva las fechas históricas. No ejecutes `--replace` sobre una base con datos que quieras conservar.
+
+También puedes generar una **base SQLite demo local** con Node 22.5 o superior (`node:sqlite`), sin compilar Rust:
+
+```bash
+node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output artifacts/vxp-demo-2years.db
+node --test scripts/seed-sqlite.test.mjs
+```
+
+Este importador crea usuarios demo con hash Argon2id y valida las foreign keys; no es una credencial de producción ni sustituye las pruebas del servidor Rust. Los archivos `.db` permanecen ignorados por Git.
 
 Variables de configuración:
 
@@ -126,6 +171,7 @@ docker compose --profile test run --rm test-e2e
 
 ```bash
 make web-check                 # Svelte/TypeScript + Vitest y cobertura
+node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs
 npm --prefix apps/web run build
 npm --prefix apps/web run test:e2e
 make api-check                 # Rutas Rust y OpenAPI
