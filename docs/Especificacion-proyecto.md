@@ -86,6 +86,6 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 
 ## 9. Ejecución y evidencia
 
-Los comandos y resultados reales se documentan en `AGENTES.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
+Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
 
 La validación de esta iteración se registra con los resultados de los comandos. Los runs y artefactos históricos pertenecen a versiones anteriores y no se atribuyen a los cambios actuales.

@@ -169,7 +169,7 @@ npm run test:e2e
 cd ..
 ```
 
-Ninguna de estas pruebas valida por sí sola el EXE Windows: esa prueba se ejecuta en el host Windows con PowerShell. Consulta [AGENTES.md](AGENTES.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
+Ninguna de estas pruebas valida por sí sola el EXE Windows: esa prueba se ejecuta en el host Windows con PowerShell. Consulta [AGENTE.md](AGENTE.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
 
 ## Funcionalidad
 
@@ -210,6 +210,6 @@ GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/
 
 ## Documentación
 
-- [Guía operativa y de depuración](AGENTES.md)
+- [Guía operativa y de depuración](AGENTE.md)
 - [Contrato OpenAPI](packages/api/openapi.json)
 - [Identidad visual](packages/design/README.md)
