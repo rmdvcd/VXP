@@ -159,14 +159,14 @@
 
 <svelte:head><title>Ventas · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Punto de venta" title="Registrar una venta" description="Añade productos y opcionalmente asocia el cliente, pago, descuento e impuesto.">
+<PageHeader title="Ventas">
   <a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>
 </PageHeader>
 <Feedback {error} {success} />
 
 <div class="dashboard-grid">
   {#if canWrite}<section class="vxp-card">
-    <div class="section-header"><div><p class="eyebrow">Nueva operación</p><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
+    <div class="section-header"><div><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
     <form on:submit|preventDefault={submitSale}>
       <div class="vxp-stack" style="gap:1rem">{#each lines as line, index (index)}
         <fieldset style="border:1px solid var(--border);border-radius:.75rem;padding:1rem;margin:0"><legend class="small" style="padding:0 .4rem">Línea {index + 1}</legend>
@@ -192,19 +192,19 @@
   </section>{/if}
 
   <section class="vxp-card">
-    <div class="section-header"><div><p class="eyebrow">Historial</p><h2>Ventas recientes</h2></div><span class="badge badge-primary">{sales.length}</span></div>
+    <div class="section-header"><div><h2>Ventas recientes</h2></div><span class="badge badge-primary">{sales.length}</span></div>
     {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
       <div class="vxp-stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} on:click={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
-    {:else}<div class="empty-state"><span class="state-icon"><Icon name="cart" /></span><h3>Sin ventas todavía</h3><p>Las operaciones confirmadas aparecerán aquí.</p></div>{/if}
+    {:else}<div class="empty-state"><h3>Sin ventas</h3></div>{/if}
   </section>
 </div>
 
 {#if selected}
   <Modal labelledBy="sale-detail-title" on:close={closeDetail}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">{showCancel ? 'Confirmar cancelación' : 'Detalle y estado'}</p><h2 id="sale-detail-title">Venta {selected.sale.id}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={cancelling} on:click={closeDetail}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="sale-detail-title">Venta {selected.sale.id}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={cancelling} on:click={closeDetail}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     {#if showCancel}
-      <p class="small">La venta se cancelará y se restaurarán sus existencias. Esta acción quedará registrada en auditoría.</p>
+      <p class="small">Se restaurarán las existencias.</p>
       <form on:submit|preventDefault={cancelSelected}>
         <div class="field"><label for="cancel-reason">Motivo de la cancelación</label><textarea id="cancel-reason" bind:value={cancelReason} required maxlength="500" placeholder="Explica el motivo"></textarea></div>
         <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={cancelling} on:click={() => (showCancel = false)}>Volver</button><button class="button button-danger" type="submit" disabled={cancelling || !cancelReason.trim()}>{cancelling ? 'Cancelando…' : 'Confirmar cancelación'}</button></div>

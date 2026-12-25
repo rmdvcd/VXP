@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { pendingOfflineCount } from '$lib/api';
   import { offlineCacheIsStale, offlineMetadata } from '$lib/offline';
+  import Icon from './Icon.svelte';
 
   let online = true;
   let pending = 0;
@@ -25,8 +26,11 @@
     };
   });
 
-  $: label = !online ? 'Sin conexión · datos locales' : pending ? `${pending} pendiente(s)` : stale ? 'Caché antiguo' : 'En línea';
+  $: label = !online ? 'Sin conexión' : pending ? `${pending} pendientes` : stale ? 'Caché antiguo' : 'En línea';
   $: tone = !online || pending || stale ? 'badge-warning' : 'badge-success';
+  $: icon = !online ? 'wifi-off' : pending || stale ? 'refresh' : 'wifi';
 </script>
 
-<span class="badge {tone}" title={source ? `Origen de caché: ${source}` : 'Estado de conexión y sincronización'} role="status">{label}</span>
+<span class="badge {tone} connection-status" title={source ? `Origen de caché: ${source}` : 'Estado de conexión y sincronización'} role="status">
+  <Icon name={icon} size={14} /><span class="connection-label">{label}</span>
+</span>

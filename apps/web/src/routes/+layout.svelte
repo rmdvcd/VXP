@@ -7,16 +7,18 @@
   import { getSettings, syncPendingOperations } from '$lib/api';
   import { configureFormatting } from '$lib/format';
   import { canAccessPath } from '$lib/authz';
+  import { initTheme } from '$lib/theme';
   import '../app.css';
 
   let mounted = false;
-  $: isStandalone = $page.url.pathname.startsWith('/promo') || $page.url.pathname === '/acceso';
+  $: isStandalone = $page.url.pathname === '/acceso';
   $: allowed = canAccessPath($page.url.pathname, $user?.role);
   $: if (mounted && $sessionReady && !isStandalone && !$user) {
     void goto('/acceso', { replaceState: true });
   }
 
   onMount(() => {
+    initTheme();
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
     }
@@ -59,7 +61,7 @@
 {:else if !$user}
   <div class="app-loading" role="status"><span class="spinner"></span> Redirigiendo al acceso…</div>
 {:else if !allowed}
-  <div class="centered-state"><span class="state-icon">!</span><h1>Acceso restringido</h1><p>Tu rol no permite abrir esta sección. Contacta con un administrador.</p><a class="button button-primary" href="/">Volver al resumen</a></div>
+  <div class="centered-state"><h1>Acceso restringido</h1><p>Rol insuficiente.</p><a class="button button-primary" href="/">Panel</a></div>
 {:else}
   <AppShell><slot /></AppShell>
 {/if}

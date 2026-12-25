@@ -81,7 +81,7 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
 - [ ] `Cargo.lock` debe validarse con Cargo en un entorno Rust disponible; la regeneración y las comprobaciones del workspace actual están pendientes.
-- [ ] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE actual: pendiente de toolchain Rust y CI; ver `VALIDACION.md`.
+- [ ] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE actual: pendiente de toolchain Rust y CI.
 - [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: pendiente de entorno Windows.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza.
 
@@ -89,4 +89,4 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 
 Los comandos y resultados reales se documentan en `AGENTE.md`. La evidencia histórica de versiones anteriores no se presenta como validación del EXE actual. Una fase se marca verificada solo después de ejecutar su comando y observar el resultado.
 
-La validación de esta iteración se registra en [VALIDACION.md](VALIDACION.md). Los runs y artefactos históricos pertenecen a versiones anteriores y no se atribuyen a los cambios actuales.
+La validación de esta iteración se registra con los resultados de los comandos. Los runs y artefactos históricos pertenecen a versiones anteriores y no se atribuyen a los cambios actuales.

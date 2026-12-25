@@ -90,7 +90,7 @@
 
 <svelte:head><title>{title} · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Contactos comerciales" {title} description="Gestiona los contactos relacionados con ventas y órdenes de compra.">
+<PageHeader {title}>
   {#if canWrite}<button class="button button-primary" type="button" on:click={openCreate}><Icon name="plus" size={18} />Nuevo {singular}</button>{/if}
 </PageHeader>
 
@@ -100,7 +100,7 @@
   <span class="badge badge-primary">{contacts.length} registros</span>
 </div>
 
-<PageState {loading} {error} empty={contacts.length === 0} title={`No hay ${kind === 'customers' ? 'clientes' : 'proveedores'}`} message="Crea el primer contacto para empezar." on:retry={load}>
+<PageState {loading} {error} empty={contacts.length === 0} title={`Sin ${kind === 'customers' ? 'clientes' : 'proveedores'}`} on:retry={load}>
   <section class="vxp-card">
     <div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Contacto</th><th>Actualizado</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead>
@@ -108,7 +108,7 @@
         <td data-label="Nombre"><strong>{contact.name}</strong><small>{contact.active ? 'Activo' : 'Archivado'}</small></td>
         <td data-label="Contacto">{contact.email || '—'}<small>{contact.phone || ''}</small></td>
         <td data-label="Actualizado">{formatDate(contact.updated_at)}</td>
-        {#if canWrite}<td data-label="Acciones"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} on:click={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} on:click={() => remove(contact)}><Icon name="trash" size={17} /></button>{/if}</div></td>{/if}
+        {#if canWrite}<td data-label="Acciones"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} on:click={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} on:click={() => remove(contact)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
       </tr>{/each}</tbody>
     </table></div>
   </section>
@@ -116,7 +116,7 @@
 
 {#if showForm}
   <Modal labelledBy="contact-form-title" on:close={() => (showForm = false)}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">{editing ? 'Editar contacto' : 'Nuevo contacto'}</p><h2 id="contact-form-title">{editing ? editing.name : `Nuevo ${singular}`}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="contact-form-title">{editing ? editing.name : `Nuevo ${singular}`}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
     <Feedback {error} />
     <form on:submit|preventDefault={submit}>
       <div class="form-grid">
