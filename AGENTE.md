@@ -2,6 +2,8 @@
 
 > Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, más un EXE portable de Windows en `crates/vxp-desktop` que embebe esa PWA. No se reintroducen Android, iOS, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
 >
+> No reintroduzcas Docker, Compose, contenedores ni WSL2 como alternativa para el proyecto o las pruebas.
+>
 > No ejecutes commits, push, merges o cierres de PR salvo solicitud expresa del usuario.
 
 ## 1. Reglas de trabajo
@@ -13,40 +15,59 @@
 5. Los roles `admin`, `manager`, `operator` y `reader` definen permisos comerciales. La autenticación usa una sesión de usuario bearer.
 6. No uses relay, VPS, nube o datos móviles para la sincronización local. Usa una LAN de confianza o TLS.
 7. No guardes contraseñas, tokens, bases SQLite, datos personales o secretos en logs y capturas.
-8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, comando, versión y salida real.
+8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, commit, superficie y entorno, comando, versión y salida real.
 9. La demo JavaScript, el servidor Rust/SQLite y el EXE Windows son superficies distintas. No transfieras un resultado de una a otra.
 
-## Skills aplicadas al proyecto
+## 2. Skills aplicadas al proyecto
 
 | Skill adjunta | Aplicación en VXP |
 |---|---|
 | `product-craft` | [`design-system.md`](design-system.md) centraliza tokens y reglas UI/UX/IX; conserva estados, feedback, accesibilidad y movimiento reducido. |
-| `security-baseline` | Revisa autorización en servidor, consultas parametrizadas, Argon2id, hash de tokens, CORS explícito y exports CSV. La sesión bearer actual se conserva. |
-| `sql-databases` | SQLite usa WAL, foreign keys, `busy_timeout`, `synchronous=NORMAL` y transacciones `Immediate`. No se aplica sintaxis PostgreSQL ni una migración `STRICT` sin tarea aparte. |
-| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas, acciones fijadas por SHA y Dependabot limitado a Actions. `actionlint`/`zizmor` no se ejecutaron porque no están instalados en este entorno. |
+| `security-baseline` | Conserva autorización en servidor, consultas parametrizadas, Argon2id, hash de tokens, CORS explícito y exports CSV. La revisión de `extended.rs` es estática; las pruebas de abuso y la validación dinámica de autorización requieren ejecución independiente. |
+| `sql-databases` | SQLite usa WAL en bases de archivo, foreign keys, `busy_timeout`, `synchronous=NORMAL` y transacciones `Immediate`; en `:memory:` WAL no está disponible. No se aplica sintaxis PostgreSQL ni una migración `STRICT` sin tarea aparte. |
+| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas, acciones fijadas por SHA y Dependabot limitado a Actions. `actionlint` no está configurado ni ejecutado; `zizmor 1.33.1` se ejecutó localmente sin findings, pero ninguno forma parte de los jobs actuales. |
 | `git-workflow` | Commits atómicos y revisión de PR; la rama Arena asignada no se renombra ni se reescribe sin solicitud expresa. |
-| `rust-engineering` | Se respeta `edition = "2021"`; fmt, Clippy y tests se validan cuando haya toolchain. No se migra a Rust 2024 en esta tarea. |
+| `rust-engineering` | Se respeta `edition = "2021"`. La validación local requiere Rust stable; los resultados de CI no sustituyen esa ejecución. No se migra a Rust 2024 en esta tarea. |
 | `svelte-sveltekit` | El lockfile fija Svelte 5.61.1 y SvelteKit 2.70.4. No se migra a SvelteKit 3; el componente nuevo usa runes sin reescribir todo el código legacy. |
 
 Las recomendaciones de las skills que exigen cambiar stack, ramas o infraestructura no se ejecutan automáticamente. Toda migración de ese tipo requiere solicitud expresa y validación independiente.
 
 La revisión estática de `extended.rs` muestra nombres de tabla dinámica solo mediante el enum `ContactKind` con una allowlist fija (`customers`/`suppliers`); los IDs y valores usan parámetros. Esto no equivale a ejecutar las pruebas de abuso Rust, que quedan pendientes.
 
-La auditoría completa `npm audit` detectó 12 vulnerabilidades en dependencias de desarrollo (2 bajas, 5 moderadas, 3 altas y 2 críticas); `npm audit --omit=dev` no encontró vulnerabilidades de producción. No se aplicó `npm audit fix --force`, porque los arreglos propuestos incluyen cambios rompientes de SvelteKit/Vitest. La actualización y sus pruebas quedan como seguimiento separado.
+La auditoría de dependencias debe repetirse ante cada cambio de dependencias y registrar fecha, commit y salida sanitizada. El [PR #16](https://github.com/rmdvcd/VXP/pull/16) documentó hallazgos de desarrollo y su corrección queda como seguimiento separado. No apliques `npm audit fix --force` sin una tarea de actualización y pruebas explícitas.
 
-## Registro de la última pasada
+## 3. Registro de validaciones
 
-Fecha: **2026-12-18**. Entorno web: Node.js `v22.22.3` y npm `10.9.8`. Este registro describe ejecuciones concretas; no sustituye repetir las comprobaciones después de cambiar código o dependencias.
+> La evidencia se registra por entorno y commit. No uses un resultado histórico para validar cambios posteriores.
+
+### Resultados de esta sandbox
+
+Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js `v22.22.3` y npm `10.9.8`.
 
 | Superficie | Resultado | Comando y salida observada |
 |---|---|---|
+| Dependencias web | `OK` | `npm --prefix apps/web ci --no-audit --no-fund`: added 291 packages; no cambios en `package.json` ni `package-lock.json`. |
 | Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
 | Pruebas unitarias | `OK` | `npm --prefix apps/web run test:coverage`: 4 archivos y 29/29 pruebas. |
 | Build web | `OK` | `npm --prefix apps/web run build`: build de producción completado; aviso de `adapter-static` sobre el fallback. |
 | Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 7/7. No valida el servidor Rust. |
 | Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 33 rutas Rust y 33 paths. |
-| Sintaxis de workflows y SHA de actions | `OK` | Parser YAML para CI, Desktop y Dependabot; refs remotos comprobados. No incluye `actionlint`, `zizmor` ni ejecución remota. |
-| Auditoría de dependencias | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo; `npm audit --omit=dev`: 0 de producción. No se forzaron actualizaciones. |
+| Pragmas SQLite | `OK` | Base temporal de archivo: `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `synchronous=1` (`NORMAL`). |
+| Sintaxis YAML | `OK` | Parser YAML para CI, Desktop y Dependabot. |
+| zizmor | `OK` | `zizmor 1.33.1 .github/workflows`: no findings; 4 suppressed. |
+| Auditoría de producción | `OK` | `npm --prefix apps/web audit --omit=dev`: found 0 vulnerabilities. |
+| Auditoría completa | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo (2 bajas, 5 moderadas, 3 altas y 2 críticas). `npm audit fix --dry-run` solo propuso actualizaciones rompientes; no se aplicó ningún fix. |
+| actionlint | `PENDIENTE` | Binario no instalado; la descarga del release oficial no está disponible en este sandbox. |
+| Servidor Rust | `PENDIENTE en este sandbox` | `rustc` y `cargo` no están instalados; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| E2E y validación visual/accesibilidad | `PENDIENTE en este sandbox` | Chromium no está instalado y su descarga no está disponible; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+
+### Evidencia de PC heredada de main (2026-12-25)
+
+Estas filas se conservan de `origin/main`. Fueron registradas en otra PC y no se reejecutaron en este sandbox; deben repetirse para validar el diff actual.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
 | Servidor Rust | `OK` | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked` (23 tests) y `cargo clippy --workspace --all-targets --locked -- -D warnings` OK. |
 | EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked` y `./scripts/test-desktop.ps1` OK (1 primaria + 1 secundaria, subsistema GUI). |
 | E2E y validación visual/accesibilidad | `OK` | `npx playwright test` (critical-flow.spec.ts + review-modules.spec.ts) OK con Chromium 1260; capturas en `artifacts/review-*.png`. |
@@ -99,7 +120,9 @@ Se calcularon 38 pares de color de la paleta CSS. 8 pares no cumplen 4.5:1 para 
 - Ajustar `--success` y `--warning-text` en modo claro a tonos más oscuros.
 - Cambiar `--chart` en modo claro a un verde más oscuro (`#15966a`) sobre fondo claro.
 
-## 2. Preparación en la PC
+La [CI del PR #16](https://github.com/rmdvcd/VXP/pull/16) reportó Web, Rust y Desktop en `OK`; es evidencia remota histórica y no sustituye las pruebas locales de esta pasada.
+
+## 4. Preparación en la PC
 
 Las pruebas se ejecutan directamente en el equipo con las herramientas instaladas en el host. Para web, API demo y E2E necesitas Node.js 22 o superior, npm y las dependencias del proyecto. Para Rust necesitas Rust stable con Cargo. Para compilar y ejecutar el EXE necesitas Windows, PowerShell, Rust y WebView2.
 
@@ -115,7 +138,7 @@ cargo --version
 
 Instala únicamente dependencias necesarias desde fuentes oficiales. No des por válida una compilación si el toolchain no pudo descargarse o enlazar. Si falta una herramienta requerida para una superficie, marca esa superficie `PENDIENTE` y documenta el motivo.
 
-## 3. Web, contrato y API demo
+## 5. Web, contrato y API demo
 
 ### Pruebas web y contrato
 
@@ -163,7 +186,7 @@ VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 
 Prueba acceso, productos, edición, stock, venta atómica, reportes, CSV/JSON, temas, teclado/foco y cola offline. Al recuperar red, comprueba el reenvío ordenado y que un conflicto detiene la cola.
 
-## 4. Rust y servidor web
+## 6. Rust y servidor web
 
 Ejecuta las comprobaciones del workspace desde la raíz:
 
@@ -188,7 +211,7 @@ Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP
 
 Como artefacto demo local, con Node 22.5+ también puedes ejecutar `node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output artifacts/vxp-demo-2years.db` y `node --test scripts/seed-sqlite.test.mjs`. Este importador no valida ni sustituye el servidor Rust.
 
-## 5. EXE portable y dos instancias
+## 7. EXE portable y dos instancias
 
 Esta prueba requiere el **host Windows**, PowerShell, Rust y WebView2. Ejecuta:
 
@@ -202,7 +225,7 @@ cargo build -p vxp-desktop --release --locked
 
 Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secundaria en la interfaz. La release no muestra consola. El script copia solo el EXE a una carpeta aislada, inicia una primaria y una secundaria, comprueba el subsistema GUI del PE, la web y `/healthz`, y verifica que un producto creado en la primaria se lea mediante la secundaria. Los artefactos se guardan en `artifacts/` y no se versionan. Si no se ejecuta en Windows, deja esta superficie `PENDIENTE`.
 
-## 6. E2E y accesibilidad
+## 8. E2E y accesibilidad
 
 Desde la raíz, instala Chromium y ejecuta el flujo crítico:
 
@@ -217,21 +240,21 @@ Playwright inicia la API demo y Vite mediante su configuración `webServer` cuan
 
 Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro, tarjetas destacadas, gráfico de área y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
 
-## 7. CI
+## 9. CI
 
 `.github/workflows/ci.yml` tiene dos jobs:
 
 - **web:** instalación, Svelte/TypeScript, Vitest/cobertura, build, contrato OpenAPI y Playwright.
 - **rust:** rustfmt, check, tests, Clippy y contrato OpenAPI.
 
-`.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias.
+`.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias. `actionlint` y `zizmor` no forman parte de los jobs actuales; su incorporación queda como tarea aparte.
 
 Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual. Los runs de CI no sustituyen la ejecución local requerida para validar una PC concreta.
 
-## 8. Revisión con asistente de IA, capturas y cierre
+## 10. Revisión con asistente de IA, capturas y cierre
 
 1. Ejecuta un comando por vez y guarda su salida sanitizada en `artifacts/` si quieres revisarla después. No incluyas credenciales, tokens, bases SQLite ni datos personales.
-2. Comparte con el asistente de IA de la PC el comando, la salida completa y el diff relacionado. Usa esta consigna:
+2. Comparte con el asistente de IA de la PC el comando, la salida sanitizada completa y el diff relacionado. Usa esta consigna:
 
    ```text
    Revisa el fallo de VXP sin ejecutar commits, push, merges ni cierre de PR.
@@ -244,33 +267,58 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 4. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan el diff actual.
 5. Una tarea solo se cierra con comando ejecutado, salida observada y evidencia saneada. No atribuyas resultados históricos a los cambios actuales.
 
-### Pruebas pendientes para ejecutar con IA en tu PC
+### Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
-Quedan pendientes la validación del workspace Rust, la prueba real del EXE Desktop, `actionlint`/`zizmor`, el E2E con Chromium, la validación visual y la actualización de las dependencias signaladas por `npm audit`. La demo Node, el seed, el SQLite local y las pruebas web son resultados separados; no los uses para certificar Rust, Desktop o E2E.
-
-La validación visual de ambos temas y del gráfico de área debe ejecutarse en la PC; no atribuyas los resultados de CI a esa ejecución local. Consulta el registro anterior para distinguir las comprobaciones ya observadas de las que siguen pendientes.
+Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` sí se ejecutó aquí sin hallazgos. Las filas `OK` de la subsección de evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de esta sandbox. La corrección completa de `npm audit` requiere una tarea aparte porque los fixes propuestos son rompientes. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 
 ```text
-Trabaja en la PC Windows desde la raíz del repositorio y en la rama activa. No ejecutes commits, push, merges ni cierres de PR salvo que yo lo pida expresamente.
+Trabaja en la PC Windows desde la raíz del repositorio y en la rama activa. No ejecutes commits, push, merges ni cierres de PR salvo que yo lo pida expresamente. No uses Docker, Compose, contenedores ni WSL2 como alternativa.
 
-1. Para Rust, usa Rust stable instalado en el host y ejecuta por separado:
+1. Prepara las dependencias y ejecuta las pruebas web desde la raíz:
+   npm --prefix apps/web ci --no-audit --no-fund
+   npm --prefix apps/web run check
+   npm --prefix apps/web run test:coverage
+   npm --prefix apps/web run build
+   node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs
+   node scripts/check-api-contract.mjs
+
+2. Ejecuta E2E y revisión de accesibilidad:
+   cd apps/web
+   npx playwright install chromium
+   npm run test:e2e
+   cd ..
+   Comprueba teclado, foco, etiquetas, nombres accesibles, contraste, modos claro/oscuro, reduced motion y anchos 320/390/768/1024 px. No declares WCAG 2.2 AA solo por capturas o auditorías automáticas.
+
+3. Para Rust, verifica Rust stable y Cargo y ejecuta por separado:
+   rustc --version
+   cargo --version
    cargo fmt --all -- --check
    cargo check --workspace --locked
    cargo test --workspace --locked
    cargo clippy --workspace --all-targets --locked -- -D warnings
 
-2. Para el EXE Desktop, en Windows nativo con PowerShell, Rust y WebView2:
+4. Para el EXE Desktop, en Windows nativo con PowerShell, Rust y WebView2:
    npm --prefix apps/web ci --no-audit --no-fund
    npm --prefix apps/web run build
    cargo test --workspace --locked
    cargo build -p vxp-desktop --release --locked
    ./scripts/test-desktop.ps1
+   Si se requiere la prueba de cinco secundarias Desktop reales, no uses los proxies Node de scripts/dev-secondary.mjs como sustituto: ejecuta una primaria y cinco procesos secundarios del EXE en los puertos 15174–15178, conectándolos a la misma primaria. Comprueba en cada secundaria /healthz, la PWA, la autenticación compartida, la lectura de un producto creado en la primaria y una venta idempotente sin duplicar stock. El script actual cubre una secundaria; si lo amplías para cinco, incluye el diff y vuelve a ejecutarlo.
 
-3. Para cinco secundarias Desktop reales, no uses los proxies Node de scripts/dev-secondary.mjs como sustituto. Ejecuta una primaria y cinco procesos secundarios del EXE en los puertos 15174–15178, conectándolos a la misma primaria. Comprueba en cada secundaria /healthz, la PWA, el estado de autenticación compartido, la lectura de un producto creado en la primaria y una venta idempotente sin duplicar stock. El script actual cubre una secundaria; si lo amplías para cinco, incluye el diff y vuelve a ejecutarlo.
+5. Para lint de workflows, instala actionlint desde la release oficial de rhysd/actionlint, verifica su checksum y ejecuta:
+   actionlint .github/workflows/*.yml
+   Instala zizmor desde PyPI en un entorno virtual y ejecuta:
+   zizmor .github/workflows
+   Registra las versiones y la salida de ambas herramientas.
 
-4. Devuelve una tabla con OK, FALLO o PENDIENTE, comando, versión de la herramienta y salida real sanitizada. No declares OK sin una salida observable de la ejecución. Si falta Windows, Rust, Node, WebView2 o una dependencia de Playwright, marca PENDIENTE con el motivo. No guardes contraseñas, tokens, bases SQLite ni datos personales en logs o capturas.
+6. Para dependencias, ejecuta:
+   npm --prefix apps/web audit
+   npm --prefix apps/web audit --omit=dev
+   No ejecutes npm audit fix --force. Si la remediación requiere cambios rompientes de SvelteKit, Vitest u otras dependencias, prepara una tarea aparte con diff, lockfile y pruebas; no la apliques sin solicitud expresa.
+
+7. Devuelve una tabla con OK, FALLO o PENDIENTE, commit, superficie y entorno, comando, versión de la herramienta y salida real sanitizada. No declares OK sin una salida observable. Si falta Windows, Rust, Node, WebView2, Chromium o una herramienta de lint, marca PENDIENTE con el motivo. No guardes contraseñas, tokens, bases SQLite ni datos personales en logs o capturas.
 ```
 
 La evidencia debe quedar en `artifacts/` solo si está ignorada por Git y sin secretos. Una instalación de dependencias, una compilación o un workflow presente no equivalen a una prueba superada.
