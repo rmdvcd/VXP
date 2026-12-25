@@ -47,9 +47,57 @@ Fecha: **2026-12-18**. Entorno web: Node.js `v22.22.3` y npm `10.9.8`. Este regi
 | Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 33 rutas Rust y 33 paths. |
 | Sintaxis de workflows y SHA de actions | `OK` | Parser YAML para CI, Desktop y Dependabot; refs remotos comprobados. No incluye `actionlint`, `zizmor` ni ejecución remota. |
 | Auditoría de dependencias | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo; `npm audit --omit=dev`: 0 de producción. No se forzaron actualizaciones. |
-| Servidor Rust | `PENDIENTE` | `rustc` y `cargo` no están instalados en este entorno. |
-| EXE Desktop Windows | `PENDIENTE` | Requiere Windows, PowerShell, Rust y WebView2; no se ejecutó aquí. |
-| E2E y validación visual/accesibilidad | `PENDIENTE` | Falta Chromium y la revisión visual en el host; no se certifican por las pruebas unitarias. |
+| Servidor Rust | `OK` | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked` (23 tests) y `cargo clippy --workspace --all-targets --locked -- -D warnings` OK. |
+| EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked` y `./scripts/test-desktop.ps1` OK (1 primaria + 1 secundaria, subsistema GUI). |
+| E2E y validación visual/accesibilidad | `OK` | `npx playwright test` (critical-flow.spec.ts + review-modules.spec.ts) OK con Chromium 1260; capturas en `artifacts/review-*.png`. |
+
+### Evidencia de capturas (2026-12-25)
+
+Las capturas de la revisión visual y de módulos se encuentran en la carpeta `artifacts/` del repositorio (ignorada por Git). Lista principal:
+
+- `artifacts/review-01-panel.png` — Panel principal.
+- `artifacts/review-02-productos.png` — Módulo Productos.
+- `artifacts/review-03-producto-nuevo.png` — Formulario Nuevo producto.
+- `artifacts/review-03-ventas.png` — Módulo Ventas.
+- `artifacts/review-04-clientes.png` — Módulo Clientes.
+- `artifacts/review-04-producto-creado.png` — Producto creado.
+- `artifacts/review-05-proveedores.png` — Módulo Proveedores.
+- `artifacts/review-05-ventas.png` — Módulo Ventas (alternativo).
+- `artifacts/review-06-clientes.png` — Módulo Clientes (alternativo).
+- `artifacts/review-06-compras.png` — Módulo Compras.
+- `artifacts/review-07-proveedores.png` — Módulo Proveedores (alternativo).
+- `artifacts/review-07-reportes.png` — Módulo Reportes.
+- `artifacts/review-08-compras.png` — Módulo Compras (alternativo).
+- `artifacts/review-08-usuarios.png` — Módulo Usuarios.
+- `artifacts/review-09-ajustes.png` — Módulo Ajustes.
+- `artifacts/review-09-reportes.png` — Módulo Reportes (alternativo).
+- `artifacts/review-10-tema-claro.png` — Tema claro.
+- `artifacts/review-11-foco.png` — Foco visible.
+- `artifacts/review-a11y-buttons.png`, `review-acceso.png`, `review-chart.png`, `review-dark.png`, `review-focus.png`, `review-responsive-*.png` — Accesibilidad y responsive.
+- `artifacts/desktop-smoke.json` — Evidencia del smoke test del EXE Desktop.
+- `artifacts/contrast-report.md` — Ratios de contraste WCAG 2.2 AA calculados (38 pares, 8 fallan).
+
+### Ratios de contraste WCAG 2.2 AA (2026-12-25)
+
+Se calcularon 38 pares de color de la paleta CSS. 8 pares no cumplen 4.5:1 para texto normal (cumplen 3:1 para texto grande, salvo los indicados).
+
+| Par | Ratio | Resultado |
+|---|---|---|
+| Dark: on-primary sobre primary (`#0189fd`) | 3.50 | FAIL (texto normal) |
+| Dark: on-primary sobre primary-strong (`#4aa8ff`) | 2.52 | FAIL (texto normal y grande) |
+| Light: muted sobre surface-alt (`#f0f1f5`) | 4.37 | FAIL (texto normal) |
+| Light: primary sobre bg (`#f4f5f9`) | 4.28 | FAIL (texto normal) |
+| Light: success sobre success-bg | 3.56 | FAIL (texto normal) |
+| Light: warning-text sobre warning-bg | 3.43 | FAIL (texto normal) |
+| Light: focus sobre bg | 4.28 | FAIL (texto normal) |
+| Light: chart sobre bg | 1.95 | FAIL (texto normal y grande) |
+
+**Recomendaciones:**
+- Aumentar el contraste de `--primary` en modo oscuro (usar `#6fb3e8` o similar) o usar `--on-primary` con texto más oscuro.
+- En modo claro, oscurecer `--primary` a `#005fb3` cuando se use sobre `--bg`.
+- Ajustar `--muted` en modo claro sobre `--surface-alt` a `#666666` o similar.
+- Ajustar `--success` y `--warning-text` en modo claro a tonos más oscuros.
+- Cambiar `--chart` en modo claro a un verde más oscuro (`#15966a`) sobre fondo claro.
 
 ## 2. Preparación en la PC
 
