@@ -3,10 +3,12 @@
   import { goto } from '$app/navigation';
   import { getSummary, listProducts, listSales } from '$lib/api';
   import { canManageSales } from '$lib/authz';
-  import { availableStock, errorMessage, formatDate, formatMoney, isLowStock } from '$lib/format';
+  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, isLowStock } from '$lib/format';
   import type { Product, Sale, Summary } from '$lib/types';
   import { user } from '$lib/session';
+  import { isSaleCancelled } from '$lib/offline';
   import Icon from '$lib/components/Icon.svelte';
+  import SalesChart from '$lib/components/SalesChart.svelte';
 
   let summary: Summary | null = null;
   let products: Product[] = [];
@@ -17,8 +19,25 @@
   $: recentSales = sales.slice(0, 5);
   $: lowStock = products.filter(isLowStock).slice(0, 5);
   $: canWrite = canManageSales($user?.role);
+  $: chartDays = lastSevenDays(sales);
 
   onMount(() => { void load(); });
+
+  function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date();
+      date.setUTCHours(0, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() - (6 - index));
+      const next = new Date(date);
+      next.setUTCDate(next.getUTCDate() + 1);
+      const total = salesToGroup.filter((sale) => {
+        if (isSaleCancelled(sale.id)) return false;
+        const created = new Date(sale.created_at);
+        return created >= date && created < next;
+      }).reduce((sum, sale) => sum + sale.total_cents, 0);
+      return { label: formatDay(date.toISOString().slice(0, 10)), total };
+    });
+  }
 
   async function load(): Promise<void> {
     loading = true;
@@ -53,10 +72,18 @@
   <div class="stats-grid">{#each Array(4) as _}<div class="vxp-card stat-card"><span class="skeleton"></span></div>{/each}</div>
 {:else if summary}
   <section class="stats-grid" aria-label="Indicadores">
-    <article class="vxp-card stat-card"><span class="stat-label">Productos</span><strong class="stat-value">{summary.products}</strong></article>
+    <article class="vxp-card stat-card stat-card-featured"><span class="stat-label">Productos</span><strong class="stat-value">{summary.products}</strong></article>
     <article class="vxp-card stat-card"><span class="stat-label">Ventas de hoy</span><strong class="stat-value">{summary.sales_today}</strong></article>
     <article class="vxp-card stat-card"><span class="stat-label">Ingresos de hoy</span><strong class="stat-value">{formatMoney(summary.revenue_today_cents)}</strong></article>
-    <article class="vxp-card stat-card"><span class="stat-label">Stock bajo</span><strong class="stat-value">{summary.low_stock}</strong></article>
+    <article class="vxp-card stat-card stat-card-featured"><span class="stat-label">Stock bajo</span><strong class="stat-value">{summary.low_stock}</strong></article>
+  </section>
+
+  <section class="vxp-card dashboard-chart-card">
+    <div class="section-header">
+      <div><h2>Resumen de ventas</h2><span class="small muted">Últimos 7 días</span></div>
+      <a href="/reportes">Ver reportes</a>
+    </div>
+    <SalesChart days={chartDays} chartId="dashboard-revenue" />
   </section>
 
   <div class="dashboard-grid">
