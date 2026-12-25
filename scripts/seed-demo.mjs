@@ -1,20 +1,80 @@
 #!/usr/bin/env node
-// Seed completo de demostración para VXP.
-// Uso: VXP_API_URL=http://127.0.0.1:18787 VXP_SEED_TOKEN=... node scripts/seed-demo.mjs
-// Variables opcionales: VXP_SEED_USER (admin), VXP_SEED_PASSWORD (VxpDemo-2026!).
+// Seed de demostración de aproximadamente dos años para VXP.
+//
+// Generar un respaldo sin tocar una API:
+//   node scripts/seed-demo.mjs --output artifacts/vxp-demo-2years.json
+//
+// Cargar una API limpia (demo Node o servidor Rust/SQLite):
+//   VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
+//
+// La restauración reemplaza productos, ventas, contactos, compras y ajustes;
+// los usuarios y sesiones existentes se conservan. Usa --replace solamente en una demo.
 
-const BASE = (process.env.VXP_API_URL || 'http://127.0.0.1:18787').replace(/\/$/, '');
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_SECONDARY_COUNT,
+  DEFAULT_SEED_DAYS,
+  DEMO_PASSWORD,
+  buildSeedBackup
+} from './seed-data.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE = (process.env.VXP_API_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 const ADMIN_USER = process.env.VXP_SEED_USER || 'admin';
-const ADMIN_PASSWORD = process.env.VXP_SEED_PASSWORD || 'VxpDemo-2026!';
-const DEMO_PASSWORD = 'VxpDemo-2026!';
+const ADMIN_PASSWORD = process.env.VXP_SEED_PASSWORD || DEMO_PASSWORD;
+const DEMO_PASSWORD_VALUE = process.env.VXP_SEED_DEMO_PASSWORD || DEMO_PASSWORD;
 let token = '';
 
-async function call(method, path, body, options = {}) {
+function usage() {
+  return `Uso: node scripts/seed-demo.mjs [opciones]\n\n` +
+    `  --output <archivo>       Escribe el Backup JSON (predeterminado: artifacts/vxp-demo-2years.json)\n` +
+    `  --apply                  Aplica el respaldo a VXP_API_URL\n` +
+    `  --replace                Permite reemplazar datos comerciales existentes\n` +
+    `  --days <n>               Días de historial (predeterminado: ${DEFAULT_SEED_DAYS})\n` +
+    `  --secondary-count <n>    Instancias y usuarios secundarios demo (predeterminado: ${DEFAULT_SECONDARY_COUNT})\n` +
+    `  --now <ISO>              Fecha de referencia para pruebas reproducibles\n` +
+    `  --generate-only          No contactar la API; equivalente a no usar --apply\n` +
+    `  --help                   Muestra esta ayuda\n\n` +
+    `Variables: VXP_API_URL, VXP_SEED_USER, VXP_SEED_PASSWORD, VXP_SEED_DEMO_PASSWORD,\n` +
+    `VXP_SEED_TOKEN, VXP_SEED_OUTPUT, VXP_SEED_DAYS, VXP_SEED_SECONDARY_COUNT, VXP_SEED_NOW.`;
+}
+
+function parseArguments(arguments_) {
+  const options = {
+    output: process.env.VXP_SEED_OUTPUT || path.join(root, 'artifacts/vxp-demo-2years.json'),
+    apply: process.env.VXP_SEED_APPLY === '1',
+    replace: process.env.VXP_SEED_REPLACE === '1',
+    days: Number(process.env.VXP_SEED_DAYS || DEFAULT_SEED_DAYS),
+    secondaryCount: Number(process.env.VXP_SEED_SECONDARY_COUNT || DEFAULT_SECONDARY_COUNT),
+    now: process.env.VXP_SEED_NOW || new Date()
+  };
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const argument = arguments_[index];
+    if (argument === '--help' || argument === '-h') return { help: true };
+    if (argument === '--apply') { options.apply = true; continue; }
+    if (argument === '--replace') { options.replace = true; continue; }
+    if (argument === '--generate-only') { options.apply = false; continue; }
+    const [name, inlineValue] = argument.split('=', 2);
+    const value = inlineValue ?? arguments_[++index];
+    if (value === undefined) throw new Error(`${name} necesita un valor`);
+    if (name === '--output') options.output = path.resolve(value);
+    else if (name === '--days') options.days = Number(value);
+    else if (name === '--secondary-count') options.secondaryCount = Number(value);
+    else if (name === '--now') options.now = new Date(value);
+    else throw new Error(`Opción no reconocida: ${name}`);
+  }
+  return options;
+}
+
+async function call(method, route, body, options = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const auth = options.token !== undefined ? options.token : token;
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (options.key) headers['Idempotency-Key'] = options.key;
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await fetch(`${BASE}${route}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body)
@@ -22,314 +82,160 @@ async function call(method, path, body, options = {}) {
   if (response.status === 204) return null;
   const text = await response.text();
   let data = text;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    // Respuesta no JSON; se conserva el texto.
-  }
-  if (!response.ok) {
-    throw new Error(`${method} ${path} -> ${response.status}: ${text}`);
-  }
+  try { data = text ? JSON.parse(text) : null; } catch { /* Se conserva el texto. */ }
+  if (!response.ok) throw new Error(`${method} ${route} -> ${response.status}: ${text}`);
   return data;
 }
 
 async function ensureAdminToken() {
   const status = await call('GET', '/api/auth/status', undefined, { token: '' });
   if (status.needs_setup) {
-    const created = await call('POST', '/api/auth/setup', { username: ADMIN_USER, password: ADMIN_PASSWORD }, { token: '' });
+    const created = await call('POST', '/api/auth/setup', {
+      username: ADMIN_USER,
+      password: ADMIN_PASSWORD
+    }, { token: '' });
     return created.token;
   }
   try {
-    const logged = await call('POST', '/api/auth/login', { username: ADMIN_USER, password: ADMIN_PASSWORD }, { token: '' });
+    const logged = await call('POST', '/api/auth/login', {
+      username: ADMIN_USER,
+      password: ADMIN_PASSWORD
+    }, { token: '' });
     return logged.token;
   } catch (error) {
     const bootstrap = process.env.VXP_SEED_TOKEN;
     if (!bootstrap) {
-      throw new Error(`No se pudo iniciar sesión como ${ADMIN_USER}. Define VXP_SEED_TOKEN de un administrador para crear la cuenta de seed.`);
+      throw new Error(`No se pudo iniciar sesión como ${ADMIN_USER}. Define VXP_SEED_TOKEN de un administrador.`);
     }
     const users = await call('GET', '/api/users', undefined, { token: bootstrap });
     if (!users.some((user) => user.username === ADMIN_USER)) {
-      await call('POST', '/api/users', { username: ADMIN_USER, password: ADMIN_PASSWORD, role: 'admin' }, { token: bootstrap });
+      await call('POST', '/api/users', {
+        username: ADMIN_USER,
+        password: ADMIN_PASSWORD,
+        role: 'admin'
+      }, { token: bootstrap });
+      const logged = await call('POST', '/api/auth/login', {
+        username: ADMIN_USER,
+        password: ADMIN_PASSWORD
+      }, { token: '' });
+      return logged.token;
     }
-    const logged = await call('POST', '/api/auth/login', { username: ADMIN_USER, password: ADMIN_PASSWORD }, { token: '' });
-    return logged.token;
+    // El token bootstrap ya es una sesión administrativa válida; no hace falta conocer su contraseña.
+    return bootstrap;
   }
 }
 
-const users = [
-  { username: 'gerente', password: DEMO_PASSWORD, role: 'manager' },
-  { username: 'operador', password: DEMO_PASSWORD, role: 'operator' },
-  { username: 'lector', password: DEMO_PASSWORD, role: 'reader' }
-];
-
-const customers = [
-  { name: 'Bodega La Esquina', email: 'bodega@example.test', phone: '+51 900 000 101' },
-  { name: 'Cafetería Central', email: 'cafeteria@example.test', phone: '+51 900 000 102' },
-  { name: 'Minimarket San Martín', email: 'minimarket@example.test', phone: '+51 900 000 103' },
-  { name: 'Restaurante El Puente', email: 'restaurante@example.test', phone: '+51 900 000 104' }
-];
-
-const archivedCustomer = { name: 'Distribuidora Norte', email: 'norte@example.test', phone: '+51 900 000 105' };
-
-const suppliers = [
-  { name: 'Distribuidora Andina', email: 'andina@example.test', phone: '+51 900 000 201' },
-  { name: 'Lácteos del Valle', email: 'lacteos@example.test', phone: '+51 900 000 202' },
-  { name: 'Importaciones Pacífico', email: 'pacifico@example.test', phone: '+51 900 000 203' }
-];
-
-const products = [
-  { sku: 'AB-001', name: 'Arroz extra 1 kg', category: 'Abarrotes', price_cents: 480, stock_on_hand: 40, low_stock_threshold: 10 },
-  { sku: 'AB-002', name: 'Aceite vegetal 1 L', category: 'Abarrotes', price_cents: 850, stock_on_hand: 18, low_stock_threshold: 6 },
-  { sku: 'AB-003', name: 'Azúcar rubia 1 kg', category: 'Abarrotes', price_cents: 420, stock_on_hand: 8, low_stock_threshold: 10 },
-  { sku: 'BE-001', name: 'Agua mineral 625 ml', category: 'Bebidas', price_cents: 150, stock_on_hand: 72, low_stock_threshold: 24 },
-  { sku: 'BE-002', name: 'Gaseosa cola 1.5 L', category: 'Bebidas', price_cents: 600, stock_on_hand: 25, low_stock_threshold: 8 },
-  { sku: 'BE-003', name: 'Café molido 250 g', category: 'Bebidas', price_cents: 1250, stock_on_hand: 6, low_stock_threshold: 5 },
-  { sku: 'LI-001', name: 'Detergente líquido 1 L', category: 'Limpieza', price_cents: 990, stock_on_hand: 15, low_stock_threshold: 5 },
-  { sku: 'LI-002', name: 'Papel higiénico x4', category: 'Limpieza', price_cents: 760, stock_on_hand: 5, low_stock_threshold: 8 },
-  { sku: 'PA-001', name: 'Pan de molde grande', category: 'Panadería', price_cents: 720, stock_on_hand: 10, low_stock_threshold: 4 },
-  { sku: 'LA-001', name: 'Leche evaporada 400 g', category: 'Lácteos', price_cents: 470, stock_on_hand: 36, low_stock_threshold: 12 },
-  { sku: 'LA-002', name: 'Yogur natural 1 L', category: 'Lácteos', price_cents: 680, stock_on_hand: 7, low_stock_threshold: 6 },
-  { sku: 'SN-001', name: 'Galletas surtidas', category: 'Snacks', price_cents: 310, stock_on_hand: 48, low_stock_threshold: 12 },
-  { sku: 'SN-002', name: 'Chocolate amargo 90 g', category: 'Snacks', price_cents: 550, stock_on_hand: 4, low_stock_threshold: 6 },
-  { sku: 'EL-001', name: 'Pilas AA x4', category: 'Electrohogar', price_cents: 890, stock_on_hand: 20, low_stock_threshold: 5 }
-];
-
-const archivedProduct = { sku: 'EL-002', name: 'Producto descontinuado', category: 'Electrohogar', price_cents: 300, stock_on_hand: 2, low_stock_threshold: 1 };
-
-const stockAdjustments = [
-  { sku: 'AB-001', delta: 12, reason: 'Compra de reposición' },
-  { sku: 'AB-002', delta: -3, reason: 'Merma por vencimiento' },
-  { sku: 'BE-001', delta: 24, reason: 'Conteo físico' },
-  { sku: 'LI-002', delta: 10, reason: 'Reposición urgente' },
-  { sku: 'LA-002', delta: -2, reason: 'Producto dañado' }
-];
-
-const sales = [
-  {
-    key: 'seed-sale-1',
-    customer: 'Bodega La Esquina',
-    payment_method: 'efectivo',
-    notes: 'Venta de mostrador',
-    discount_cents: 100,
-    tax_cents: 200,
-    lines: [['AB-001', 2, 480], ['BE-001', 4, 150], ['LA-001', 2, 470]]
-  },
-  {
-    key: 'seed-sale-2',
-    customer: 'Cafetería Central',
-    payment_method: 'transferencia',
-    notes: 'Pedido semanal',
-    lines: [['LA-001', 6, 470], ['PA-001', 2, 720], ['BE-003', 2, 1250]]
-  },
-  {
-    key: 'seed-sale-3',
-    customer: 'Minimarket San Martín',
-    payment_method: 'tarjeta',
-    notes: 'Reposición de limpieza',
-    discount_cents: 300,
-    lines: [['LI-001', 3, 990], ['LI-002', 2, 760], ['SN-001', 4, 310]]
-  },
-  {
-    key: 'seed-sale-4',
-    customer: 'Restaurante El Puente',
-    payment_method: 'efectivo',
-    notes: 'Consumo de cocina',
-    lines: [['AB-002', 2, 850], ['AB-003', 1, 420], ['LA-001', 4, 470]]
-  },
-  {
-    key: 'seed-sale-5',
-    customer: 'Bodega La Esquina',
-    payment_method: 'efectivo',
-    notes: 'Venta para demostrar cancelación',
-    lines: [['BE-002', 2, 600]]
-  },
-  {
-    key: 'seed-sale-6',
-    customer: 'Cafetería Central',
-    payment_method: 'tarjeta',
-    notes: 'Venta de snacks',
-    lines: [['BE-003', 1, 1250], ['SN-001', 2, 310], ['SN-002', 1, 550]]
+async function createMissingUsers(users) {
+  const existingUsers = await call('GET', '/api/users');
+  let created = 0;
+  for (const user of users) {
+    if (existingUsers.some((item) => item.username === user.username)) continue;
+    await call('POST', '/api/users', user);
+    existingUsers.push({ id: user.username, username: user.username, role: user.role });
+    created += 1;
   }
-];
+  return created;
+}
 
-const purchaseOrders = [
-  {
-    key: 'seed-po-1',
-    supplier: 'Distribuidora Andina',
-    notes: 'Reposición mensual de abarrotes y bebidas',
-    receive: true,
-    lines: [['AB-001', 24, 320], ['AB-002', 12, 590], ['BE-001', 48, 100]]
-  },
-  {
-    key: 'seed-po-2',
-    supplier: 'Lácteos del Valle',
-    notes: 'Pedido pendiente de recepción',
-    receive: false,
-    lines: [['LA-001', 36, 300], ['LA-002', 12, 450]]
+async function assertCanRestore(replace) {
+  if (replace) return;
+  const current = await call('GET', '/api/backup');
+  const hasCommercialData = ['products', 'sales', 'customers', 'suppliers', 'purchase_orders']
+    .some((key) => Array.isArray(current[key]) && current[key].length > 0);
+  if (hasCommercialData) {
+    throw new Error('La API ya contiene datos comerciales. Usa --replace únicamente si quieres reemplazarlos.');
   }
-];
+}
 
-const settings = { currency: 'PEN', locale: 'es-PE', time_zone: 'America/Lima', utc_offset_minutes: -300 };
-
-async function ensureContact(kind, data, key, archive = false) {
-  const list = await call('GET', `/api/${kind}?include_inactive=true`);
-  let found = list.find((item) => item.name === data.name);
-  if (!found) {
-    found = await call('POST', `/api/${kind}`, data, { key });
-  }
-  if (archive && found.active) {
-    await call('DELETE', `/api/${kind}/${found.id}?expected_revision=${found.revision}`, undefined, { key: `${key}-archive` });
-  }
-  return found;
+function publicUsers(users) {
+  return users.map(({ username, role }) => ({ username, role }));
 }
 
 async function main() {
-  token = await ensureAdminToken();
+  const options = parseArguments(process.argv.slice(2));
+  if (options.help) {
+    console.log(usage());
+    return;
+  }
+  if (!Number.isSafeInteger(options.days) || options.days < 1 || options.days > 3660) {
+    throw new Error('--days debe estar entre 1 y 3660');
+  }
+  if (!Number.isSafeInteger(options.secondaryCount) || options.secondaryCount < 0 || options.secondaryCount > 50) {
+    throw new Error('--secondary-count debe estar entre 0 y 50');
+  }
+
+  const generated = buildSeedBackup({
+    now: options.now,
+    days: options.days,
+    secondaryCount: options.secondaryCount,
+    demoPassword: DEMO_PASSWORD_VALUE
+  });
+  const { backup, stats } = generated;
+  const output = path.resolve(options.output);
+  await fs.mkdir(path.dirname(output), { recursive: true });
+  await fs.writeFile(output, `${JSON.stringify(backup, null, 2)}\n`, 'utf8');
+
   const report = {
-    api: BASE,
-    credentials: { admin: ADMIN_USER, demoPassword: DEMO_PASSWORD },
-    created: { users: 0, customers: 0, suppliers: 0, products: 0, stockAdjustments: 0, purchaseOrders: 0, sales: 0 }
+    api: options.apply ? BASE : null,
+    backup: output,
+    history: stats,
+    users: publicUsers([
+      { username: ADMIN_USER, role: 'admin' },
+      { username: 'gerente', role: 'manager' },
+      { username: 'operador', role: 'operator' },
+      { username: 'lector', role: 'reader' },
+      ...generated.secondaryUsers
+    ]),
+    applied: false
   };
 
-  const existingUsers = await call('GET', '/api/users');
-  for (const user of users) {
-    if (!existingUsers.some((item) => item.username === user.username)) {
-      await call('POST', '/api/users', user);
-      report.created.users += 1;
-    }
+  if (!options.apply) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
   }
 
-  for (let index = 0; index < customers.length; index += 1) {
-    const before = (await call('GET', '/api/customers?include_inactive=true')).some((item) => item.name === customers[index].name);
-    await ensureContact('customers', customers[index], `seed-customer-${index + 1}`);
-    if (!before) report.created.customers += 1;
-  }
-  const archivedCustomerBefore = (await call('GET', '/api/customers?include_inactive=true')).some((item) => item.name === archivedCustomer.name);
-  await ensureContact('customers', archivedCustomer, 'seed-customer-archived', true);
-  if (!archivedCustomerBefore) report.created.customers += 1;
+  token = await ensureAdminToken();
+  await assertCanRestore(options.replace);
+  const allUsers = [
+    { username: 'gerente', password: DEMO_PASSWORD_VALUE, role: 'manager' },
+    { username: 'operador', password: DEMO_PASSWORD_VALUE, role: 'operator' },
+    { username: 'lector', password: DEMO_PASSWORD_VALUE, role: 'reader' },
+    ...generated.secondaryUsers
+  ];
+  report.created = { users: await createMissingUsers(allUsers) };
+  await call('POST', '/api/backup/restore', backup, { key: `seed-backup-${crypto.randomUUID()}` });
 
-  for (let index = 0; index < suppliers.length; index += 1) {
-    const before = (await call('GET', '/api/suppliers?include_inactive=true')).some((item) => item.name === suppliers[index].name);
-    await ensureContact('suppliers', suppliers[index], `seed-supplier-${index + 1}`);
-    if (!before) report.created.suppliers += 1;
-  }
-
-  const syncBefore = await call('GET', '/api/sync/changes?all_now=true');
-  const existingSkus = new Set((syncBefore.products || []).map((product) => product.sku));
-  const newlyCreatedSkus = new Set();
-  for (let index = 0; index < products.length; index += 1) {
-    const product = products[index];
-    if (!existingSkus.has(product.sku)) {
-      await call('POST', '/api/products', product, { key: `seed-product-${index + 1}` });
-      newlyCreatedSkus.add(product.sku);
-      report.created.products += 1;
-    }
-  }
-  if (!existingSkus.has(archivedProduct.sku)) {
-    const created = await call('POST', '/api/products', archivedProduct, { key: 'seed-product-archived' });
-    await call('DELETE', `/api/products/${created.id}?expected_revision=${created.revision}`, undefined, { key: 'seed-product-archived-delete' });
-    report.created.products += 1;
-  }
-
-  const sync = await call('GET', '/api/sync/changes?all_now=true');
-  const productBySku = new Map((sync.products || []).map((product) => [product.sku, product]));
-  const activeProducts = await call('GET', '/api/products');
-
-  for (let index = 0; index < stockAdjustments.length; index += 1) {
-    const adjustment = stockAdjustments[index];
-    if (!newlyCreatedSkus.has(adjustment.sku)) continue;
-    const product = activeProducts.find((item) => item.sku === adjustment.sku);
-    if (!product) continue;
-    await call('POST', `/api/products/${product.id}/stock`, {
-      delta: adjustment.delta,
-      reason: adjustment.reason,
-      expected_revision: product.revision
-    }, { key: `seed-stock-${index + 1}` });
-    report.created.stockAdjustments += 1;
-  }
-
-  const contacts = await call('GET', '/api/customers?include_inactive=true');
-  const customerByName = new Map(contacts.map((contact) => [contact.name, contact.id]));
-
-  for (const order of purchaseOrders) {
-    const supplierList = await call('GET', '/api/suppliers?include_inactive=true');
-    const supplier = supplierList.find((item) => item.name === order.supplier);
-    const existingOrders = await call('GET', '/api/purchase-orders');
-    const hadOrder = existingOrders.some((item) => item.notes === order.notes);
-    const createdOrder = await call('POST', '/api/purchase-orders', {
-      supplier_id: supplier.id,
-      notes: order.notes,
-      lines: order.lines.map(([sku, quantity, unit_price_cents]) => ({
-        product_id: productBySku.get(sku).id,
-        quantity,
-        unit_price_cents
-      }))
-    }, { key: order.key });
-    if (!hadOrder) report.created.purchaseOrders += 1;
-    if (order.receive) {
-      const current = await call('GET', `/api/purchase-orders/${createdOrder.id}`);
-      if (current.status !== 'received') {
-        await call('POST', `/api/purchase-orders/${current.id}/receive`, { expected_revision: current.revision }, { key: `${order.key}-receive` });
-      }
-    }
-  }
-
-  const existingSales = await call('GET', '/api/sales');
-  for (const sale of sales) {
-    const body = {
-      lines: sale.lines.map(([sku, quantity, unit_price_cents]) => ({
-        product_id: productBySku.get(sku).id,
-        quantity,
-        unit_price_cents
-      })),
-      customer_id: customerByName.get(sale.customer) || null,
-      payment_method: sale.payment_method,
-      notes: sale.notes,
-      discount_cents: sale.discount_cents || 0,
-      tax_cents: sale.tax_cents || 0
-    };
-    const createdSale = await call('POST', '/api/sales', body, { key: sale.key });
-    if (!existingSales.some((item) => item.id === createdSale.id)) report.created.sales += 1;
-    if (sale.key === 'seed-sale-5') {
-      const detail = await call('GET', `/api/sales/${createdSale.id}`);
-      if (detail.metadata.status !== 'cancelled') {
-        await call('POST', `/api/sales/${createdSale.id}/cancel`, {
-          expected_revision: detail.metadata.revision,
-          reason: 'Error de digitación'
-        }, { key: 'seed-sale-5-cancel' });
-      }
-    }
-  }
-
-  await call('PUT', '/api/settings', settings, { key: 'seed-settings' });
-
-  const [finalProducts, lowStock, finalUsers, customersList, suppliersList, finalSales, finalOrders, audit, summary] = await Promise.all([
+  const [finalProducts, finalSales, finalUsers, finalOrders, advanced, summary] = await Promise.all([
     call('GET', '/api/products'),
-    call('GET', '/api/reports/low-stock'),
-    call('GET', '/api/users'),
-    call('GET', '/api/customers?include_inactive=true'),
-    call('GET', '/api/suppliers?include_inactive=true'),
     call('GET', '/api/sales'),
+    call('GET', '/api/users'),
     call('GET', '/api/purchase-orders'),
-    call('GET', '/api/audit'),
+    call('GET', `/api/reports/advanced?from=${Date.parse(stats.from)}&to=${Date.parse(stats.to) + 1}`),
     call('GET', '/api/reports/summary')
   ]);
-
+  const expectedActiveProducts = backup.products.filter((product) => product.active).length;
+  const expectedCompletedSales = backup.sales.filter((detail) => detail.metadata.status !== 'cancelled').length;
+  if (finalSales.length !== backup.sales.length || finalProducts.length !== expectedActiveProducts ||
+      finalOrders.length !== backup.purchase_orders.length || advanced.sales_count !== expectedCompletedSales) {
+    throw new Error('La verificación del seed no coincide con el respaldo generado');
+  }
+  for (const secondary of generated.secondaryUsers) {
+    if (!finalUsers.some((user) => user.username === secondary.username)) {
+      throw new Error(`No se encontró el usuario secundario ${secondary.username}`);
+    }
+  }
+  report.applied = true;
+  report.users = publicUsers(finalUsers);
+  report.created.sales = backup.sales.length;
+  report.created.purchaseOrders = backup.purchase_orders.length;
   report.totals = {
     users: finalUsers.length,
     productsActive: finalProducts.length,
-    lowStock: lowStock.length,
-    customers: customersList.length,
-    customersInactive: customersList.filter((item) => !item.active).length,
-    suppliers: suppliersList.length,
-    purchaseOrders: finalOrders.length,
-    purchaseOrdersReceived: finalOrders.filter((item) => item.status === 'received').length,
     sales: finalSales.length,
-    auditEvents: audit.length,
+    completedSales: advanced.sales_count,
+    purchaseOrders: finalOrders.length,
     summary
   };
-  report.settings = await call('GET', '/api/settings');
-
   console.log(JSON.stringify(report, null, 2));
 }
 
