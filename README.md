@@ -149,6 +149,5 @@ GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/
 ## Documentación
 
 - [Guía operativa y de depuración](AGENTE.md)
-- [Evidencia web y capturas actuales](capturas/README.md)
 - [Contrato OpenAPI](packages/api/openapi.json)
 - [Identidad visual](packages/design/README.md)

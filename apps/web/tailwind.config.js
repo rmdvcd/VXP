@@ -8,16 +8,16 @@ export default {
     extend: {
       colors: {
         brand: {
-          50: '#eef8ff',
-          100: '#d9efff',
-          500: '#1678b8',
-          600: '#0f6398',
+          50: '#eaf2f8',
+          100: '#d7e7f2',
+          500: '#0d5078',
+          600: '#093e60',
           700: '#0d5078',
           900: '#102f46'
         }
       },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif']
+        sans: ['system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif']
       }
     }
   },

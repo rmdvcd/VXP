@@ -124,17 +124,17 @@
 
 <svelte:head><title>Ajustes · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Configuración" title="Ajustes y sincronización" description="Personaliza la interfaz, revisa la cola local y administra el respaldo de SQLite." />
+<PageHeader title="Ajustes" />
 <Feedback {error} success={message} />
 
 <div class="vxp-stack">
   <section class="vxp-card">
-    <div class="section-header"><div><p class="eyebrow">Apariencia</p><h2>Tema de la interfaz</h2></div><span class="badge badge-primary">{health}</span></div>
+    <div class="section-header"><div><h2>Tema de la interfaz</h2></div><span class="badge badge-primary">{health}</span></div>
     <div class="row"><button class="button {$theme === 'light' ? 'button-primary' : 'button-secondary'}" type="button" on:click={() => setTheme('light')}><Icon name="sun" size={18} />Clara</button><button class="button {$theme === 'dark' ? 'button-primary' : 'button-secondary'}" type="button" on:click={() => setTheme('dark')}><Icon name="moon" size={18} />Oscura</button></div>
   </section>
 
   <section class="vxp-card">
-    <div class="section-header"><div><p class="eyebrow">Regional</p><h2>Moneda, idioma y zona horaria</h2></div>{#if !settingsAvailable}<span class="badge badge-warning">No disponible en este servidor</span>{/if}</div>
+    <div class="section-header"><div><h2>Moneda, idioma y zona horaria</h2></div>{#if !settingsAvailable}<span class="badge badge-warning">No disponible en este servidor</span>{/if}</div>
     {#if settingsAvailable}<form class="form-grid" on:submit|preventDefault={saveRegional}>
       <div class="field"><label for="settings-currency">Moneda ISO</label><input id="settings-currency" bind:value={settings.currency} maxlength="3" required disabled={!isAdmin} /></div>
       <div class="field"><label for="settings-locale">Locale</label><input id="settings-locale" bind:value={settings.locale} required disabled={!isAdmin} /></div>
@@ -145,15 +145,15 @@
   </section>
 
   <section class="vxp-card">
-    <div class="section-header"><div><p class="eyebrow">Sin conexión</p><h2>Operaciones pendientes</h2></div><span class="badge badge-primary">{pending}</span></div>
-    <p class="small">Las ventas y cambios de productos compatibles se guardan en este navegador y se envían al recuperar la conexión.</p>
+    <div class="section-header"><div><h2>Operaciones pendientes</h2></div><span class="badge badge-primary">{pending}</span></div>
+    <p class="small">Los cambios compatibles se guardan offline.</p>
     <div class="row"><button class="button button-secondary" type="button" on:click={synchronize} disabled={syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button><button class="button button-ghost" type="button" on:click={refresh}>Refrescar caché</button><button class="button button-danger" type="button" on:click={clearLocal} disabled={syncing}>Borrar datos locales</button></div>
     {#if queue.length}<ul class="small">{#each queue as operation (operation.id)}<li>{operation.method} {operation.path}</li>{/each}</ul>{/if}
     <p class="field-hint">Un conflicto de revisión detiene la cola. No se sobrescribe el cambio del servidor.</p>
   </section>
 
   {#if isAdmin}
-    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Respaldo</p><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" on:click={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" on:change={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
-    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Trazabilidad</p><h2>Auditoría reciente</h2></div><span class="badge badge-primary">{audit.length}</span></div>{#if audit.length}<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>{#each audit as event (event.id)}<tr><td data-label="Fecha">{formatDate(event.created_at)}</td><td data-label="Acción">{event.action}</td><td data-label="Entidad">{event.entity_type} · {event.entity_id}</td></tr>{/each}</tbody></table></div>{:else}<p class="small">Aún no hay eventos de las funciones extendidas.</p>{/if}</section>
+    <section class="vxp-card"><div class="section-header"><div><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" on:click={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" on:change={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
+    <section class="vxp-card"><div class="section-header"><div><h2>Auditoría reciente</h2></div><span class="badge badge-primary">{audit.length}</span></div>{#if audit.length}<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>{#each audit as event (event.id)}<tr><td data-label="Fecha">{formatDate(event.created_at)}</td><td data-label="Acción">{event.action}</td><td data-label="Entidad">{event.entity_type} · {event.entity_id}</td></tr>{/each}</tbody></table></div>{:else}<p class="small">Aún no hay eventos de las funciones extendidas.</p>{/if}</section>
   {/if}
 </div>

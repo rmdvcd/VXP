@@ -16,6 +16,7 @@ export function setTheme(value: Theme): void {
   if (!browser) return;
   document.documentElement.dataset.theme = value;
   document.documentElement.style.colorScheme = value;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#101820' : '#0d5078');
   localStorage.setItem('vxp.theme', value);
 }
 

@@ -165,5 +165,5 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
    ```
 
 3. El asistente puede diagnosticar y proponer cambios, pero el resultado `OK` exige ejecutarlo de nuevo y observar el resultado. Si no hay asistente o herramienta disponible, marca `PENDIENTE` con el motivo.
-4. Las capturas históricas de `capturas/web/` fueron retiradas. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan este diff.
+4. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan el diff actual.
 5. Una tarea solo se cierra con comando ejecutado, salida observada y evidencia saneada. No atribuyas resultados históricos a los cambios actuales.

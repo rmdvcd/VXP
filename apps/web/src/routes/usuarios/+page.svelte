@@ -46,12 +46,12 @@
 
 <svelte:head><title>Usuarios · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Acceso" title="Usuarios y roles" description="Administra las identidades comerciales. Las contraseñas se almacenan con hash de forma segura en el servidor." />
+<PageHeader title="Usuarios" />
 {#if !allowed}<p class="form-error" role="alert">Solo un administrador puede gestionar usuarios.</p>{:else}
   <Feedback {error} {success} />
   <div class="dashboard-grid">
     <section class="vxp-card"><div class="section-header"><h2>Usuarios</h2><span class="badge badge-primary">{users.length}</span></div>
-      <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" message="Crea el primer usuario comercial." on:retry={load}>
+      <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" on:retry={load}>
         <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th></tr></thead><tbody>{#each users as item (item.id)}<tr><td data-label="Usuario"><strong>{item.username}</strong></td><td data-label="Rol">{item.role}</td></tr>{/each}</tbody></table></div>
       </PageState>
     </section>

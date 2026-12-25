@@ -99,15 +99,15 @@
 
 <svelte:head><title>Compras · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Aprovisionamiento" title="Órdenes de compra" description="Crea pedidos a proveedores y registra las recepciones que entran al inventario.">
+<PageHeader title="Compras">
   {#if canWrite}<button class="button button-primary" type="button" on:click={openCreate} disabled={!suppliers.length}><Icon name="plus" size={18} />Nueva orden</button>{/if}
 </PageHeader>
 <Feedback {error} {success} />
 
-<PageState {loading} {error} empty={orders.length === 0} title="Sin órdenes de compra" message="Crea una orden para iniciar el aprovisionamiento." on:retry={load}>
+<PageState {loading} {error} empty={orders.length === 0} title="Sin órdenes" on:retry={load}>
   <div class="vxp-stack">{#each orders as order (order.id)}
     <article class="vxp-card">
-      <div class="row-between"><div><p class="eyebrow">{order.status === 'received' ? 'Recibida' : 'Pendiente'}</p><h2>{supplierName(order.supplier_id)}</h2><p class="small">Creada {formatDate(order.created_at)}</p></div><strong>{formatMoney(order.total_cents)}</strong></div>
+      <div class="row-between"><div><h2>{supplierName(order.supplier_id)}</h2><p class="small">Creada {formatDate(order.created_at)}</p></div><strong>{formatMoney(order.total_cents)}</strong></div>
       <p class="small muted">{order.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p>
       {#if canWrite && order.status === 'pending'}<button class="button button-secondary button-small" type="button" on:click={() => receive(order)}>Registrar recepción</button>{/if}
     </article>
@@ -116,7 +116,7 @@
 
 {#if showForm}
   <Modal labelledBy="purchase-title" on:close={() => (showForm = false)}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">Nueva orden</p><h2 id="purchase-title">Compra a proveedor</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="purchase-title">Compra a proveedor</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
     <Feedback {error} />
     <form on:submit|preventDefault={submit}>
       <div class="form-grid">

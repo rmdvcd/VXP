@@ -77,13 +77,11 @@
 
 <svelte:head><title>Reportes · VXP</title></svelte:head>
 
-<PageHeader eyebrow="Análisis" title="Reportes del negocio" description="Visualiza ingresos, inventario, tendencias y productos que necesitan reposición.">
-  <div class="page-actions" aria-label="Exportar datos">
-    <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'csv')}><Icon name="download" size={18} />{exporting === 'products-csv' ? 'Generando…' : 'Productos CSV'}</button>
-    <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'json')}><Icon name="download" size={18} />{exporting === 'products-json' ? 'Generando…' : 'Productos JSON'}</button>
-    <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'csv')}><Icon name="download" size={18} />{exporting === 'sales-csv' ? 'Generando…' : 'Ventas CSV'}</button>
-    <button class="button button-primary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'json')}><Icon name="download" size={18} />{exporting === 'sales-json' ? 'Generando…' : 'Ventas JSON'}</button>
-  </div>
+<PageHeader title="Reportes">
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'csv')}><Icon name="download" size={18} />{exporting === 'products-csv' ? 'Generando…' : 'Productos CSV'}</button>
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'json')}><Icon name="download" size={18} />{exporting === 'products-json' ? 'Generando…' : 'Productos JSON'}</button>
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'csv')}><Icon name="download" size={18} />{exporting === 'sales-csv' ? 'Generando…' : 'Ventas CSV'}</button>
+  <button class="button button-primary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'json')}><Icon name="download" size={18} />{exporting === 'sales-json' ? 'Generando…' : 'Ventas JSON'}</button>
 </PageHeader>
 <Feedback {error} />
 
@@ -95,15 +93,15 @@
     <article class="vxp-card stat-card"><span class="stat-label">Operaciones</span><strong class="stat-value">{sales.length}</strong><span class="stat-note">Ventas en el historial</span></article>
   </section>
 
-  <section class="vxp-card" style="margin-bottom:1.25rem"><div class="section-header"><div><p class="eyebrow">Análisis avanzado</p><h2>Rango de ventas</h2></div>{#if advanced}<span class="badge badge-primary">{advanced.sales_count} ventas</span>{/if}</div>
+  <section class="vxp-card" style="margin-bottom:1.25rem"><div class="section-header"><div><h2>Rango de ventas</h2></div>{#if advanced}<span class="badge badge-primary">{advanced.sales_count} ventas</span>{/if}</div>
     <form class="row" on:submit|preventDefault={applyRange}><div class="field"><label for="report-from">Desde</label><input id="report-from" type="date" bind:value={from} required /></div><div class="field"><label for="report-to">Hasta</label><input id="report-to" type="date" bind:value={to} required /></div><button class="button button-secondary" type="submit">Aplicar rango</button></form>
     {#if advanced}<div class="stats-grid" style="margin:1rem 0 0"><article class="vxp-card stat-card"><span class="stat-label">Total del rango</span><strong class="stat-value">{formatMoney(advanced.total_cents)}</strong></article><article class="vxp-card stat-card"><span class="stat-label">Ticket medio</span><strong class="stat-value">{formatMoney(advanced.average_ticket_cents)}</strong></article></div>{/if}
   </section>
 
   <div class="dashboard-grid">
-    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Tendencia</p><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div><p class="field-hint">Los importes se formatean con la moneda y zona horaria configuradas.</p></section>
-    <section class="vxp-card"><div class="section-header"><div><p class="eyebrow">Reposición</p><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state"><span class="state-icon"><Icon name="box" /></span><h3>Todo en orden</h3><p>No hay productos por debajo del umbral configurado.</p></div>{/if}</section>
+    <section class="vxp-card"><div class="section-header"><div><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div></section>
+    <section class="vxp-card"><div class="section-header"><div><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<p>Sin alertas</p>{/if}</section>
   </div>
 
-  {#if advanced?.top_products.length}<section class="vxp-card" style="margin-top:1.25rem"><div class="section-header"><div><p class="eyebrow">Ranking</p><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{product.quantity}</td><td data-label="Total">{formatMoney(product.total_cents)}</td></tr>{/each}</tbody></table></div></section>{/if}
+  {#if advanced?.top_products.length}<section class="vxp-card" style="margin-top:1.25rem"><div class="section-header"><div><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{product.quantity}</td><td data-label="Total">{formatMoney(product.total_cents)}</td></tr>{/each}</tbody></table></div></section>{/if}
 {/if}

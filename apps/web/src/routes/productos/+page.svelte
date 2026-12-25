@@ -142,7 +142,7 @@
 <svelte:head><title>Productos · VXP</title></svelte:head>
 
 <div class="page-header">
-  <div><p class="eyebrow">Catálogo</p><h1>Productos e existencias</h1><p>Gestiona tu catálogo, precios y movimientos de inventario desde un solo lugar.</p></div>
+  <div><h1>Productos</h1></div>
   <div class="page-actions">{#if canEdit}<button class="button button-primary" type="button" on:click={openCreate}><Icon name="plus" size={18} />Nuevo producto</button>{/if}</div>
 </div>
 
@@ -159,18 +159,18 @@
           <td data-label="Precio">{formatMoney(product.price_cents)}</td>
           <td data-label="Existencias"><strong>{availableStock(product)} uds.</strong><small>{product.stock_reserved} reservadas</small></td>
           <td data-label="Estado"><span class="badge {isLowStock(product) ? 'badge-warning' : 'badge-success'}">{isLowStock(product) ? 'Stock bajo' : 'Disponible'}</span></td>
-          {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" on:click={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" on:click={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" on:click={() => requestRemove(product)}><Icon name="trash" size={17} /></button>{/if}</div></td>{/if}
+          {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" on:click={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" on:click={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" on:click={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
         </tr>
       {/each}
     </tbody></table></div>
   {:else}
-    <div class="empty-state"><span class="state-icon"><Icon name="box" /></span><h3>{search ? 'No hay coincidencias' : canEdit ? 'Tu catálogo está listo para empezar' : 'No hay productos activos'}</h3><p>{search ? 'Prueba con otro nombre o SKU.' : canEdit ? 'Crea tu primer producto para controlar precios y existencias.' : 'El catálogo está vacío o no tienes permisos de edición.'}</p>{#if !search && canEdit}<button class="button button-primary" type="button" on:click={openCreate}>Crear producto</button>{/if}</div>
+    <div class="empty-state"><h3>{search ? 'Sin coincidencias' : 'Sin productos'}</h3>{#if !search && canEdit}<button class="button button-primary" type="button" on:click={openCreate}>Crear producto</button>{/if}</div>
   {/if}
 </section>
 
 {#if showForm}
   <Modal labelledBy="product-form-title" on:close={closeForm}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">{editing ? 'Editar registro' : 'Nuevo registro'}</p><h2 id="product-form-title">{editing ? editing.name : 'Crear producto'}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeForm}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="product-form-title">{editing ? editing.name : 'Crear producto'}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeForm}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <form on:submit|preventDefault={submitProduct}>
       <div class="form-grid">
@@ -188,7 +188,7 @@
 
 {#if stockProduct}
   <Modal compact labelledBy="stock-title" on:close={closeStock}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">Movimiento de inventario</p><h2 id="stock-title">Ajustar {stockProduct.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeStock}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="stock-title">Ajustar {stockProduct.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeStock}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <form on:submit|preventDefault={submitStock}>
       <p class="small">Existencias actuales: <strong>{stockProduct.stock_on_hand}</strong>. Usa un número negativo para salidas o positivo para entradas.</p>
@@ -200,7 +200,7 @@
 
 {#if productToRemove}
   <Modal compact labelledBy="remove-title" describedBy="remove-description" on:close={closeRemove}>
-    <div class="vxp-modal-header"><div><p class="eyebrow">Cambiar estado del catálogo</p><h2 id="remove-title">Desactivar {productToRemove.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={removing} on:click={closeRemove}><Icon name="close" /></button></div>
+    <div class="vxp-modal-header"><div><h2 id="remove-title">Desactivar {productToRemove.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={removing} on:click={closeRemove}><Icon name="close" /></button></div>
     <p id="remove-description" class="small">El producto dejará de estar disponible para nuevas ventas. Las ventas históricas se conservarán.</p>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={removing} on:click={closeRemove}>Cancelar</button><button class="button button-danger" type="button" disabled={removing} on:click={remove}>{removing ? 'Desactivando…' : 'Desactivar producto'}</button></div>

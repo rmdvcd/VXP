@@ -15,7 +15,7 @@ test('critical product and sale flow', async ({ page }) => {
     await loginButton.click();
   }
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: /tu negocio está al día/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Panel', exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Productos', exact: true }).click();
   await page.getByRole('button', { name: 'Nuevo producto' }).click();
@@ -37,7 +37,7 @@ test('critical product and sale flow', async ({ page }) => {
   await expect(page.getByText('Venta registrada y existencias actualizadas.')).toBeVisible();
 
   await page.getByRole('link', { name: 'Reportes', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Reportes del negocio' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reportes', exact: true })).toBeVisible();
 
   for (const [label, filename] of [
     ['Productos CSV', 'vxp-productos.csv'],
