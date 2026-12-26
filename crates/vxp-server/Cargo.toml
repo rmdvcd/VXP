@@ -13,7 +13,7 @@ tls = ["axum-server/tls-rustls"]
 [dependencies]
 vxp-core = { path = "../vxp-core" }
 axum = "0.8"
-axum-server = { version = "0.7", optional = true }
+axum-server = { version = "0.9", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["trace", "cors", "timeout"] }
 serde.workspace = true
