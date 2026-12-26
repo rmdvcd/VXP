@@ -27,7 +27,7 @@
     "@types/node": "^22.10.0",
     "@vitest/coverage-v8": "5.1.2",
     "autoprefixer": "^10.4.20",
-    "daisyui": "^4.12.24",
+    "daisyui": "^5.8.3",
     "jsdom": "31.3.0",
     "postcss": "^8.4.49",
     "svelte": "5.63.0",
