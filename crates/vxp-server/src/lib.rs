@@ -13,11 +13,11 @@ use std::{
     time::Duration,
 };
 
+use auth::AuthRateLimiter;
 use axum::{
     http::{header, HeaderValue, Method},
     Router,
 };
-use auth::AuthRateLimiter;
 use db::Database;
 use error::{AppError, AppResult};
 use tower_http::{cors::CorsLayer, timeout::TimeoutLayer};
@@ -101,7 +101,7 @@ pub fn with_common_layers(router: Router) -> Router {
     security::with_security_headers(
         router
             .layer(cors_layer())
-            .layer(TimeoutLayer::new(Duration::from_secs(timeout_seconds))),
+            .layer(TimeoutLayer::with_status_code(axum::http::StatusCode::INTERNAL_SERVER_ERROR, Duration::from_secs(timeout_seconds))),
     )
 }
 

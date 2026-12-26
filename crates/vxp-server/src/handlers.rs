@@ -98,7 +98,9 @@ impl PaginationQuery {
     }
 
     fn limit(&self) -> usize {
-        self.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
+        self.limit
+            .unwrap_or(DEFAULT_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE)
     }
 
     fn offset(&self) -> usize {
@@ -124,7 +126,11 @@ fn paginate<T>(items: Vec<T>, query: &PaginationQuery) -> Page<T> {
     }
     let page = page_from_parts(Vec::new(), total, query);
     Page {
-        items: items.into_iter().skip(page.offset).take(page.limit).collect(),
+        items: items
+            .into_iter()
+            .skip(page.offset)
+            .take(page.limit)
+            .collect(),
         ..page
     }
 }
@@ -146,11 +152,13 @@ fn pagination_response<T: Serialize>(page: Page<T>) -> AppResult<Response> {
     if requested {
         headers.insert(
             HeaderName::from_static("x-limit"),
-            HeaderValue::from_str(&limit.to_string()).unwrap_or_else(|_| HeaderValue::from_static("50")),
+            HeaderValue::from_str(&limit.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("50")),
         );
         headers.insert(
             HeaderName::from_static("x-offset"),
-            HeaderValue::from_str(&offset.to_string()).unwrap_or_else(|_| HeaderValue::from_static("0")),
+            HeaderValue::from_str(&offset.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
         );
     }
     Ok(response)
@@ -467,13 +475,9 @@ async fn login(
         return Err(AppError::Unauthorized);
     };
     if !user.active || !valid {
-        if let Some(retry_after) = register_auth_failure(
-            &state,
-            &key,
-            &user.id,
-            &normalized,
-            "login",
-        )? {
+        if let Some(retry_after) =
+            register_auth_failure(&state, &key, &user.id, &normalized, "login")?
+        {
             return Err(AppError::TooManyRequests { retry_after });
         }
         return Err(AppError::Unauthorized);
@@ -522,7 +526,8 @@ async fn list_products(
         .map(str::trim)
         .filter(|value| !value.is_empty());
     if query.pagination.requested() && search.is_none() {
-        let (products, total) = db.list_products_page(query.pagination.limit(), query.pagination.offset())?;
+        let (products, total) =
+            db.list_products_page(query.pagination.limit(), query.pagination.offset())?;
         return pagination_response(page_from_parts(products, total, &query.pagination));
     }
     let mut products = db.list_products()?;
@@ -812,10 +817,7 @@ async fn update_user(
     };
     let password_hash = if let Some(password) = request.password.clone() {
         validate_password(&password)?;
-        Some(
-            offload_blocking(move || hash_password(&password))
-                .await?,
-        )
+        Some(offload_blocking(move || hash_password(&password)).await?)
     } else {
         None
     };

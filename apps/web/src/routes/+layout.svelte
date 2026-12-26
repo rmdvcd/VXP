@@ -20,7 +20,7 @@
   let allowed = $derived(canAccessPath(page.url.pathname, $user?.role));
   $effect(() => {
     if (mounted && $sessionReady && !isStandalone && !$user) {
-      void goto('/acceso', { replace: true });
+      void goto('/acceso', { replaceState: true });
     }
   });
 

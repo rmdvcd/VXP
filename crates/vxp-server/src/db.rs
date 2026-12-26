@@ -521,27 +521,32 @@ impl Database {
     }
 
     pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT id, username, password_hash, role, active FROM users ORDER BY username")?;
+        let mut statement = self.conn.prepare(
+            "SELECT id, username, password_hash, role, active FROM users ORDER BY username",
+        )?;
         let users = statement
             .query_map([], user_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(users)
     }
 
-    pub fn list_users_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<UserRecord>, usize)> {
-        let total = self.conn.query_row(
-            "SELECT COUNT(*) FROM users",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
+    pub fn list_users_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<UserRecord>, usize)> {
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))?;
         let mut statement = self.conn.prepare(
             "SELECT id, username, password_hash, role, active FROM users
              ORDER BY username LIMIT ?1 OFFSET ?2",
         )?;
         let users = statement
-            .query_map(params![page_bound(limit), page_bound(offset)], user_from_row)?
+            .query_map(
+                params![page_bound(limit), page_bound(offset)],
+                user_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((users, page_total(total)))
     }
@@ -570,7 +575,10 @@ impl Database {
         }
         let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         let new_role = role.unwrap_or(&target.role).to_owned();
-        if !matches!(new_role.as_str(), "admin" | "manager" | "operator" | "reader") {
+        if !matches!(
+            new_role.as_str(),
+            "admin" | "manager" | "operator" | "reader"
+        ) {
             return Err(AppError::Validation("Rol no válido".into()));
         }
         let new_active = active.unwrap_or(target.active);
@@ -615,19 +623,26 @@ impl Database {
         list_products_conn(&self.conn)
     }
 
-    pub fn list_products_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Product>, usize)> {
-        let total = self.conn.query_row(
-            "SELECT COUNT(*) FROM products WHERE active=1",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
+    pub fn list_products_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<Product>, usize)> {
+        let total =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM products WHERE active=1", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
         let mut statement = self.conn.prepare(
             "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
              low_stock_threshold, active, revision, updated_at FROM products
              WHERE active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
         )?;
         let products = statement
-            .query_map(params![page_bound(limit), page_bound(offset)], product_from_row)?
+            .query_map(
+                params![page_bound(limit), page_bound(offset)],
+                product_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((products, page_total(total)))
     }
@@ -1119,20 +1134,19 @@ impl Database {
     }
 
     pub fn list_sales_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Sale>, usize)> {
-        let total = self.conn.query_row(
-            "SELECT COUNT(*) FROM sales",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM sales", [], |row| row.get::<_, i64>(0))?;
         let ids = {
-            let mut statement = self.conn.prepare(
-                "SELECT id FROM sales ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
-            )?;
-            statement
+            let mut statement = self
+                .conn
+                .prepare("SELECT id FROM sales ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")?;
+            let x = statement
                 .query_map(params![page_bound(limit), page_bound(offset)], |row| {
                     row.get::<_, String>(0)
                 })?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            x
         };
         let sales = ids
             .iter()
@@ -1440,9 +1454,11 @@ mod tests {
         db.initialize().unwrap();
         assert_eq!(
             db.conn()
-                .query_row("SELECT name FROM products WHERE id='legacy-product'", [], |row| {
-                    row.get::<_, String>(0)
-                })
+                .query_row(
+                    "SELECT name FROM products WHERE id='legacy-product'",
+                    [],
+                    |row| { row.get::<_, String>(0) }
+                )
                 .unwrap(),
             "Producto heredado"
         );
@@ -1472,16 +1488,27 @@ mod tests {
         assert!(!deactivated.active);
         assert_eq!(
             db.conn()
-                .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get::<_, i64>(0))
+                .query_row("SELECT COUNT(*) FROM sessions", [], |row| row
+                    .get::<_, i64>(0))
                 .unwrap(),
             0
         );
         assert!(db
-            .update_user(&first.id, &second.id, None, Some(true), Some("new-hash".into()))
+            .update_user(
+                &first.id,
+                &second.id,
+                None,
+                Some(true),
+                Some("new-hash".into())
+            )
             .is_ok());
         assert!(db
             .conn()
-            .query_row("SELECT 1 FROM sessions WHERE token_hash=?1", params![crate::auth::hash_token(&token)], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM sessions WHERE token_hash=?1",
+                params![crate::auth::hash_token(&token)],
+                |_| Ok(())
+            )
             .is_err());
 
         // Con otro administrador activo se permite la auto-degradación de rol.

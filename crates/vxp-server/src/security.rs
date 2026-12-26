@@ -116,14 +116,13 @@ async fn security_headers(request: Request, next: Next) -> Response {
     let bytes = match to_bytes(body, MAX_HTML_BYTES).await {
         Ok(bytes) => bytes,
         Err(_) => {
-            let mut response = AppError::Internal("No se pudo leer la respuesta HTML".into())
-                .into_response();
+            let mut response =
+                AppError::Internal("No se pudo leer la respuesta HTML".into()).into_response();
             add_security_headers(&mut response, BASE_CSP);
             return response;
         }
     };
-    let csp = html_csp(&String::from_utf8_lossy(&bytes))
-        .unwrap_or_else(|| BASE_CSP.to_owned());
+    let csp = html_csp(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|| BASE_CSP.to_owned());
     let mut response = Response::from_parts(parts, Body::from(bytes));
     add_security_headers(&mut response, &csp);
     response
@@ -166,17 +165,15 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(api.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+        assert_eq!(
+            api.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
         assert_eq!(api.headers().get(X_FRAME_OPTIONS).unwrap(), "DENY");
         assert!(api.headers().contains_key(CONTENT_SECURITY_POLICY));
 
         let html = app
-            .oneshot(
-                Request::builder()
-                    .uri("/")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
         let csp = html

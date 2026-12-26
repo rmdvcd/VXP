@@ -290,11 +290,10 @@ impl Database {
     ) -> AppResult<(Vec<Contact>, usize)> {
         let table = kind.table();
         let total = if include_inactive {
-            self.conn().query_row(
-                &format!("SELECT COUNT(*) FROM {table}"),
-                [],
-                |row| row.get::<_, i64>(0),
-            )?
+            self.conn()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })?
         } else {
             self.conn().query_row(
                 &format!("SELECT COUNT(*) FROM {table} WHERE active=1"),
@@ -315,7 +314,10 @@ impl Database {
         };
         let mut statement = self.conn().prepare(&sql)?;
         let contacts = statement
-            .query_map(params![page_bound(limit), page_bound(offset)], contact_from_row)?
+            .query_map(
+                params![page_bound(limit), page_bound(offset)],
+                contact_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((contacts, page_total(total)))
     }
@@ -523,20 +525,21 @@ impl Database {
         limit: usize,
         offset: usize,
     ) -> AppResult<(Vec<PurchaseOrder>, usize)> {
-        let total = self.conn().query_row(
-            "SELECT COUNT(*) FROM purchase_orders",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
+        let total = self
+            .conn()
+            .query_row("SELECT COUNT(*) FROM purchase_orders", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
         let ids = {
             let mut statement = self.conn().prepare(
                 "SELECT id FROM purchase_orders ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
             )?;
-            statement
+            let x = statement
                 .query_map(params![page_bound(limit), page_bound(offset)], |row| {
                     row.get::<_, String>(0)
                 })?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            x
         };
         let orders = ids
             .iter()

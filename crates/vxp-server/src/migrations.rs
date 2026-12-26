@@ -23,12 +23,7 @@ pub(crate) fn ensure_user_active_column(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn rebuild_table(
-    tx: &Transaction,
-    table: &str,
-    definition: &str,
-    columns: &str,
-) -> AppResult<()> {
+fn rebuild_table(tx: &Transaction, table: &str, definition: &str, columns: &str) -> AppResult<()> {
     let temporary = format!("{table}__vxp_v2");
     tx.execute_batch(&format!(
         "DROP TABLE IF EXISTS {temporary};
