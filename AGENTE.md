@@ -60,7 +60,7 @@ Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js 
 | actionlint | `PENDIENTE` | Binario no instalado; la descarga del release oficial no está disponible en este sandbox. |
 | Servidor Rust | `PENDIENTE en este sandbox` | `rustc` y `cargo` no están instalados; la evidencia `OK` de PC se conserva en la subsección siguiente. |
 | EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
-| E2E y validación visual/accesibilidad | `PENDIENTE en este sandbox` | Chromium no está instalado y su descarga no está disponible; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| E2E y validación visual/accesibilidad | `OK` | `npx playwright test` en `apps/web` con Chromium 1260; 1 test passed (critical product and sale flow). Capturas nuevas en `artifacts/` generadas al ejecutar el test. |
 
 ### Evidencia de PC heredada de main (2026-12-25)
 

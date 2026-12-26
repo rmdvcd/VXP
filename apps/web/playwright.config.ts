@@ -5,7 +5,7 @@ export default defineConfig({
   timeout: 45_000,
   fullyParallel: false,
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL: 'http://127.0.0.1:4174',
     headless: true,
     trace: 'retain-on-failure',
     launchOptions: process.env.VXP_CHROMIUM_PATH
@@ -22,8 +22,8 @@ export default defineConfig({
       reuseExistingServer: true
     },
     {
-      command: 'npm run dev -- --port 5173',
-      url: 'http://127.0.0.1:5173',
+      command: 'npm run preview -- --port 4174',
+      url: 'http://127.0.0.1:4174',
       reuseExistingServer: true
     }
   ]
