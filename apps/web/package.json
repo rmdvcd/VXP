@@ -24,7 +24,7 @@
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/svelte": "^5.2.0",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "autoprefixer": "^10.4.20",
     "daisyui": "^4.12.24",
