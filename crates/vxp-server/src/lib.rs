@@ -98,11 +98,12 @@ pub fn with_common_layers(router: Router) -> Router {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(120)
         .clamp(5, 3_600);
-    security::with_security_headers(
-        router
-            .layer(cors_layer())
-            .layer(TimeoutLayer::with_status_code(axum::http::StatusCode::INTERNAL_SERVER_ERROR, Duration::from_secs(timeout_seconds))),
-    )
+    security::with_security_headers(router.layer(cors_layer()).layer(
+        TimeoutLayer::with_status_code(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Duration::from_secs(timeout_seconds),
+        ),
+    ))
 }
 
 /// Router HTTP para la API y, con `static-web`, la PWA compilada de SvelteKit.

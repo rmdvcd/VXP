@@ -251,8 +251,8 @@ struct RevisionQuery {
 struct ContactQuery {
     #[serde(default)]
     include_inactive: bool,
-    #[serde(flatten)]
-    pagination: PaginationQuery,
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,8 +264,8 @@ struct AdvancedReportQuery {
 #[derive(Debug, Deserialize)]
 struct ProductQuery {
     search: Option<String>,
-    #[serde(flatten)]
-    pagination: PaginationQuery,
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -525,10 +525,13 @@ async fn list_products(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    if query.pagination.requested() && search.is_none() {
-        let (products, total) =
-            db.list_products_page(query.pagination.limit(), query.pagination.offset())?;
-        return pagination_response(page_from_parts(products, total, &query.pagination));
+    let pagination = PaginationQuery {
+        limit: query.limit,
+        offset: query.offset,
+    };
+    if pagination.requested() && search.is_none() {
+        let (products, total) = db.list_products_page(pagination.limit(), pagination.offset())?;
+        return pagination_response(page_from_parts(products, total, &pagination));
     }
     let mut products = db.list_products()?;
     if let Some(search) = search {
@@ -545,7 +548,7 @@ async fn list_products(
         });
     }
     // La búsqueda Unicode se filtra como antes; solo después se aplica la página.
-    pagination_response(paginate(products, &query.pagination))
+    pagination_response(paginate(products, &pagination))
 }
 
 async fn get_product(
@@ -842,18 +845,22 @@ async fn list_contacts_impl(
 ) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    if query.pagination.requested() {
+    let pagination = PaginationQuery {
+        limit: query.limit,
+        offset: query.offset,
+    };
+    if pagination.requested() {
         let (contacts, total) = db.list_contacts_page(
             kind,
             query.include_inactive,
-            query.pagination.limit(),
-            query.pagination.offset(),
+            pagination.limit(),
+            pagination.offset(),
         )?;
-        return pagination_response(page_from_parts(contacts, total, &query.pagination));
+        return pagination_response(page_from_parts(contacts, total, &pagination));
     }
     pagination_response(paginate(
         db.list_contacts(kind, query.include_inactive)?,
-        &query.pagination,
+        &pagination,
     ))
 }
 
