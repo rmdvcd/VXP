@@ -1,31 +1,37 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createContact, deleteContact, listContacts, updateContact, type ContactKind } from '$lib/api';
-  import { canManageCatalog } from '$lib/authz';
-  import { errorMessage, formatDate } from '$lib/format';
-  import { user } from '$lib/session';
-  import type { Contact, ContactInput } from '$lib/types';
+  import { createContact, deleteContact, listContacts, updateContact, type ContactKind } from '#lib/api.ts';
+  import { canManageCatalog } from '#lib/authz.ts';
+  import { errorMessage, formatDate } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Contact, ContactInput } from '#lib/types.ts';
   import Feedback from './Feedback.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import PageHeader from './PageHeader.svelte';
   import PageState from './PageState.svelte';
 
-  export let kind: ContactKind;
-  let contacts: Contact[] = [];
-  let loading = true;
-  let error = '';
-  let success = '';
-  let includeInactive = false;
-  let showForm = false;
-  let editing: Contact | null = null;
-  let saving = false;
-  let form: ContactInput = emptyForm();
+  interface Props {
+    kind: ContactKind;
+  }
 
-  $: title = kind === 'customers' ? 'Clientes' : 'Proveedores';
-  $: singular = kind === 'customers' ? 'cliente' : 'proveedor';
-  $: canWrite = canManageCatalog($user?.role);
+  let { kind }: Props = $props();
+  let contacts: Contact[] = $state([]);
+  let loading = $state(true);
+  let error = $state('');
+  let success = $state('');
+  let includeInactive = $state(false);
+  let showForm = $state(false);
+  let editing: Contact | null = $state(null);
+  let saving = $state(false);
+  let form: ContactInput = $state(emptyForm());
+
+  let title = $derived(kind === 'customers' ? 'Clientes' : 'Proveedores');
+  let singular = $derived(kind === 'customers' ? 'cliente' : 'proveedor');
+  let canWrite = $derived(canManageCatalog($user?.role));
 
   function emptyForm(): ContactInput {
     return { name: '', email: '', phone: '' };
@@ -91,16 +97,16 @@
 <svelte:head><title>{title} · VXP</title></svelte:head>
 
 <PageHeader {title}>
-  {#if canWrite}<button class="button button-primary" type="button" on:click={openCreate}><Icon name="plus" size={18} />Nuevo {singular}</button>{/if}
+  {#if canWrite}<button class="button button-primary" type="button" onclick={openCreate}><Icon name="plus" size={18} />Nuevo {singular}</button>{/if}
 </PageHeader>
 
 <Feedback {error} {success} />
 <div class="section-header">
-  <label class="row small"><input type="checkbox" bind:checked={includeInactive} on:change={load} />Incluir archivados</label>
+  <label class="row small"><input type="checkbox" bind:checked={includeInactive} onchange={load} />Incluir archivados</label>
   <span class="badge badge-primary">{contacts.length} registros</span>
 </div>
 
-<PageState {loading} {error} empty={contacts.length === 0} title={`Sin ${kind === 'customers' ? 'clientes' : 'proveedores'}`} on:retry={load}>
+<PageState {loading} {error} empty={contacts.length === 0} title={`Sin ${kind === 'customers' ? 'clientes' : 'proveedores'}`} onRetry={load}>
   <section class="vxp-card">
     <div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Contacto</th><th>Actualizado</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead>
@@ -108,23 +114,23 @@
         <td data-label="Nombre"><strong>{contact.name}</strong><small>{contact.active ? 'Activo' : 'Archivado'}</small></td>
         <td data-label="Contacto">{contact.email || '—'}<small>{contact.phone || ''}</small></td>
         <td data-label="Actualizado">{formatDate(contact.updated_at)}</td>
-        {#if canWrite}<td data-label="Acciones"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} on:click={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} on:click={() => remove(contact)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
+        {#if canWrite}<td data-label="Acciones"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} onclick={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} onclick={() => remove(contact)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
       </tr>{/each}</tbody>
     </table></div>
   </section>
 </PageState>
 
 {#if showForm}
-  <Modal labelledBy="contact-form-title" on:close={() => (showForm = false)}>
-    <div class="vxp-modal-header"><div><h2 id="contact-form-title">{editing ? editing.name : `Nuevo ${singular}`}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
+  <Modal labelledBy="contact-form-title" onClose={() => (showForm = false)}>
+    <div class="vxp-modal-header"><div><h2 id="contact-form-title">{editing ? editing.name : `Nuevo ${singular}`}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" onclick={() => (showForm = false)}><Icon name="close" /></button></div>
     <Feedback {error} />
-    <form on:submit|preventDefault={submit}>
+    <form onsubmit={preventDefault(submit)}>
       <div class="form-grid">
         <div class="field field-full"><label for="contact-name">Nombre</label><input id="contact-name" bind:value={form.name} required /></div>
         <div class="field"><label for="contact-email">Correo</label><input id="contact-email" type="email" bind:value={form.email} /></div>
         <div class="field"><label for="contact-phone">Teléfono</label><input id="contact-phone" type="tel" bind:value={form.phone} /></div>
       </div>
-      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" on:click={() => (showForm = false)}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button></div>
+      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" onclick={() => (showForm = false)}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button></div>
     </form>
   </Modal>
 {/if}

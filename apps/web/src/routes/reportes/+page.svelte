@@ -1,28 +1,26 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { downloadCsv, downloadJson, getAdvancedReport, getLowStock, getSummary, listSales } from '$lib/api';
-  import { availableStock, errorMessage, formatDate, formatDay, formatMoney } from '$lib/format';
-  import { isSaleCancelled } from '$lib/offline';
-  import type { AdvancedReport, Product, Sale, Summary } from '$lib/types';
-  import Icon from '$lib/components/Icon.svelte';
-  import Feedback from '$lib/components/Feedback.svelte';
-  import PageHeader from '$lib/components/PageHeader.svelte';
+  import { downloadCsv, downloadJson, getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
+  import { availableStock, errorMessage, formatDate, formatDay, formatMoney } from '#lib/format.ts';
+  import { isSaleCancelled } from '#lib/offline.ts';
+  import type { AdvancedReport, Product, Sale, Summary } from '#lib/types.ts';
+  import Icon from '#lib/components/Icon.svelte';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
 
-  let summary: Summary | null = null;
-  let lowStock: Product[] = [];
-  let sales: Sale[] = [];
-  let advanced: AdvancedReport | null = null;
-  let loading = true;
-  let error = '';
-  let exporting = '';
-  let from = isoDay(new Date(Date.now() - 29 * 86_400_000));
-  let to = isoDay(new Date());
+  let summary: Summary | null = $state(null);
+  let lowStock: Product[] = $state([]);
+  let sales: Sale[] = $state([]);
+  let advanced: AdvancedReport | null = $state(null);
+  let loading = $state(true);
+  let error = $state('');
+  let exporting = $state('');
+  let from = $state(isoDay(new Date(Date.now() - 29 * 86_400_000)));
+  let to = $state(isoDay(new Date()));
 
-  $: fallbackDays = lastSevenDays(sales);
-  $: days = advanced?.days.length ? advanced.days.map((day) => ({ label: formatDay(day.day), total: day.total_cents })) : fallbackDays;
-  $: maxRevenue = Math.max(...days.map((day) => day.total), 1);
-  $: chartLabel = days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ');
 
   function isoDay(date: Date): string { return date.toISOString().slice(0, 10); }
 
@@ -73,15 +71,26 @@
     catch (cause) { error = errorMessage(cause); }
     finally { exporting = ''; }
   }
+  function chartDays(report: AdvancedReport | null, fallback: { label: string; total: number }[]): { label: string; total: number }[] {
+    if (report && report.days.length > 0) {
+      return report.days.map((day) => ({ label: formatDay(day.day), total: day.total_cents }));
+    }
+    return fallback;
+  }
+
+  let fallbackDays = $derived(lastSevenDays(sales));
+  let days = $derived(chartDays(advanced, fallbackDays));
+  let maxRevenue = $derived(Math.max(...days.map((day) => day.total), 1));
+  let chartLabel = $derived(days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', '));
 </script>
 
 <svelte:head><title>Reportes · VXP</title></svelte:head>
 
 <PageHeader title="Reportes">
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'csv')}><Icon name="download" size={18} />{exporting === 'products-csv' ? 'Generando…' : 'Productos CSV'}</button>
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('products', 'json')}><Icon name="download" size={18} />{exporting === 'products-json' ? 'Generando…' : 'Productos JSON'}</button>
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'csv')}><Icon name="download" size={18} />{exporting === 'sales-csv' ? 'Generando…' : 'Ventas CSV'}</button>
-  <button class="button button-primary" type="button" disabled={Boolean(exporting)} on:click={() => exportFile('sales', 'json')}><Icon name="download" size={18} />{exporting === 'sales-json' ? 'Generando…' : 'Ventas JSON'}</button>
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('products', 'csv')}><Icon name="download" size={18} />{exporting === 'products-csv' ? 'Generando…' : 'Productos CSV'}</button>
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('products', 'json')}><Icon name="download" size={18} />{exporting === 'products-json' ? 'Generando…' : 'Productos JSON'}</button>
+  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('sales', 'csv')}><Icon name="download" size={18} />{exporting === 'sales-csv' ? 'Generando…' : 'Ventas CSV'}</button>
+  <button class="button button-primary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('sales', 'json')}><Icon name="download" size={18} />{exporting === 'sales-json' ? 'Generando…' : 'Ventas JSON'}</button>
 </PageHeader>
 <Feedback {error} />
 
@@ -94,7 +103,7 @@
   </section>
 
   <section class="vxp-card" style="margin-bottom:1.25rem"><div class="section-header"><div><h2>Rango de ventas</h2></div>{#if advanced}<span class="badge badge-primary">{advanced.sales_count} ventas</span>{/if}</div>
-    <form class="row" on:submit|preventDefault={applyRange}><div class="field"><label for="report-from">Desde</label><input id="report-from" type="date" bind:value={from} required /></div><div class="field"><label for="report-to">Hasta</label><input id="report-to" type="date" bind:value={to} required /></div><button class="button button-secondary" type="submit">Aplicar rango</button></form>
+    <form class="row" onsubmit={preventDefault(applyRange)}><div class="field"><label for="report-from">Desde</label><input id="report-from" type="date" bind:value={from} required /></div><div class="field"><label for="report-to">Hasta</label><input id="report-to" type="date" bind:value={to} required /></div><button class="button button-secondary" type="submit">Aplicar rango</button></form>
     {#if advanced}<div class="stats-grid" style="margin:1rem 0 0"><article class="vxp-card stat-card"><span class="stat-label">Total del rango</span><strong class="stat-value">{formatMoney(advanced.total_cents)}</strong></article><article class="vxp-card stat-card"><span class="stat-label">Ticket medio</span><strong class="stat-value">{formatMoney(advanced.average_ticket_cents)}</strong></article></div>{/if}
   </section>
 

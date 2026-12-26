@@ -1,39 +1,44 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { cancelSale, createSale, getSaleDetail, listContacts, listProducts, listSales, pendingOfflineCount } from '$lib/api';
-  import { canManageCatalog, canManageSales } from '$lib/authz';
-  import { availableStock, errorMessage, formatDate, formatMoney } from '$lib/format';
-  import { user } from '$lib/session';
-  import type { Contact, Product, Sale, SaleDetail, SaleLineInput } from '$lib/types';
-  import Feedback from '$lib/components/Feedback.svelte';
-  import Icon from '$lib/components/Icon.svelte';
-  import Modal from '$lib/components/Modal.svelte';
-  import PageHeader from '$lib/components/PageHeader.svelte';
+  import { cancelSale, createSale, getSaleDetail, listContacts, listProducts, listSalesPage, pendingOfflineCount } from '#lib/api.ts';
+  import { canManageCatalog, canManageSales } from '#lib/authz.ts';
+  import { availableStock, errorMessage, formatDate, formatMoney } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Contact, Product, Sale, SaleDetail, SaleLineInput } from '#lib/types.ts';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import Icon from '#lib/components/Icon.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
 
-  let products: Product[] = [];
-  let customers: Contact[] = [];
-  let sales: Sale[] = [];
-  let lines: SaleLineInput[] = [newLine()];
-  let customerId = '';
-  let paymentMethod = '';
-  let notes = '';
-  let discountCents = 0;
-  let taxCents = 0;
-  let loading = true;
-  let saving = false;
-  let error = '';
-  let success = '';
-  let selected: SaleDetail | null = null;
-  let detailLoading = false;
-  let showCancel = false;
-  let cancelReason = '';
-  let cancelling = false;
+  let products: Product[] = $state([]);
+  let customers: Contact[] = $state([]);
+  let sales: Sale[] = $state([]);
+  let salesTotal: number | null = $state(null);
+  let loadingMoreSales = $state(false);
+  let lines: SaleLineInput[] = $state([newLine()]);
+  let customerId = $state('');
+  let paymentMethod = $state('');
+  let notes = $state('');
+  let discountCents = $state(0);
+  let taxCents = $state(0);
+  let loading = $state(true);
+  let saving = $state(false);
+  let error = $state('');
+  let success = $state('');
+  let selected: SaleDetail | null = $state(null);
+  let detailLoading = $state(false);
+  let showCancel = $state(false);
+  let cancelReason = $state('');
+  let cancelling = $state(false);
 
-  $: canWrite = canManageSales($user?.role);
-  $: canCancel = canManageCatalog($user?.role);
-  $: subtotalCents = lines.reduce((total, line) => total + (Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0), 0);
-  $: totalCents = subtotalCents + (Number(taxCents) || 0) - (Number(discountCents) || 0);
+  let canWrite = $derived(canManageSales($user?.role));
+  let canCancel = $derived(canManageCatalog($user?.role));
+  let subtotalCents = $derived(lines.reduce((total, line) => total + (Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0), 0));
+  let totalCents = $derived(subtotalCents + (Number(taxCents) || 0) - (Number(discountCents) || 0));
+  let hasMoreSales = $derived(salesTotal === null ? sales.length >= 50 : sales.length < salesTotal);
 
   function newLine(): SaleLineInput {
     return { product_id: '', quantity: 1, unit_price_cents: 0 };
@@ -46,11 +51,29 @@
     error = '';
     try {
       const customersRequest = listContacts('customers').catch(() => [] as Contact[]);
-      [products, sales, customers] = await Promise.all([listProducts(), listSales(), customersRequest]);
+      const [productItems, salesPage, customerItems] = await Promise.all([
+        listProducts(), listSalesPage({ limit: 50, offset: 0 }), customersRequest
+      ]);
+      products = productItems;
+      sales = salesPage.items;
+      salesTotal = salesPage.total;
+      customers = customerItems;
     } catch (cause) {
       if (cause instanceof Error && 'status' in cause && cause.status === 401) await goto('/acceso');
       else error = errorMessage(cause);
     } finally { loading = false; }
+  }
+
+  async function loadMoreSales(): Promise<void> {
+    if (loadingMoreSales || !hasMoreSales) return;
+    loadingMoreSales = true;
+    error = '';
+    try {
+      const page = await listSalesPage({ limit: 50, offset: sales.length });
+      sales = [...sales, ...page.items.filter((item) => !sales.some((current) => current.id === item.id))];
+      salesTotal = page.total;
+    } catch (cause) { error = errorMessage(cause); }
+    finally { loadingMoreSales = false; }
   }
 
   function updateLine(index: number, key: 'product_id' | 'quantity' | 'unit_price_cents', event: Event): void {
@@ -166,16 +189,16 @@
 
 <div class="dashboard-grid">
   {#if canWrite}<section class="vxp-card">
-    <div class="section-header"><div><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
-    <form on:submit|preventDefault={submitSale}>
+    <div class="section-header"><div><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" onclick={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
+    <form onsubmit={preventDefault(submitSale)}>
       <div class="vxp-stack" style="gap:1rem">{#each lines as line, index (index)}
         <fieldset style="border:1px solid var(--border);border-radius:.75rem;padding:1rem;margin:0"><legend class="small" style="padding:0 .4rem">Línea {index + 1}</legend>
           <div class="form-grid">
-            <div class="field field-full"><label for={`sale-product-${index}`}>Producto</label><select id={`sale-product-${index}`} value={line.product_id} on:change={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona un producto</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {availableStock(product)} uds. · {formatMoney(product.price_cents)}</option>{/each}</select></div>
-            <div class="field"><label for={`sale-quantity-${index}`}>Cantidad</label><input id={`sale-quantity-${index}`} type="number" min="1" step="1" value={line.quantity} on:input={(event) => updateLine(index, 'quantity', event)} required /></div>
-            <div class="field"><label for={`sale-price-${index}`}>Precio unitario (centavos)</label><input id={`sale-price-${index}`} type="number" min="0" step="1" value={line.unit_price_cents} on:input={(event) => updateLine(index, 'unit_price_cents', event)} required /></div>
+            <div class="field field-full"><label for={`sale-product-${index}`}>Producto</label><select id={`sale-product-${index}`} value={line.product_id} onchange={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona un producto</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {availableStock(product)} uds. · {formatMoney(product.price_cents)}</option>{/each}</select></div>
+            <div class="field"><label for={`sale-quantity-${index}`}>Cantidad</label><input id={`sale-quantity-${index}`} type="number" min="1" step="1" value={line.quantity} oninput={(event) => updateLine(index, 'quantity', event)} required /></div>
+            <div class="field"><label for={`sale-price-${index}`}>Precio unitario (centavos)</label><input id={`sale-price-${index}`} type="number" min="0" step="1" value={line.unit_price_cents} oninput={(event) => updateLine(index, 'unit_price_cents', event)} required /></div>
           </div>
-          <div class="row-between" style="margin-top:.75rem"><span class="small muted">Subtotal: <strong>{formatMoney((Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0))}</strong></span>{#if lines.length > 1}<button class="button button-ghost button-small" type="button" on:click={() => removeLine(index)}>Quitar línea</button>{/if}</div>
+          <div class="row-between" style="margin-top:.75rem"><span class="small muted">Subtotal: <strong>{formatMoney((Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0))}</strong></span>{#if lines.length > 1}<button class="button button-ghost button-small" type="button" onclick={() => removeLine(index)}>Quitar línea</button>{/if}</div>
         </fieldset>
       {/each}</div>
       <div class="form-grid" style="margin-top:1rem">
@@ -192,22 +215,23 @@
   </section>{/if}
 
   <section class="vxp-card">
-    <div class="section-header"><div><h2>Ventas recientes</h2></div><span class="badge badge-primary">{sales.length}</span></div>
+    <div class="section-header"><div><h2>Ventas recientes</h2></div><span class="badge badge-primary">{salesTotal === null ? sales.length : `${sales.length} de ${salesTotal}`}</span></div>
     {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
-      <div class="vxp-stack" style="gap:.75rem">{#each sales.slice(0, 8) as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} on:click={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
+      <div class="vxp-stack" style="gap:.75rem">{#each sales as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} onclick={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
     {:else}<div class="empty-state"><h3>Sin ventas</h3></div>{/if}
+    {#if hasMoreSales && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMoreSales} onclick={loadMoreSales}>{loadingMoreSales ? 'Cargando…' : 'Cargar más ventas'}</button>{/if}
   </section>
 </div>
 
 {#if selected}
-  <Modal labelledBy="sale-detail-title" on:close={closeDetail}>
-    <div class="vxp-modal-header"><div><h2 id="sale-detail-title">Venta {selected.sale.id}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={cancelling} on:click={closeDetail}><Icon name="close" /></button></div>
+  <Modal labelledBy="sale-detail-title" onClose={closeDetail}>
+    <div class="vxp-modal-header"><div><h2 id="sale-detail-title">Venta {selected.sale.id}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={cancelling} onclick={closeDetail}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     {#if showCancel}
       <p class="small">Se restaurarán las existencias.</p>
-      <form on:submit|preventDefault={cancelSelected}>
+      <form onsubmit={preventDefault(cancelSelected)}>
         <div class="field"><label for="cancel-reason">Motivo de la cancelación</label><textarea id="cancel-reason" bind:value={cancelReason} required maxlength="500" placeholder="Explica el motivo"></textarea></div>
-        <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={cancelling} on:click={() => (showCancel = false)}>Volver</button><button class="button button-danger" type="submit" disabled={cancelling || !cancelReason.trim()}>{cancelling ? 'Cancelando…' : 'Confirmar cancelación'}</button></div>
+        <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={cancelling} onclick={() => (showCancel = false)}>Volver</button><button class="button button-danger" type="submit" disabled={cancelling || !cancelReason.trim()}>{cancelling ? 'Cancelando…' : 'Confirmar cancelación'}</button></div>
       </form>
     {:else}
       <p><span class="badge {selected.metadata.status === 'cancelled' ? 'badge-danger' : 'badge-success'}">{selected.metadata.status === 'cancelled' ? 'Cancelada' : 'Completada'}</span></p>
@@ -216,7 +240,7 @@
       {#if selected.metadata.payment_method}<p class="small">Pago: {selected.metadata.payment_method}</p>{/if}
       {#if selected.metadata.notes}<p class="small">Notas: {selected.metadata.notes}</p>{/if}
       {#if selected.metadata.cancellation_reason}<p class="form-error">Motivo: {selected.metadata.cancellation_reason}</p>{/if}
-      <div class="vxp-modal-actions">{#if canCancel && selected.metadata.status !== 'cancelled'}<button class="button button-danger" type="button" on:click={requestCancel}>Cancelar venta</button>{/if}<button class="button button-secondary" type="button" on:click={closeDetail}>Cerrar</button></div>
+      <div class="vxp-modal-actions">{#if canCancel && selected.metadata.status !== 'cancelled'}<button class="button button-danger" type="button" onclick={requestCancel}>Cancelar venta</button>{/if}<button class="button button-secondary" type="button" onclick={closeDetail}>Cerrar</button></div>
     {/if}
   </Modal>
 {/if}

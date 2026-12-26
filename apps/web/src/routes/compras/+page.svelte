@@ -1,31 +1,33 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createPurchaseOrder, listContacts, listProducts, listPurchaseOrders, receivePurchaseOrder } from '$lib/api';
-  import { canManageCatalog } from '$lib/authz';
-  import { errorMessage, formatDate, formatMoney } from '$lib/format';
-  import { user } from '$lib/session';
-  import type { Contact, Product, PurchaseOrder, PurchaseOrderLineInput } from '$lib/types';
-  import Feedback from '$lib/components/Feedback.svelte';
-  import Icon from '$lib/components/Icon.svelte';
-  import Modal from '$lib/components/Modal.svelte';
-  import PageHeader from '$lib/components/PageHeader.svelte';
-  import PageState from '$lib/components/PageState.svelte';
+  import { createPurchaseOrder, listContacts, listProducts, listPurchaseOrders, receivePurchaseOrder } from '#lib/api.ts';
+  import { canManageCatalog } from '#lib/authz.ts';
+  import { errorMessage, formatDate, formatMoney } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Contact, Product, PurchaseOrder, PurchaseOrderLineInput } from '#lib/types.ts';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import Icon from '#lib/components/Icon.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
+  import PageState from '#lib/components/PageState.svelte';
 
-  let orders: PurchaseOrder[] = [];
-  let suppliers: Contact[] = [];
-  let products: Product[] = [];
-  let loading = true;
-  let saving = false;
-  let error = '';
-  let success = '';
-  let showForm = false;
-  let supplierId = '';
-  let notes = '';
-  let lines: PurchaseOrderLineInput[] = [newLine()];
+  let orders: PurchaseOrder[] = $state([]);
+  let suppliers: Contact[] = $state([]);
+  let products: Product[] = $state([]);
+  let loading = $state(true);
+  let saving = $state(false);
+  let error = $state('');
+  let success = $state('');
+  let showForm = $state(false);
+  let supplierId = $state('');
+  let notes = $state('');
+  let lines: PurchaseOrderLineInput[] = $state([newLine()]);
 
-  $: canWrite = canManageCatalog($user?.role);
-  $: total = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0), 0);
+  let canWrite = $derived(canManageCatalog($user?.role));
+  let total = $derived(lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0), 0));
 
   function newLine(): PurchaseOrderLineInput {
     return { product_id: '', quantity: 1, unit_price_cents: 0 };
@@ -100,25 +102,25 @@
 <svelte:head><title>Compras · VXP</title></svelte:head>
 
 <PageHeader title="Compras">
-  {#if canWrite}<button class="button button-primary" type="button" on:click={openCreate} disabled={!suppliers.length}><Icon name="plus" size={18} />Nueva orden</button>{/if}
+  {#if canWrite}<button class="button button-primary" type="button" onclick={openCreate} disabled={!suppliers.length}><Icon name="plus" size={18} />Nueva orden</button>{/if}
 </PageHeader>
 <Feedback {error} {success} />
 
-<PageState {loading} {error} empty={orders.length === 0} title="Sin órdenes" on:retry={load}>
+<PageState {loading} {error} empty={orders.length === 0} title="Sin órdenes" onRetry={load}>
   <div class="vxp-stack">{#each orders as order (order.id)}
     <article class="vxp-card">
       <div class="row-between"><div><h2>{supplierName(order.supplier_id)}</h2><p class="small">Creada {formatDate(order.created_at)}</p></div><strong>{formatMoney(order.total_cents)}</strong></div>
       <p class="small muted">{order.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p>
-      {#if canWrite && order.status === 'pending'}<button class="button button-secondary button-small" type="button" on:click={() => receive(order)}>Registrar recepción</button>{/if}
+      {#if canWrite && order.status === 'pending'}<button class="button button-secondary button-small" type="button" onclick={() => receive(order)}>Registrar recepción</button>{/if}
     </article>
   {/each}</div>
 </PageState>
 
 {#if showForm}
-  <Modal labelledBy="purchase-title" on:close={() => (showForm = false)}>
-    <div class="vxp-modal-header"><div><h2 id="purchase-title">Compra a proveedor</h2></div><button class="icon-button" type="button" aria-label="Cerrar" on:click={() => (showForm = false)}><Icon name="close" /></button></div>
+  <Modal labelledBy="purchase-title" onClose={() => (showForm = false)}>
+    <div class="vxp-modal-header"><div><h2 id="purchase-title">Compra a proveedor</h2></div><button class="icon-button" type="button" aria-label="Cerrar" onclick={() => (showForm = false)}><Icon name="close" /></button></div>
     <Feedback {error} />
-    <form on:submit|preventDefault={submit}>
+    <form onsubmit={preventDefault(submit)}>
       <div class="form-grid">
         <div class="field field-full"><label for="purchase-supplier">Proveedor</label><select id="purchase-supplier" bind:value={supplierId} required><option value="">Selecciona un proveedor</option>{#each suppliers as supplier (supplier.id)}<option value={supplier.id}>{supplier.name}</option>{/each}</select></div>
         <div class="field field-full"><label for="purchase-notes">Notas</label><textarea id="purchase-notes" bind:value={notes}></textarea></div>
@@ -126,16 +128,16 @@
       <div class="vxp-stack" style="margin-top:1rem">{#each lines as line, index (index)}
         <fieldset style="border:1px solid var(--border);border-radius:.75rem;padding:1rem;margin:0"><legend class="small">Línea {index + 1}</legend>
           <div class="form-grid">
-            <div class="field field-full"><label for={`purchase-product-${index}`}>Producto</label><select id={`purchase-product-${index}`} value={line.product_id} on:change={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name}</option>{/each}</select></div>
-            <div class="field"><label for={`purchase-quantity-${index}`}>Cantidad</label><input id={`purchase-quantity-${index}`} type="number" min="1" step="1" value={line.quantity} on:input={(event) => updateLine(index, 'quantity', event)} required /></div>
-            <div class="field"><label for={`purchase-price-${index}`}>Precio unitario (centavos)</label><input id={`purchase-price-${index}`} type="number" min="0" step="1" value={line.unit_price_cents} on:input={(event) => updateLine(index, 'unit_price_cents', event)} required /></div>
+            <div class="field field-full"><label for={`purchase-product-${index}`}>Producto</label><select id={`purchase-product-${index}`} value={line.product_id} onchange={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name}</option>{/each}</select></div>
+            <div class="field"><label for={`purchase-quantity-${index}`}>Cantidad</label><input id={`purchase-quantity-${index}`} type="number" min="1" step="1" value={line.quantity} oninput={(event) => updateLine(index, 'quantity', event)} required /></div>
+            <div class="field"><label for={`purchase-price-${index}`}>Precio unitario (centavos)</label><input id={`purchase-price-${index}`} type="number" min="0" step="1" value={line.unit_price_cents} oninput={(event) => updateLine(index, 'unit_price_cents', event)} required /></div>
           </div>
-          {#if lines.length > 1}<button class="button button-ghost button-small" type="button" on:click={() => removeLine(index)}>Quitar línea</button>{/if}
+          {#if lines.length > 1}<button class="button button-ghost button-small" type="button" onclick={() => removeLine(index)}>Quitar línea</button>{/if}
         </fieldset>
       {/each}</div>
-      <button class="button button-secondary button-small" type="button" on:click={addLine}><Icon name="plus" size={16} />Añadir línea</button>
+      <button class="button button-secondary button-small" type="button" onclick={addLine}><Icon name="plus" size={16} />Añadir línea</button>
       <div class="row-between" style="margin:1rem 0"><span>Total</span><strong>{formatMoney(total)}</strong></div>
-      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" on:click={() => (showForm = false)}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Creando…' : 'Crear orden'}</button></div>
+      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" onclick={() => (showForm = false)}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Creando…' : 'Crear orden'}</button></div>
     </form>
   </Modal>
 {/if}

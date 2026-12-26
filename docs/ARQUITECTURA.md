@@ -82,7 +82,17 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 | Bearer | Sesión de usuario | Obligatorio para la API comercial. |
 | Contraseña | Al menos 12 caracteres al crearla | Se almacena como hash Argon2id. |
 
-`/api/users` exige un usuario `admin`. `primary`/`secondary` describe la función de conexión del EXE, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
+`/api/users` y `PUT /api/users/{id}` exigen un usuario `admin`. La actualización admite rol, `active` y contraseña opcional; no permite desactivar la cuenta propia ni dejar cero administradores activos. Al desactivar un usuario o cambiar su contraseña se cierran sus sesiones. `primary`/`secondary` describe la función de conexión del EXE, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
+
+### Límites de autenticación
+
+El limitador de `login` y `setup` es **en memoria y por proceso**; no persiste bloqueos entre reinicios ni confía en `X-Forwarded-For`. La clave es el nombre de usuario normalizado. De forma predeterminada permite 5 fallos, bloquea durante 300 segundos con backoff exponencial (máximo 1 hora) y reinicia el estado tras 24 horas sin actividad; `VXP_AUTH_MAX_ATTEMPTS` y `VXP_AUTH_BLOCK_SECONDS` permiten ajustarlo. Las respuestas de bloqueo incluyen `Retry-After`; los fallos y el bloqueo que alcanzan se registran en `audit_events` sin guardar credenciales.
+
+Los cuerpos de autenticación están limitados a 4096 bytes. El nombre admite 1–64 caracteres y la contraseña como máximo 128; al crear o restablecerla se exige un mínimo de 12. Para usuarios inexistentes se ejecuta un hash Argon2id dummy válido antes de responder `401`, con el mismo mensaje que una contraseña incorrecta.
+
+### Paginación compatible
+
+Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de compra aceptan `limit` y `offset` opcionales. Sin parámetros devuelven el array completo por compatibilidad; al solicitar una página, el límite predeterminado es 50 y el máximo 100. La respuesta sigue siendo un array y las cabeceras `X-Total-Count`, `X-Limit` y `X-Offset` exposure el total y la página efectiva. La PWA usa «cargar más» y no recorta listas sin aviso; las páginas parciales offline se guardan por separado de las colecciones completas.
 
 ## 5. Offline PWA
 
@@ -97,6 +107,8 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 - Una operación offline no se presenta como confirmada hasta recibir respuesta del servidor.
 - Las mutaciones usan `Idempotency-Key`; un reintento idéntico reutiliza el recibo y una clave reutilizada con otro método, ruta o cuerpo recibe `409`.
 - Los recibos legacy sin huella de solicitud se rechazan con `409` para no repetir efectos sin poder comprobar el cuerpo original.
+- Las páginas con `limit`/`offset` se guardan por URL y su total desde `X-Total-Count`.
+- Sin una página parcial correspondiente, un offset offline se deriva solo de una colección completa; si no existe, la lectura offline falla en lugar de inventar datos.
 - Los resúmenes y alertas derivados se recalculan solo con caché completa; si faltan datos, se invalidan en lugar de mostrar cifras obsoletas.
 - Una caché llena no impide lecturas online ni encolar la cola; se descarta la copia de caché obsoleta sin perder la operación.
 

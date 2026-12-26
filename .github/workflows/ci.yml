@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   web:
-    name: Web, contrato y E2E
+    name: Web, contraste, contrato y E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions: { contents: read }
@@ -28,8 +28,14 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - name: Install web dependencies
         run: npm --prefix apps/web ci --no-audit --no-fund
+      - name: Audit production dependencies (blocking)
+        run: npm --prefix apps/web audit --omit=dev
+      - name: Audit complete dependencies (R-06 resolved)
+        run: npm --prefix apps/web audit
       - name: Svelte and TypeScript checks
         run: npm --prefix apps/web run check
+      - name: WCAG contrast checks
+        run: node scripts/check-contrast.mjs
       - name: Unit tests and coverage
         run: npm --prefix apps/web run test:coverage
       - name: Production build
@@ -42,21 +48,50 @@ jobs:
       - name: Critical browser flow
         run: npm --prefix apps/web run test:e2e
 
-  rust:
-    name: Rust workspace and API tests
+  workflow-linters:
+    name: Workflow security and syntax
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions: { contents: read }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - name: Install actionlint and zizmor with verified checksums
+        run: |
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o /tmp/actionlint.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          sudo install -m 0755 /tmp/actionlint /usr/local/bin/actionlint
+          curl -fsSL https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz -o /tmp/zizmor.tar.gz
+          echo '3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43  /tmp/zizmor.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/zizmor.tar.gz -C /tmp zizmor
+          sudo install -m 0755 /tmp/zizmor /usr/local/bin/zizmor
+      - name: Lint workflows
+        run: |
+          actionlint .github/workflows/*.yml
+          zizmor .github/workflows
+
+  rust:
+    name: Rust workspace and API tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # v2
+        with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit Rust dependencies
+        run: cargo audit --locked
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace

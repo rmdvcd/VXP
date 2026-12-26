@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { page } from '$app/stores';
+  import { page } from '$app/state';
 </script>
 
 <section class="state-card centered-state">
-  <h1>Error {$page.status}</h1>
-  <p>{$page.error?.message || 'Volver al panel.'}</p>
+  <h1>Error {page.status}</h1>
+  <p>{page.error?.message || 'Volver al panel.'}</p>
   <a class="button button-primary" href="/">Panel</a>
 </section>

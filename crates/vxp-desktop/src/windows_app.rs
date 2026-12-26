@@ -393,6 +393,9 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
         .parse()
         .map_err(|error| format!("Dirección de escucha no válida: {error}"))?;
     validate_listen(&config, address)?;
+    if !address.ip().is_loopback() && config.allow_lan {
+        eprintln!("VXP: API expuesta en LAN sin TLS; usa una red de confianza o configura TLS en el servidor primario");
+    }
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|error| format!("No se pudo abrir {address}: {error}"))?;
@@ -406,8 +409,10 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
             let data_dir = config.data_dir.unwrap_or_else(default_data_dir);
             let database = Database::open(&data_dir.join("vxp.db"))
                 .map_err(|error| format!("No se pudo abrir SQLite: {error}"))?;
-            let application = vxp_server::handlers::router(AppState::new(database))
-                .fallback(any(embedded_fallback));
+            let application = vxp_server::with_common_layers(
+                vxp_server::handlers::router(AppState::new(database))
+                    .fallback(any(embedded_fallback)),
+            );
             Ok(spawn_server(
                 listener,
                 application,
@@ -423,9 +428,11 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
             let client = reqwest::Client::builder()
                 .build()
                 .map_err(|error| format!("No se pudo crear el cliente HTTP: {error}"))?;
-            let application = Router::new()
-                .fallback(any(secondary_fallback))
-                .with_state(SecondaryState { base_url, client });
+            let application = vxp_server::with_common_layers(
+                Router::new()
+                    .fallback(any(secondary_fallback))
+                    .with_state(SecondaryState { base_url, client }),
+            );
             Ok(spawn_server(
                 listener,
                 application,

@@ -13,6 +13,11 @@ interface OfflineMetadata {
   updatedAt: string;
 }
 
+export interface CachedPage {
+  items: unknown[];
+  total: number | null;
+}
+
 interface OfflineCache {
   products: Product[];
   sales: Sale[];
@@ -33,6 +38,7 @@ interface OfflineCache {
   saleDetails: SaleDetail[] | null;
   saleDetailsComplete: boolean;
   settings: Settings | null;
+  pages: Record<string, CachedPage>;
   metadata: OfflineMetadata | null;
 }
 
@@ -48,7 +54,7 @@ const emptyCache = (): OfflineCache => ({
   customersIncludeInactive: false, suppliersIncludeInactive: false,
   purchaseOrders: null, purchaseOrdersComplete: false,
   saleDetails: null, saleDetailsComplete: false, settings: null,
-  metadata: null
+  pages: {}, metadata: null
 });
 
 function read<T>(key: string, fallback: T): T {
@@ -153,6 +159,7 @@ export function rememberProductId(localId: string, serverId: string): void {
       line.product_id === localId ? { ...line, product_id: serverId } : line
     )
   }));
+  invalidatePages(current);
   current.saleDetails = current.saleDetails?.map((detail) => ({
     ...detail,
     sale: {
@@ -188,6 +195,7 @@ export function rememberSaleId(localId: string, serverSale: Sale): void {
   }
   // Confirmar una venta no convierte una caché parcial en una lista completa.
   current.summaryDirty = true;
+  invalidatePages(current);
   saveCache(current);
 }
 
@@ -312,6 +320,7 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
     current.lowStockDirty = true;
   }
   if (salesChanged) current.summaryDirty = true;
+  invalidatePages(current);
   current.metadata = { source, updatedAt: new Date().toISOString() };
   saveCache(current);
 }
@@ -331,11 +340,130 @@ function contactCacheMode(path: string, collection: 'customers' | 'suppliers'): 
   return query.get('include_inactive') === 'true' ? 'all' : 'active';
 }
 
-export function cacheGet(path: string, value: unknown, source = 'same-origin'): void {
+const listPaths = new Set([
+  '/api/products', '/api/sales', '/api/customers', '/api/suppliers',
+  '/api/users', '/api/purchase-orders'
+]);
+
+function pathname(path: string): string { return path.split('?')[0]; }
+
+function paginationQuery(path: string): URLSearchParams | null {
+  if (!listPaths.has(pathname(path)) || !path.includes('?')) return null;
+  const query = new URLSearchParams(path.split('?')[1] || '');
+  return query.has('limit') || query.has('offset') ? query : null;
+}
+
+function withoutPagination(path: string): string {
+  const [base, rawQuery = ''] = path.split('?');
+  const query = new URLSearchParams(rawQuery);
+  query.delete('limit');
+  query.delete('offset');
+  const suffix = query.toString();
+  return suffix ? `${base}?${suffix}` : base;
+}
+
+function validTotal(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function pageValues(query: URLSearchParams): { limit: number; offset: number } | null {
+  const values: Record<'limit' | 'offset', number> = { limit: 50, offset: 0 };
+  for (const name of ['limit', 'offset'] as const) {
+    const raw = query.getAll(name);
+    if (raw.length > 1 || (raw.length === 1 && !/^\d+$/.test(raw[0]))) return null;
+    if (raw.length === 1) {
+      const parsed = Number(raw[0]);
+      if (!Number.isSafeInteger(parsed)) return null;
+      values[name] = parsed;
+    }
+  }
+  return {
+    limit: Math.min(100, Math.max(1, values.limit)),
+    offset: values.offset
+  };
+}
+
+function collectionForPath(path: string): string | null {
+  const base = pathname(path);
+  if (base === '/api/products' || base.startsWith('/api/products/')) return '/api/products';
+  if (base === '/api/sales' || base.startsWith('/api/sales/')) return '/api/sales';
+  if (base === '/api/customers' || base.startsWith('/api/customers/')) return '/api/customers';
+  if (base === '/api/suppliers' || base.startsWith('/api/suppliers/')) return '/api/suppliers';
+  if (base === '/api/users' || base.startsWith('/api/users/')) return '/api/users';
+  if (base === '/api/purchase-orders' || base.startsWith('/api/purchase-orders/')) return '/api/purchase-orders';
+  return null;
+}
+
+function invalidatePages(current: OfflineCache, collection?: string): void {
+  if (!current.pages) return;
+  if (!collection) {
+    current.pages = {};
+    return;
+  }
+  current.pages = Object.fromEntries(
+    Object.entries(current.pages).filter(([path]) => pathname(path) !== collection)
+  );
+}
+
+function collectionComplete(path: string, current: OfflineCache): boolean {
+  switch (pathname(path)) {
+    case '/api/products': return current.productsComplete;
+    case '/api/sales': return current.salesComplete;
+    case '/api/customers': return current.customersComplete;
+    case '/api/suppliers': return current.suppliersComplete;
+    case '/api/purchase-orders': return current.purchaseOrdersComplete;
+    default: return false;
+  }
+}
+
+/** Devuelve una página cacheada o la deriva de una colección completa. */
+export function cachedPage(path: string, source = 'same-origin'): CachedPage | undefined {
+  if (!hasCachedData()) return undefined;
+  const current = cache();
+  if (current.metadata && current.metadata.source !== source) return undefined;
+  const query = paginationQuery(path);
+  if (!query) return undefined;
+  const values = pageValues(query);
+  if (!values) return undefined;
+
+  // Una colección completa es más reciente que cualquier página guardada:
+  // se deriva primero para no reutilizar una página que ya quedó obsoleta.
+  const base = withoutPagination(path);
+  if (collectionComplete(base, current)) {
+    const value = cachedGet(base, source);
+    if (Array.isArray(value)) {
+      return {
+        items: value.slice(values.offset, values.offset + values.limit),
+        total: value.length
+      };
+    }
+  }
+
+  const stored = current.pages?.[path];
+  if (stored && Array.isArray(stored.items)) {
+    return { items: stored.items, total: validTotal(stored.total) };
+  }
+  return undefined;
+}
+
+export function cacheGet(
+  path: string,
+  value: unknown,
+  source = 'same-origin',
+  total: number | null = null
+): void {
   if (!path.startsWith('/api/') || path.includes('/auth/')) return;
   const current = cache();
   current.metadata = { source, updatedAt: new Date().toISOString() };
-  if (path === '/api/products' || path.startsWith('/api/products?')) {
+  const pageQuery = paginationQuery(path);
+  if (!pageQuery) {
+    const collection = collectionForPath(path);
+    if (collection) invalidatePages(current, collection);
+  }
+  if (pageQuery && Array.isArray(value)) {
+    current.pages ||= {};
+    current.pages[path] = { items: value, total: validTotal(total) };
+  } else if (path === '/api/products' || path.startsWith('/api/products?')) {
     if (Array.isArray(value) && !path.includes('?')) {
       current.products = value as Product[];
       current.productsComplete = true;
@@ -392,9 +520,10 @@ export function cachedGet(path: string, source = 'same-origin'): unknown {
   if (!hasCachedData()) return undefined;
   const current = cache();
   if (current.metadata && current.metadata.source !== source) return undefined;
+  if (paginationQuery(path)) return cachedPage(path, source)?.items;
   if (path === '/api/products' || path.startsWith('/api/products?')) {
     const activeProducts = current.products.filter((product) => product.active);
-    const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.toLowerCase();
+    const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.trim().toLowerCase();
     if (!search) return activeProducts;
     return activeProducts.filter((product) =>
       `${product.name} ${product.sku} ${product.category || ''}`.toLowerCase().includes(search)
@@ -549,6 +678,7 @@ function refreshDerivedCache(current: OfflineCache): void {
 
 function saveMutationCache(current: OfflineCache): void {
   refreshDerivedCache(current);
+  invalidatePages(current);
   saveCache(current);
 }
 

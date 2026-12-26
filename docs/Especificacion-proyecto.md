@@ -79,10 +79,13 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 - [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [ ] `Cargo.lock` debe validarse con Cargo en un entorno Rust disponible; la regeneración y las comprobaciones del workspace actual están pendientes.
-- [ ] `rustfmt`, `cargo check/test/clippy` y validación web posterior al EXE actual: pendiente de toolchain Rust y CI.
-- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: pendiente de entorno Windows.
-- [ ] Revisión manual de accesibilidad posterior a la limpieza.
+- [ ] `Cargo.lock` debe validarse con Cargo en el árbol actual; la regeneración y las comprobaciones del workspace están pendientes de reejecutarse.
+- [ ] `rustfmt`, `cargo check/test/clippy`: pendientes de toolchain Rust en este entorno.
+- [x] Validación web del working tree (`check`, pruebas, cobertura y build): ejecutada el `2026-12-18`; no sustituye la validación posterior al EXE.
+- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: pendiente de un host Windows y de reejecutarlo para el árbol actual.
+- [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
+
+Las casillas anteriores describen la validación del árbol actual, no la evidencia histórica. `AGENTE.md` conserva resultados de PC del `2026-12-25` para Rust y EXE, pero esos resultados no marcan estas casillas como verificadas. Su fila de E2E queda pendiente de reproducibilidad porque citaba `review-modules.spec.ts`, archivo inexistente en `apps/web/tests`. En el entorno actual no hay Rust/Cargo ni Windows/PowerShell; la ejecución web sí está registrada en `AGENTE.md`, mientras Playwright no puede iniciar porque falta Chromium.
 
 ## 9. Ejecución y evidencia
 

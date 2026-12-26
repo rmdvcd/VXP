@@ -27,6 +27,9 @@ test('importa un Backup a SQLite y conserva historial y secundarias', async () =
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sale_metadata').get().count, backup.sales.length);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users WHERE username LIKE \'secundaria-%\'').get().count, 2);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users WHERE active = 1').get().count, 6);
+    assert.ok(db.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'active'));
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
     assert.ok(db.prepare('SELECT password_hash FROM users WHERE username = \'admin\'').get().password_hash.startsWith('$argon2id$'));
     const dates = db.prepare('SELECT created_at FROM sales').all().map((row) => row.created_at);
     assert.ok(dates.every((date) => date >= Date.parse('2026-11-18T00:00:00.000Z') && date <= Date.parse('2026-12-18T12:00:00.000Z')));

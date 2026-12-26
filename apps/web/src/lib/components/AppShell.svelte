@@ -1,12 +1,17 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { page } from '$app/stores';
-  import { user, signOut } from '$lib/session';
-  import { theme, toggleTheme } from '$lib/theme';
-  import { canAccessPath, roleLabel } from '$lib/authz';
-  import { pendingOfflineCount } from '$lib/api';
+  import { page } from '$app/state';
+  import { user, signOut } from '#lib/session.ts';
+  import { theme, toggleTheme } from '#lib/theme.ts';
+  import { canAccessPath, roleLabel } from '#lib/authz.ts';
+  import { pendingOfflineCount } from '#lib/api.ts';
   import ConnectionStatus from './ConnectionStatus.svelte';
   import Icon from './Icon.svelte';
+  interface Props {
+    children?: import('svelte').Snippet;
+  }
+
+  let { children }: Props = $props();
 
   const links = [
     { href: '/', label: 'Panel', icon: 'dashboard' },
@@ -20,11 +25,12 @@
     { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
   ];
 
-  let menuOpen = false;
-  let currentPath = '/';
-  $: currentPath = $page.url.pathname;
-  $: visibleLinks = links.filter((link) => canAccessPath(link.href, $user?.role));
-  $: if (currentPath) menuOpen = false;
+  let menuOpen = $state(false);
+  let currentPath = $derived(page.url.pathname);
+  let visibleLinks = $derived(links.filter((link) => canAccessPath(link.href, $user?.role)));
+  $effect(() => {
+    if (currentPath) menuOpen = false;
+  });
 
   async function leave(): Promise<void> {
     const pending = pendingOfflineCount();
@@ -40,7 +46,7 @@
     <a class="brand" href="/" aria-label="VXP, ir al panel"><span class="brand-mark"><img src="/favicon.svg" alt="" /></span><strong>VXP</strong></a>
     <nav class="side-nav">
       {#each visibleLinks as link}
-        <a href={link.href} class:active={currentPath === link.href} aria-current={currentPath === link.href ? 'page' : undefined}>
+        <a href={link.href} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}>
           <Icon name={link.icon} /><span>{link.label}</span>
         </a>
       {/each}
@@ -49,19 +55,19 @@
 
   <div class="app-main">
     <header class="topbar">
-      <button class="icon-button menu-button" type="button" aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={menuOpen} aria-controls="mobile-navigation" on:click={() => (menuOpen = !menuOpen)}>
+      <button class="icon-button menu-button" type="button" aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onclick={() => (menuOpen = !menuOpen)}>
         <Icon name={menuOpen ? 'close' : 'menu'} />
       </button>
       <div class="topbar-title"><strong>{visibleLinks.find((link) => link.href === currentPath)?.label || 'VXP'}</strong></div>
       <div class="topbar-actions">
         <ConnectionStatus />
-        <button class="icon-button" type="button" aria-label={$theme === 'dark' ? 'Tema claro' : 'Tema oscuro'} on:click={toggleTheme}><Icon name={$theme === 'dark' ? 'sun' : 'moon'} /></button>
+        <button class="icon-button" type="button" aria-label={$theme === 'dark' ? 'Tema claro' : 'Tema oscuro'} onclick={toggleTheme}><Icon name={$theme === 'dark' ? 'sun' : 'moon'} /></button>
         {#if $user}
           <div class="user-chip" title={$user.username}>
             <span class="avatar">{$user.username.slice(0, 1).toUpperCase()}</span>
             <span class="user-details"><strong>{$user.username}</strong><small>{roleLabel($user.role)}</small></span>
           </div>
-          <button class="icon-button logout-button" type="button" aria-label="Cerrar sesión" on:click={leave}><Icon name="logout" /></button>
+          <button class="icon-button logout-button" type="button" aria-label="Cerrar sesión" onclick={leave}><Icon name="logout" /></button>
         {:else}
           <a class="button button-ghost button-small" href="/acceso">Entrar</a>
         {/if}
@@ -71,11 +77,11 @@
     {#if menuOpen}
       <nav id="mobile-navigation" class="mobile-nav" aria-label="Navegación móvil">
         {#each visibleLinks as link}
-          <a href={link.href} class:active={currentPath === link.href} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
+          <a href={link.href} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
         {/each}
       </nav>
     {/if}
 
-    <main id="main-content" tabindex="-1"><slot /></main>
+    <main id="main-content" tabindex="-1">{@render children?.()}</main>
   </div>
 </div>

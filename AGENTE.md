@@ -25,22 +25,49 @@
 | `product-craft` | [`design-system.md`](design-system.md) centraliza tokens y reglas UI/UX/IX; conserva estados, feedback, accesibilidad y movimiento reducido. |
 | `security-baseline` | Conserva autorización en servidor, consultas parametrizadas, Argon2id, hash de tokens, CORS explícito y exports CSV. La revisión de `extended.rs` es estática; las pruebas de abuso y la validación dinámica de autorización requieren ejecución independiente. |
 | `sql-databases` | SQLite usa WAL en bases de archivo, foreign keys, `busy_timeout`, `synchronous=NORMAL` y transacciones `Immediate`; en `:memory:` WAL no está disponible. No se aplica sintaxis PostgreSQL ni una migración `STRICT` sin tarea aparte. |
-| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas, acciones fijadas por SHA y Dependabot limitado a Actions. `actionlint` no está configurado ni ejecutado; `zizmor 1.33.1` se ejecutó localmente sin findings, pero ninguno forma parte de los jobs actuales. |
+| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas y acciones fijadas por SHA. Dependabot cubre Actions, npm en `/apps/web` y cargo en `/`. CI incluye un job `workflow-linters` con descargas fijadas de `actionlint` y `zizmor`; los binarios locales no están disponibles, por lo que su ejecución local sigue pendiente. |
 | `git-workflow` | Commits atómicos y revisión de PR; la rama Arena asignada no se renombra ni se reescribe sin solicitud expresa. |
 | `rust-engineering` | Se respeta `edition = "2021"`. La validación local requiere Rust stable; los resultados de CI no sustituyen esa ejecución. No se migra a Rust 2024 en esta tarea. |
-| `svelte-sveltekit` | El lockfile fija Svelte 5.61.1 y SvelteKit 2.70.4. No se migra a SvelteKit 3; el componente nuevo usa runes sin reescribir todo el código legacy. |
+| `svelte-sveltekit` | El manifiesto del árbol de trabajo declara Svelte 5.63.0 y SvelteKit 3.7.0; las pruebas web actuales validan ese árbol. Esta fila no certifica por sí sola la finalización de R-14 ni de una migración de sintaxis legacy. |
 
 Las recomendaciones de las skills que exigen cambiar stack, ramas o infraestructura no se ejecutan automáticamente. Toda migración de ese tipo requiere solicitud expresa y validación independiente.
 
-La revisión estática de `extended.rs` muestra nombres de tabla dinámica solo mediante el enum `ContactKind` con una allowlist fija (`customers`/`suppliers`); los IDs y valores usan parámetros. Esto no equivale a ejecutar las pruebas de abuso Rust, que quedan pendientes.
+La revisión estática de `extended.rs` muestra nombres de tabla dinámica solo mediante el enum `ContactKind` con una allowlist fija (`customers`/`suppliers`); los IDs y valores usan parámetros. Esto no equivale a ejecutar las pruebas de abuso Rust, que quedan pendientes en este sandbox; la evidencia histórica de PC no las sustituye para el árbol actual.
 
 La auditoría de dependencias debe repetirse ante cada cambio de dependencias y registrar fecha, commit y salida sanitizada. El [PR #16](https://github.com/rmdvcd/VXP/pull/16) documentó hallazgos de desarrollo y su corrección queda como seguimiento separado. No apliques `npm audit fix --force` sin una tarea de actualización y pruebas explícitas.
 
 ## 3. Registro de validaciones
 
 > La evidencia se registra por entorno y commit. No uses un resultado histórico para validar cambios posteriores.
+> Las categorías siguientes son independientes: árbol actual, pasada anterior de este sandbox y evidencia histórica de PC.
 
-### Resultados de esta sandbox
+### Estado del árbol actual
+
+Base de partida: `68dd5f55c2c98b732d619b05812033769dfc9fac`; evidencia de `2026-12-18`, registrada antes del commit de publicación.
+Entorno: sandbox Linux; Node.js `v22.22.3` y npm `10.9.8`. No hay Rust/Cargo, Windows/PowerShell ni executable de Chromium para Playwright.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Rust, `Cargo.lock`, rustfmt, check/test/clippy | `PENDIENTE` | Falta el toolchain Rust/Cargo en este entorno; no se ejecutó para este working tree. |
+| EXE Desktop Windows | `PENDIENTE` | Requiere Windows, PowerShell, Rust y WebView2; no está disponible en este entorno. |
+| E2E y validación visual/accesibilidad | `FALLO de entorno; funcional PENDIENTE` | `npm --prefix apps/web run test:e2e`: 1 test no ejecutado porque falta `chromium_headless_shell-1260`; no hay aserción funcional superada. |
+| Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
+| Pruebas unitarias | `OK` | `npm --prefix apps/web test`: 8 archivos y 59/59 pruebas. |
+| Cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 59/59; global 81.97% statements, 71.97% branches, 85.62% functions y 86.23% lines. |
+| Build web | `OK` | `npm --prefix apps/web run build`: build completado; aviso `adapter_fallback_overwrites` sobre `index.html`. |
+| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 7/7; no valida el servidor Rust. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 34 rutas y 34 paths; `--self-test`: 4 casos detectados. |
+| API demo R-12 (HTTP temporal) | `OK` | `scripts/dev-api.mjs` en `0.0.0.0:8791`: setup/login, seis listados, arrays/cabeceras de paginación, PUT de usuarios, protecciones e invalidación de sesiones; servidor detenido después de la prueba. No valida Rust ni sustituye Playwright. |
+| Contraste WCAG | `OK` | `node scripts/check-contrast.mjs`: 40 pares, 0 FAIL. |
+| Auditorías npm | `OK` | `npm --prefix apps/web audit --omit=dev` y `npm --prefix apps/web audit`: found 0 vulnerabilities. |
+| Sintaxis YAML | `OK` | Parser YAML para CI, Desktop y Dependabot. |
+| Hash dummy Argon2 | `OK` (biblioteca temporal) | Verificación con Argon2 real: hash válido y contraseña incorrecta rechazada; no sustituye las pruebas Rust. |
+| Checksums de linters CI | `OK` (metadatos GitHub) | Los digests API de `actionlint_1.7.12_linux_amd64.tar.gz` y `zizmor-x86_64-unknown-linux-gnu.tar.gz` coinciden con los SHA256 fijados; los binarios no se ejecutaron localmente. |
+| Documentación R-01 | `OK` (validación local) | `review-modules.spec.ts` sigue ausente; las filas históricas se separan de esta ejecución; `git diff --check`: sin errores. |
+
+### Evidencia histórica de la pasada de sandbox
+
+Esta tabla pertenece a una pasada anterior y no describe el HEAD actual.
 
 Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js `v22.22.3` y npm `10.9.8`.
 
@@ -60,7 +87,9 @@ Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js 
 | actionlint | `PENDIENTE` | Binario no instalado; la descarga del release oficial no está disponible en este sandbox. |
 | Servidor Rust | `PENDIENTE en este sandbox` | `rustc` y `cargo` no están instalados; la evidencia `OK` de PC se conserva en la subsección siguiente. |
 | EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
-| E2E y validación visual/accesibilidad | `OK` | `npx playwright test` en `apps/web` con Chromium 1260; 1 test passed (critical product and sale flow). Capturas nuevas en `artifacts/` generadas al ejecutar el test. |
+| E2E y validación visual/accesibilidad | `OK` (evidencia histórica) | `npx playwright test` en `apps/web` con Chromium 1260; 1 test passed (critical product and sale flow). Capturas nuevas en `artifacts/` generadas al ejecutar el test. Este registro no valida el árbol actual. |
+
+En la pasada anterior, Rust y Desktop quedaron `PENDIENTE`; el resultado E2E histórico se conserva por separado y no sustituye la validación actual, véase **Estado del árbol actual**.
 
 ### Evidencia de PC heredada de main (2026-12-25)
 
@@ -70,11 +99,11 @@ Estas filas se conservan de `origin/main`. Fueron registradas en otra PC y no se
 |---|---|---|
 | Servidor Rust | `OK` | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked` (23 tests) y `cargo clippy --workspace --all-targets --locked -- -D warnings` OK. |
 | EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked` y `./scripts/test-desktop.ps1` OK (1 primaria + 1 secundaria, subsistema GUI). |
-| E2E y validación visual/accesibilidad | `OK` | `npx playwright test` (critical-flow.spec.ts + review-modules.spec.ts) OK con Chromium 1260; capturas en `artifacts/review-*.png`. |
+| E2E y validación visual/accesibilidad | `PENDIENTE de reproducibilidad` | El registro heredado citaba `critical-flow.spec.ts + review-modules.spec.ts`, pero `review-modules.spec.ts` no existe en `apps/web/tests` del árbol actual. No se atribuye `OK` a esta versión; reejecutar `critical-flow.spec.ts` y la revisión de accesibilidad. |
 
-### Evidencia de capturas (2026-12-25)
+### Inventario histórico de capturas (2026-12-25)
 
-Las capturas de la revisión visual y de módulos se encuentran en la carpeta `artifacts/` del repositorio (ignorada por Git). Lista principal:
+Este inventario se conserva de la evidencia de PC y no certifica que los archivos estén presentes en el árbol actual. Las capturas se guardan en `artifacts/`, ignorada por Git. Lista principal:
 
 - `artifacts/review-01-panel.png` — Panel principal.
 - `artifacts/review-02-productos.png` — Módulo Productos.
@@ -98,9 +127,9 @@ Las capturas de la revisión visual y de módulos se encuentran en la carpeta `a
 - `artifacts/desktop-smoke.json` — Evidencia del smoke test del EXE Desktop.
 - `artifacts/contrast-report.md` — Ratios de contraste WCAG 2.2 AA calculados (38 pares, 8 fallan).
 
-### Ratios de contraste WCAG 2.2 AA (2026-12-25)
+### Ratios de contraste WCAG 2.2 AA — registro histórico (2026-12-25)
 
-Se calcularon 38 pares de color de la paleta CSS. 8 pares no cumplen 4.5:1 para texto normal (cumplen 3:1 para texto grande, salvo los indicados).
+Se calcularon 38 pares de color de la paleta CSS en esa ejecución. 8 pares no cumplen 4.5:1 para texto normal (cumplen 3:1 para texto grande, salvo los indicados). No es una medición del árbol actual.
 
 | Par | Ratio | Resultado |
 |---|---|---|
@@ -269,7 +298,7 @@ Revisa el log del job concreto que falló. Un workflow presente no demuestra eje
 
 ### Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
-Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` sí se ejecutó aquí sin hallazgos. Las filas `OK` de la subsección de evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de esta sandbox. La corrección completa de `npm audit` requiere una tarea aparte porque los fixes propuestos son rompientes. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
+Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` figura como evidencia histórica de esta sandbox y no se reejecutó localmente. Las filas `OK` de la subsección de evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de esta sandbox. La auditoría completa falló en la pasada histórica por vulnerabilidades de desarrollo; en la ejecución actual de este working tree ambas auditorías npm devuelven `found 0 vulnerabilities`, sin atribuir ese resultado a una PC. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 

@@ -1,9 +1,14 @@
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2,
+    Algorithm, Argon2, Params, Version,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use chrono::{Duration, Utc};
+use chrono::{Duration as ChronoDuration, Utc};
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
@@ -22,14 +27,143 @@ pub struct AuthUser {
     pub role: Role,
 }
 
+/// Hash válido con los mismos parámetros que `hash_password`. Se usa para
+/// usuarios inexistentes para que el costo de verificación no revele si el
+/// nombre existe. La contraseña de este hash es solo un valor de prueba.
+pub const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$dnhwLWR1bW15LXNhbHQtMzJieXRlcyEhIQ$WHEdAwIDKDtz9gY3hdBKty2/tm20BEhMEbPiaCqWlec";
+
+const AUTH_IDLE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
+const AUTH_MAX_BLOCK: Duration = Duration::from_secs(60 * 60);
+
+#[derive(Debug)]
+struct AuthAttempt {
+    failures: u32,
+    lockouts: u32,
+    blocked_until: Option<Instant>,
+    last_seen: Instant,
+}
+
+impl AuthAttempt {
+    fn new(now: Instant) -> Self {
+        Self {
+            failures: 0,
+            lockouts: 0,
+            blocked_until: None,
+            last_seen: now,
+        }
+    }
+}
+
+/// Limitador por proceso. No se confía en X-Forwarded-For: la clave es el
+/// nombre normalizado y el estado se comparte entre login y setup.
+#[derive(Debug)]
+pub struct AuthRateLimiter {
+    attempts: HashMap<String, AuthAttempt>,
+    max_attempts: u32,
+    block_duration: Duration,
+}
+
+impl AuthRateLimiter {
+    pub fn new(max_attempts: u32, block_duration: Duration) -> Self {
+        Self {
+            attempts: HashMap::new(),
+            max_attempts: max_attempts.max(1),
+            block_duration,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let max_attempts = std::env::var("VXP_AUTH_MAX_ATTEMPTS")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(5)
+            .clamp(1, 100);
+        let block_seconds = std::env::var("VXP_AUTH_BLOCK_SECONDS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(300)
+            .clamp(1, 86_400);
+        Self::new(max_attempts, Duration::from_secs(block_seconds))
+    }
+
+    pub fn check(&mut self, key: &str) -> AppResult<()> {
+        let now = Instant::now();
+        let Some((last_seen, blocked_until)) = self
+            .attempts
+            .get(key)
+            .map(|attempt| (attempt.last_seen, attempt.blocked_until))
+        else {
+            return Ok(());
+        };
+        if now.duration_since(last_seen) > AUTH_IDLE_RESET {
+            self.attempts.remove(key);
+            return Ok(());
+        }
+        if let Some(until) = blocked_until {
+            if now < until {
+                return Err(AppError::TooManyRequests {
+                    retry_after: until.duration_since(now).as_secs().max(1),
+                });
+            }
+            if let Some(attempt) = self.attempts.get_mut(key) {
+                attempt.blocked_until = None;
+                attempt.last_seen = now;
+            }
+        }
+        Ok(())
+    }
+
+    /// Registra un fallo y devuelve los segundos de bloqueo cuando se alcanza
+    /// el umbral. Cada bloqueo consecutivo duplica la espera, con un máximo de
+    /// una hora; el contador de fallos se reinicia al bloquear.
+    pub fn record_failure(&mut self, key: &str) -> Option<u64> {
+        let now = Instant::now();
+        let attempt = self
+            .attempts
+            .entry(key.to_owned())
+            .or_insert_with(|| AuthAttempt::new(now));
+        attempt.last_seen = now;
+        attempt.failures = attempt.failures.saturating_add(1);
+        if attempt.failures < self.max_attempts {
+            return None;
+        }
+        attempt.failures = 0;
+        attempt.lockouts = attempt.lockouts.saturating_add(1);
+        let exponent = (attempt.lockouts - 1).min(6);
+        let duration = self
+            .block_duration
+            .saturating_mul(1_u32 << exponent)
+            .min(AUTH_MAX_BLOCK);
+        attempt.blocked_until = Some(now + duration);
+        Some(duration.as_secs().max(1))
+    }
+
+    pub fn reset(&mut self, key: &str) {
+        self.attempts.remove(key);
+    }
+}
+
+impl Default for AuthRateLimiter {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+fn argon2() -> AppResult<Argon2<'static>> {
+    let params = Params::new(19_456, 2, 1, Some(32))
+        .map_err(|error| AppError::Internal(format!("Parámetros Argon2 no válidos: {error}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
 pub fn hash_password(password: &str) -> AppResult<String> {
-    if password.chars().count() < 12 {
+    let length = password.chars().count();
+    if !(12..=128).contains(&length) {
         return Err(AppError::Validation(
-            "La contraseña debe tener al menos 12 caracteres".into(),
+            "La contraseña debe tener entre 12 y 128 caracteres".into(),
         ));
     }
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
+    argon2()?
         .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|error| AppError::Internal(error.to_string()))
@@ -39,7 +173,10 @@ pub fn verify_password(password: &str, encoded: &str) -> bool {
     let Ok(hash) = PasswordHash::new(encoded) else {
         return false;
     };
-    Argon2::default()
+    let Ok(argon2) = argon2() else {
+        return false;
+    };
+    argon2
         .verify_password(password.as_bytes(), &hash)
         .is_ok()
 }
@@ -80,7 +217,7 @@ pub fn create_session(db: &mut Database, user_id: &str) -> AppResult<String> {
         "DELETE FROM sessions WHERE expires_at <= ?1",
         rusqlite::params![now.timestamp()],
     )?;
-    let expires_at = (now + Duration::hours(12)).timestamp();
+    let expires_at = (now + ChronoDuration::hours(12)).timestamp();
     db.conn().execute(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![hash_token(&token), user_id, expires_at],
@@ -99,7 +236,7 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
         .query_row(
             "SELECT u.id, u.username, u.role
              FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+             WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active=1",
             rusqlite::params![token_hash, now],
             |row| {
                 Ok((
@@ -158,6 +295,22 @@ mod tests {
         assert!(verify_password("una-clave-segura-de-prueba", &encoded));
         assert!(!verify_password("incorrecta", &encoded));
         assert!(hash_password("corta").is_err());
+        assert!(verify_password("dummy-password-for-vxp", DUMMY_PASSWORD_HASH));
+        assert!(!verify_password("otra-clave", DUMMY_PASSWORD_HASH));
+    }
+
+    #[test]
+    fn rate_limiter_blocks_and_can_be_reset() {
+        let mut limiter = AuthRateLimiter::new(2, Duration::from_millis(20));
+        assert!(limiter.check("admin").is_ok());
+        assert_eq!(limiter.record_failure("admin"), None);
+        assert!(limiter.record_failure("admin").is_some());
+        assert!(matches!(
+            limiter.check("admin"),
+            Err(AppError::TooManyRequests { .. })
+        ));
+        limiter.reset("admin");
+        assert!(limiter.check("admin").is_ok());
     }
 
     #[test]

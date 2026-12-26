@@ -1,25 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { getSummary, listProducts, listSales } from '$lib/api';
-  import { canManageSales } from '$lib/authz';
-  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, isLowStock } from '$lib/format';
-  import type { Product, Sale, Summary } from '$lib/types';
-  import { user } from '$lib/session';
-  import { isSaleCancelled } from '$lib/offline';
-  import Icon from '$lib/components/Icon.svelte';
-  import SalesChart from '$lib/components/SalesChart.svelte';
+  import { getSummary, listProducts, listSales } from '#lib/api.ts';
+  import { canManageSales } from '#lib/authz.ts';
+  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, isLowStock } from '#lib/format.ts';
+  import type { Product, Sale, Summary } from '#lib/types.ts';
+  import { user } from '#lib/session.ts';
+  import { isSaleCancelled } from '#lib/offline.ts';
+  import Icon from '#lib/components/Icon.svelte';
+  import SalesChart from '#lib/components/SalesChart.svelte';
 
-  let summary: Summary | null = null;
-  let products: Product[] = [];
-  let sales: Sale[] = [];
-  let loading = true;
-  let error = '';
+  let summary: Summary | null = $state(null);
+  let products: Product[] = $state([]);
+  let sales: Sale[] = $state([]);
+  let loading = $state(true);
+  let error = $state('');
 
-  $: recentSales = sales.slice(0, 5);
-  $: lowStock = products.filter(isLowStock).slice(0, 5);
-  $: canWrite = canManageSales($user?.role);
-  $: chartDays = lastSevenDays(sales);
 
   onMount(() => { void load(); });
 
@@ -54,6 +50,11 @@
       loading = false;
     }
   }
+  // El panel muestra todas las filas cargadas; no recorta datos sin aviso.
+  let recentSales = $derived(sales);
+  let lowStock = $derived(products.filter(isLowStock));
+  let canWrite = $derived(canManageSales($user?.role));
+  let chartDays = $derived(lastSevenDays(sales));
 </script>
 
 <svelte:head><title>Panel · VXP</title></svelte:head>
@@ -67,7 +68,7 @@
 </div>
 
 {#if error}
-  <div class="state-card vxp-card"><h2>Error</h2><p>{error}</p><button class="button button-primary" type="button" on:click={load}>Reintentar</button></div>
+  <div class="state-card vxp-card"><h2>Error</h2><p>{error}</p><button class="button button-primary" type="button" onclick={load}>Reintentar</button></div>
 {:else if loading}
   <div class="stats-grid">{#each Array(4) as _}<div class="vxp-card stat-card"><span class="skeleton"></span></div>{/each}</div>
 {:else if summary}

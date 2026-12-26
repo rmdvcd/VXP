@@ -1,4 +1,4 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { get } from 'svelte/store';
 import { writable } from 'svelte/store';
 import { ApiError, clearSession, clearSessionAndOffline, getStoredUser, getToken, logout, me, saveSession } from './api';

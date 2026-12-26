@@ -1,27 +1,29 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { downloadBackup, gatewayHealth, getSettings, listAuditEvents, pendingOfflineCount, refreshAuthoritativeCache, restoreBackup, syncPendingOperations, updateSettings } from '$lib/api';
-  import { canManageSettings, canManageUsers } from '$lib/authz';
-  import { configureFormatting, errorMessage, formatDate } from '$lib/format';
-  import { clearOfflineData, pendingOperations } from '$lib/offline';
-  import { setTheme, theme } from '$lib/theme';
-  import { user } from '$lib/session';
-  import type { AuditEvent, Backup, Settings } from '$lib/types';
-  import Feedback from '$lib/components/Feedback.svelte';
-  import Icon from '$lib/components/Icon.svelte';
-  import PageHeader from '$lib/components/PageHeader.svelte';
+  import { preventDefault } from 'svelte/legacy';
 
-  let health = 'Comprobando…';
-  let pending = 0;
-  let syncing = false;
-  let message = '';
-  let error = '';
-  let settings: Settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
-  let settingsAvailable = true;
-  let savingSettings = false;
-  let audit: AuditEvent[] = [];
-  $: isAdmin = canManageSettings($user?.role) && canManageUsers($user?.role);
-  $: queue = pendingOperations();
+  import { onMount } from 'svelte';
+  import { downloadBackup, gatewayHealth, getSettings, listAuditEvents, pendingOfflineCount, refreshAuthoritativeCache, restoreBackup, syncPendingOperations, updateSettings } from '#lib/api.ts';
+  import { canManageSettings, canManageUsers } from '#lib/authz.ts';
+  import { configureFormatting, errorMessage, formatDate } from '#lib/format.ts';
+  import { clearOfflineData, pendingOperations } from '#lib/offline.ts';
+  import { setTheme, theme } from '#lib/theme.ts';
+  import { user } from '#lib/session.ts';
+  import type { AuditEvent, Backup, Settings } from '#lib/types.ts';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import Icon from '#lib/components/Icon.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
+
+  let health = $state('Comprobando…');
+  let pending = $state(0);
+  let syncing = $state(false);
+  let message = $state('');
+  let error = $state('');
+  let settings: Settings = $state({ currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 });
+  let settingsAvailable = $state(true);
+  let savingSettings = $state(false);
+  let audit: AuditEvent[] = $state([]);
+  let isAdmin = $derived(canManageSettings($user?.role) && canManageUsers($user?.role));
+  let queue = $derived(pendingOperations());
 
   function refreshPending(): void { pending = pendingOfflineCount(); }
 
@@ -130,12 +132,12 @@
 <div class="vxp-stack">
   <section class="vxp-card">
     <div class="section-header"><div><h2>Tema de la interfaz</h2></div><span class="badge badge-primary">{health}</span></div>
-    <div class="row"><button class="button {$theme === 'light' ? 'button-primary' : 'button-secondary'}" type="button" on:click={() => setTheme('light')}><Icon name="sun" size={18} />Clara</button><button class="button {$theme === 'dark' ? 'button-primary' : 'button-secondary'}" type="button" on:click={() => setTheme('dark')}><Icon name="moon" size={18} />Oscura</button></div>
+    <div class="row"><button class="button {$theme === 'light' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('light')}><Icon name="sun" size={18} />Clara</button><button class="button {$theme === 'dark' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('dark')}><Icon name="moon" size={18} />Oscura</button></div>
   </section>
 
   <section class="vxp-card">
     <div class="section-header"><div><h2>Moneda, idioma y zona horaria</h2></div>{#if !settingsAvailable}<span class="badge badge-warning">No disponible en este servidor</span>{/if}</div>
-    {#if settingsAvailable}<form class="form-grid" on:submit|preventDefault={saveRegional}>
+    {#if settingsAvailable}<form class="form-grid" onsubmit={preventDefault(saveRegional)}>
       <div class="field"><label for="settings-currency">Moneda ISO</label><input id="settings-currency" bind:value={settings.currency} maxlength="3" required disabled={!isAdmin} /></div>
       <div class="field"><label for="settings-locale">Locale</label><input id="settings-locale" bind:value={settings.locale} required disabled={!isAdmin} /></div>
       <div class="field"><label for="settings-timezone">Zona horaria</label><input id="settings-timezone" bind:value={settings.time_zone} required disabled={!isAdmin} /></div>
@@ -147,13 +149,13 @@
   <section class="vxp-card">
     <div class="section-header"><div><h2>Operaciones pendientes</h2></div><span class="badge badge-primary">{pending}</span></div>
     <p class="small">Los cambios compatibles se guardan offline.</p>
-    <div class="row"><button class="button button-secondary" type="button" on:click={synchronize} disabled={syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button><button class="button button-ghost" type="button" on:click={refresh}>Refrescar caché</button><button class="button button-danger" type="button" on:click={clearLocal} disabled={syncing}>Borrar datos locales</button></div>
+    <div class="row"><button class="button button-secondary" type="button" onclick={synchronize} disabled={syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button><button class="button button-ghost" type="button" onclick={refresh}>Refrescar caché</button><button class="button button-danger" type="button" onclick={clearLocal} disabled={syncing}>Borrar datos locales</button></div>
     {#if queue.length}<ul class="small">{#each queue as operation (operation.id)}<li>{operation.method} {operation.path}</li>{/each}</ul>{/if}
     <p class="field-hint">Un conflicto de revisión detiene la cola. No se sobrescribe el cambio del servidor.</p>
   </section>
 
   {#if isAdmin}
-    <section class="vxp-card"><div class="section-header"><div><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" on:click={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" on:change={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
+    <section class="vxp-card"><div class="section-header"><div><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" onclick={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" onchange={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
     <section class="vxp-card"><div class="section-header"><div><h2>Auditoría reciente</h2></div><span class="badge badge-primary">{audit.length}</span></div>{#if audit.length}<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>{#each audit as event (event.id)}<tr><td data-label="Fecha">{formatDate(event.created_at)}</td><td data-label="Acción">{event.action}</td><td data-label="Entidad">{event.entity_type} · {event.entity_id}</td></tr>{/each}</tbody></table></div>{:else}<p class="small">Aún no hay eventos de las funciones extendidas.</p>{/if}</section>
   {/if}
 </div>

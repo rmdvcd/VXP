@@ -1,17 +1,19 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { authStatus, login, setup } from '$lib/api';
-  import { signIn } from '$lib/session';
-  import { errorMessage } from '$lib/format';
+  import { authStatus, login, setup } from '#lib/api.ts';
+  import { signIn } from '#lib/session.ts';
+  import { errorMessage } from '#lib/format.ts';
 
-  let mode: 'login' | 'setup' = 'setup';
-  let username = '';
-  let password = '';
-  let loading = false;
-  let checkingStatus = true;
-  let statusAvailable = false;
-  let error = '';
+  let mode: 'login' | 'setup' = $state('setup');
+  let username = $state('');
+  let password = $state('');
+  let loading = $state(false);
+  let checkingStatus = $state(true);
+  let statusAvailable = $state(false);
+  let error = $state('');
 
   async function checkStatus(): Promise<void> {
     checkingStatus = true;
@@ -59,7 +61,7 @@
       {#if mode === 'setup'}<p class="small">Crea el primer usuario.</p>{/if}
 
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-      <form on:submit|preventDefault={submit}>
+      <form onsubmit={preventDefault(submit)}>
         <div class="field">
           <label for="username">Usuario</label>
           <input id="username" name="username" bind:value={username} autocomplete="username" required={statusAvailable} />

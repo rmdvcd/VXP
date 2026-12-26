@@ -1,4 +1,4 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import type {
   AuthResponse,
   AdvancedReport,
@@ -20,12 +20,16 @@ import type {
   Summary,
   SyncChanges,
   User,
-  UserInput
+  UserInput,
+  UserUpdateInput,
+  ListPagination,
+  PageResult
 } from './types';
 import {
   applySyncChanges,
   cacheGet,
   cachedGet,
+  cachedPage,
   clearOfflineData,
   createOperationId,
   enqueueMutation,
@@ -81,7 +85,12 @@ export function getToken(): string | null {
 export function getStoredUser(): User | null {
   const value = readAuthValue(USER_KEY);
   if (!value) return null;
-  try { return JSON.parse(value) as User; } catch { return null; }
+  try {
+    const parsed = JSON.parse(value) as Partial<User> | null;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string' || !parsed.role) return null;
+    // Las sesiones anteriores no tenían el campo active; se consideran activas.
+    return { ...parsed, active: parsed.active !== false } as User;
+  } catch { return null; }
 }
 
 export function saveSession(session: AuthResponse): void {
@@ -133,6 +142,13 @@ function isTemporaryGatewayStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
+function responseTotal(response: Response): number | null {
+  const raw = response.headers.get('X-Total-Count');
+  if (raw === null) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
 function isOfflineMutation(path: string, options: RequestInit): boolean {
   const method = (options.method || 'GET').toUpperCase();
   if (method === 'POST' && (path === '/api/products' || path === '/api/sales' || /\/stock$/.test(path))) return true;
@@ -167,7 +183,12 @@ function offlineMutation<T>(path: string, options: RequestInit, operationId: str
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  onResponse?: (response: Response) => void,
+  fallback?: () => T | undefined
+): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const token = getToken();
@@ -183,8 +204,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   } catch {
     if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
     if (method === 'GET') {
-      const cached = cachedGet(path, API_SOURCE);
-      if (cached !== undefined) return cached as T;
+      const cached = (fallback ? fallback() : cachedGet(path, API_SOURCE)) as T | undefined;
+      if (cached !== undefined) return cached;
     }
     throw new ApiError('No se pudo conectar con el servidor. La operación quedará pendiente si es compatible.', 0);
   }
@@ -193,20 +214,59 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     if (isTemporaryGatewayStatus(response.status)) {
       if (method === 'GET') {
-        const cached = cachedGet(path, API_SOURCE);
-        if (cached !== undefined) return cached as T;
+        const cached = (fallback ? fallback() : cachedGet(path, API_SOURCE)) as T | undefined;
+        if (cached !== undefined) return cached;
       }
       if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
     }
     throw await responseError(response);
   }
+  onResponse?.(response);
   const text = await response.text();
   let data: unknown = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = text; }
   }
-  if (method === 'GET') cacheGet(path, data, API_SOURCE);
+  if (method === 'GET') cacheGet(path, data, API_SOURCE, responseTotal(response));
   return data as T;
+}
+
+function withPagination(path: string, pagination?: ListPagination): string {
+  if (!pagination) return path;
+  const query = new URLSearchParams();
+  if (pagination.limit !== undefined) query.set('limit', String(pagination.limit));
+  if (pagination.offset !== undefined) query.set('offset', String(pagination.offset));
+  if (!query.size) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${query.toString()}`;
+}
+
+async function requestPage<T>(path: string, pagination: ListPagination): Promise<PageResult<T>> {
+  const limit = Math.min(100, Math.max(1, pagination.limit ?? 50));
+  const offset = Math.max(0, pagination.offset ?? 0);
+  const paginatedPath = withPagination(path, pagination);
+  let total: number | null = null;
+  const result = await request<T[] | PageResult<T>>(
+    paginatedPath,
+    {},
+    (response) => { total = responseTotal(response); },
+    () => {
+      const cached = cachedPage(paginatedPath, API_SOURCE);
+      if (!cached) return undefined;
+      return { items: cached.items as T[], total: cached.total, limit, offset };
+    }
+  );
+  if (Array.isArray(result)) return { items: result, total, limit, offset };
+  return result;
+}
+
+function hasPagination(pagination?: ListPagination): boolean {
+  return pagination?.limit !== undefined || pagination?.offset !== undefined;
+}
+
+async function requestList<T>(path: string, pagination?: ListPagination): Promise<T[]> {
+  if (!hasPagination(pagination)) return request<T[]>(path);
+  const page = await requestPage<T>(path, pagination!);
+  return page.items;
 }
 
 async function requestBlob(path: string): Promise<Blob> {
@@ -237,8 +297,10 @@ export const setup = (username: string, password: string) =>
 export const logout = () => request<void>('/api/auth/logout', { method: 'POST' });
 export const me = () => request<User>('/api/me');
 
-export const listProducts = (search = '') =>
-  request<Product[]>(`/api/products${search ? `?search=${encodeURIComponent(search)}` : ''}`);
+export const listProducts = (search = '', pagination?: ListPagination) =>
+  requestList<Product>(`/api/products${search ? `?search=${encodeURIComponent(search)}` : ''}`, pagination);
+export const listProductsPage = (search = '', pagination: ListPagination = { limit: 50, offset: 0 }) =>
+  requestPage<Product>(`/api/products${search ? `?search=${encodeURIComponent(search)}` : ''}`, pagination);
 export const getProduct = (id: string) => request<Product>(`/api/products/${id}`);
 export const createProduct = (input: ProductInput) =>
   request<Product>('/api/products', { method: 'POST', body: JSON.stringify(input) });
@@ -249,7 +311,10 @@ export const deleteProduct = (id: string, expectedRevision: number) =>
 export const adjustStock = (id: string, input: StockInput) =>
   request<Product>(`/api/products/${id}/stock`, { method: 'POST', body: JSON.stringify(input) });
 
-export const listSales = () => request<Sale[]>('/api/sales');
+export const listSales = (pagination?: ListPagination) =>
+  requestList<Sale>('/api/sales', pagination);
+export const listSalesPage = (pagination: ListPagination = { limit: 50, offset: 0 }) =>
+  requestPage<Sale>('/api/sales', pagination);
 export const createSale = (lines: SaleLineInput[], options: SaleOptions = {}) =>
   request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify({ lines, ...options }) });
 export const getSaleDetail = (id: string) => request<SaleDetail>(`/api/sales/${encodeURIComponent(id)}`);
@@ -262,8 +327,8 @@ export const cancelSale = async (id: string, input: { expected_revision: number;
 };
 
 export type ContactKind = 'customers' | 'suppliers';
-export const listContacts = (kind: ContactKind, includeInactive = false) =>
-  request<Contact[]>(`/api/${kind}${includeInactive ? '?include_inactive=true' : ''}`);
+export const listContacts = (kind: ContactKind, includeInactive = false, pagination?: ListPagination) =>
+  requestList<Contact>(`/api/${kind}${includeInactive ? '?include_inactive=true' : ''}`, pagination);
 export const getContact = (kind: ContactKind, id: string) =>
   request<Contact>(`/api/${kind}/${encodeURIComponent(id)}`);
 export const createContact = (kind: ContactKind, input: ContactInput) =>
@@ -273,7 +338,8 @@ export const updateContact = (kind: ContactKind, id: string, input: ContactInput
 export const deleteContact = (kind: ContactKind, id: string, expectedRevision: number) =>
   request<void>(`/api/${kind}/${encodeURIComponent(id)}?expected_revision=${expectedRevision}`, { method: 'DELETE' });
 
-export const listPurchaseOrders = () => request<PurchaseOrder[]>('/api/purchase-orders');
+export const listPurchaseOrders = (pagination?: ListPagination) =>
+  requestList<PurchaseOrder>('/api/purchase-orders', pagination);
 export const getPurchaseOrder = (id: string) => request<PurchaseOrder>(`/api/purchase-orders/${encodeURIComponent(id)}`);
 export const createPurchaseOrder = (input: PurchaseOrderInput) =>
   request<PurchaseOrder>('/api/purchase-orders', { method: 'POST', body: JSON.stringify(input) });
@@ -305,9 +371,14 @@ export const getSyncChanges = async (since = 0, allNow = false): Promise<SyncCha
   return changes;
 };
 export const listAuditEvents = () => request<AuditEvent[]>('/api/audit');
-export const listUsers = () => request<User[]>('/api/users');
+export const listUsers = (pagination?: ListPagination) =>
+  requestList<User>('/api/users', pagination);
+export const listUsersPage = (pagination: ListPagination = { limit: 50, offset: 0 }) =>
+  requestPage<User>('/api/users', pagination);
 export const createUser = (input: UserInput) =>
   request<User>('/api/users', { method: 'POST', body: JSON.stringify(input) });
+export const updateUser = (id: string, input: UserUpdateInput) =>
+  request<User>(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) });
 export const restoreBackup = (input: Backup) =>
   request<RestoreResult>('/api/backup/restore', { method: 'POST', body: JSON.stringify(input) });
 

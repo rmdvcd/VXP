@@ -48,6 +48,9 @@
           "201": {
             "description": "Usuario y sesión creados"
           },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
           "409": {
             "description": "La instalación ya está configurada"
           }
@@ -71,6 +74,9 @@
           "200": {
             "description": "Sesión creada"
           },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
           "401": {
             "description": "Credenciales inválidas"
           }
@@ -88,6 +94,9 @@
         "responses": {
           "204": {
             "description": "Sesión cerrada"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -103,6 +112,9 @@
         "responses": {
           "200": {
             "description": "Usuario actual"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -122,11 +134,61 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Lista de productos"
+            "description": "Lista de productos; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       },
@@ -151,11 +213,14 @@
           "201": {
             "description": "Producto creado"
           },
-          "403": {
-            "description": "Rol insuficiente"
-          },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
           },
           "409": {
             "description": "Conflicto de revisión o Idempotency-Key reutilizado con otra solicitud"
@@ -196,6 +261,9 @@
         "responses": {
           "200": {
             "description": "Producto"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "404": {
             "description": "No encontrado"
@@ -243,11 +311,17 @@
           "200": {
             "description": "Producto actualizado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
-          },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         }
       },
@@ -290,11 +364,17 @@
           "204": {
             "description": "Producto desactivado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
-          },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         }
       }
@@ -341,11 +421,17 @@
           "200": {
             "description": "Producto actualizado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
-          },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         }
       }
@@ -360,9 +446,61 @@
         ],
         "responses": {
           "200": {
-            "description": "Lista de ventas"
+            "description": "Lista de ventas; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ]
       },
       "post": {
         "summary": "Registra una venta y desconta existencias",
@@ -387,6 +525,12 @@
           },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
           },
           "409": {
             "description": "Conflicto de revisión o Idempotency-Key reutilizado con otra solicitud"
@@ -417,6 +561,9 @@
         "responses": {
           "200": {
             "description": "Resumen"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -432,6 +579,9 @@
         "responses": {
           "200": {
             "description": "Productos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -447,6 +597,9 @@
         "responses": {
           "200": {
             "description": "Archivo CSV"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -462,6 +615,9 @@
         "responses": {
           "200": {
             "description": "Archivo CSV"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -487,6 +643,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -512,6 +671,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       }
@@ -525,30 +687,33 @@
           }
         ],
         "parameters": [
-      {
-        "name": "since",
-        "in": "query",
-        "schema": {
-          "type": "integer",
-          "format": "int64"
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "all_now",
+            "in": "query",
+            "description": "Si es true, ignora since y devuelve una instantánea completa.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cambios y fecha del servidor; con all_now, instantánea completa"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          }
         }
-      },
-      {
-        "name": "all_now",
-        "in": "query",
-        "description": "Si es true, ignora since y devuelve una instantánea completa.",
-        "required": false,
-        "schema": {
-          "type": "boolean",
-          "default": false
-        }
-      }
-    ],
-    "responses": {
-      "200": {
-        "description": "Cambios y fecha del servidor; con all_now, instantánea completa"
-      }
-    }
       }
     },
     "/api/users": {
@@ -561,9 +726,74 @@
         ],
         "responses": {
           "200": {
-            "description": "Usuarios"
+            "description": "Usuarios; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ]
       },
       "post": {
         "summary": "Crea un usuario comercial; requiere administrador",
@@ -584,7 +814,23 @@
         },
         "responses": {
           "201": {
-            "description": "Usuario creado"
+            "description": "Usuario creado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
           }
         }
       }
@@ -609,7 +855,34 @@
         ],
         "responses": {
           "200": {
-            "description": "Contactos"
+            "description": "Contactos; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         },
         "parameters": [
@@ -619,6 +892,29 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
             }
           }
         ]
@@ -636,6 +932,9 @@
           },
           "400": {
             "description": "Solicitud no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
@@ -665,6 +964,9 @@
           "200": {
             "description": "Contacto"
           },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
           "404": {
             "description": "No encontrado"
           }
@@ -691,11 +993,17 @@
           "200": {
             "description": "Contacto actualizado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         },
         "requestBody": {
@@ -730,11 +1038,14 @@
           "204": {
             "description": "Contacto archivado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         },
         "parameters": [
@@ -767,7 +1078,34 @@
         ],
         "responses": {
           "200": {
-            "description": "Contactos"
+            "description": "Contactos; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         },
         "parameters": [
@@ -777,6 +1115,29 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
             }
           }
         ]
@@ -794,6 +1155,9 @@
           },
           "400": {
             "description": "Solicitud no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
@@ -823,6 +1187,9 @@
           "200": {
             "description": "Contacto"
           },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
           "404": {
             "description": "No encontrado"
           }
@@ -849,11 +1216,17 @@
           "200": {
             "description": "Contacto actualizado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         },
         "requestBody": {
@@ -888,11 +1261,14 @@
           "204": {
             "description": "Contacto archivado"
           },
-          "409": {
-            "description": "Conflicto de revisión"
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         },
         "parameters": [
@@ -927,6 +1303,9 @@
           "200": {
             "description": "Venta y metadatos"
           },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
           "404": {
             "description": "No encontrada"
           }
@@ -958,11 +1337,14 @@
           "400": {
             "description": "Solicitud no válida"
           },
-          "409": {
-            "description": "Conflicto de revisión o venta ya cancelada"
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión o venta ya cancelada"
           }
         },
         "requestBody": {
@@ -997,9 +1379,61 @@
         ],
         "responses": {
           "200": {
-            "description": "Órdenes"
+            "description": "Órdenes; arrays compatibles. Con limit/offset se aplica paginación.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de registros que coinciden con el listado.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Limit": {
+                "description": "Límite efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "X-Offset": {
+                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Número de registros que se omiten. Por defecto 0.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ]
       },
       "post": {
         "summary": "Crea una orden de compra",
@@ -1014,6 +1448,9 @@
           },
           "400": {
             "description": "Solicitud no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
@@ -1042,6 +1479,9 @@
         "responses": {
           "200": {
             "description": "Orden"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "404": {
             "description": "No encontrada"
@@ -1074,11 +1514,14 @@
           "400": {
             "description": "Solicitud no válida"
           },
-          "409": {
-            "description": "Conflicto de revisión"
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
+          },
+          "409": {
+            "description": "Conflicto de revisión"
           }
         },
         "requestBody": {
@@ -1114,6 +1557,9 @@
         "responses": {
           "200": {
             "description": "Configuración regional"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         }
       },
@@ -1130,6 +1576,9 @@
           },
           "400": {
             "description": "Configuración no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
@@ -1158,6 +1607,9 @@
         "responses": {
           "200": {
             "description": "Reporte avanzado"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           }
         },
         "parameters": [
@@ -1192,6 +1644,9 @@
           "200": {
             "description": "Eventos"
           },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
           "403": {
             "description": "Rol insuficiente"
           }
@@ -1209,6 +1664,9 @@
         "responses": {
           "200": {
             "description": "Respaldo JSON"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
           },
           "403": {
             "description": "Rol insuficiente"
@@ -1231,6 +1689,9 @@
           "400": {
             "description": "Respaldo no válido"
           },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
           "403": {
             "description": "Rol insuficiente"
           }
@@ -1243,6 +1704,63 @@
                 "$ref": "#/components/schemas/BackupInput"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/users/{id}": {
+      "put": {
+        "summary": "Actualiza rol, estado o contraseña de un usuario; requiere administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Usuario actualizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol insuficiente"
+          },
+          "404": {
+            "description": "Usuario no encontrado"
+          },
+          "409": {
+            "description": "No se puede desactivar la cuenta propia o eliminar el último administrador activo"
           }
         }
       }
@@ -1265,12 +1783,15 @@
         ],
         "properties": {
           "username": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           },
           "password": {
             "type": "string",
             "format": "password",
-            "minLength": 12
+            "maxLength": 128,
+            "description": "En setup se exigen 12–128 caracteres; en login se verifica contra el hash almacenado."
           }
         }
       },
@@ -1397,11 +1918,15 @@
         ],
         "properties": {
           "username": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
           },
           "password": {
             "type": "string",
-            "format": "password"
+            "format": "password",
+            "minLength": 12,
+            "maxLength": 128
           },
           "role": {
             "type": "string",
@@ -1592,6 +2117,62 @@
           },
           "settings": {
             "$ref": "#/components/schemas/SettingsInput"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "role",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "manager",
+              "operator",
+              "reader"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UserUpdateInput": {
+        "type": "object",
+        "description": "Actualización parcial de un usuario. Al menos una propiedad debe indicarse.",
+        "minProperties": 1,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "manager",
+              "operator",
+              "reader"
+            ]
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Desactivar cierra las sesiones del usuario; no permite desactivar la cuenta propia ni el último administrador activo."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 12,
+            "maxLength": 128,
+            "description": "Nueva contraseña; al cambiarla se cierran las sesiones del usuario."
           }
         }
       }

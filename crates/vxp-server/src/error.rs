@@ -1,5 +1,5 @@
 use axum::{
-    http::StatusCode,
+    http::{header::RETRY_AFTER, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -14,6 +14,8 @@ pub enum AppError {
     Unauthorized,
     #[error("No tienes permisos para realizar esta acción")]
     Forbidden,
+    #[error("Demasiados intentos; inténtalo de nuevo en {retry_after} segundos")]
+    TooManyRequests { retry_after: u64 },
     #[error("Recurso no encontrado")]
     NotFound,
     #[error("Conflicto: {0}")]
@@ -43,6 +45,7 @@ impl IntoResponse for AppError {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Database(_) | Self::Internal(_) | Self::Io(_) => {
@@ -65,7 +68,13 @@ impl IntoResponse for AppError {
             _ => self.to_string(),
         };
         let body = json!({ "error": message });
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Self::TooManyRequests { retry_after } = self {
+            if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
+                response.headers_mut().insert(RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }
 
@@ -85,5 +94,12 @@ mod tests {
         let body = String::from_utf8(body.to_vec()).unwrap();
         assert!(!body.contains("detalle privado"));
         assert!(body.contains("Error interno del servidor"));
+    }
+
+    #[tokio::test]
+    async fn rate_limits_include_retry_after() {
+        let response = AppError::TooManyRequests { retry_after: 30 }.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers().get(RETRY_AFTER).unwrap(), "30");
     }
 }
