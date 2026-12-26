@@ -43,7 +43,7 @@ La auditoría de dependencias debe repetirse ante cada cambio de dependencias y 
 
 ### Estado del árbol actual
 
-Base HEAD: `68dd5f55c2c98b732d619b05812033769dfc9fac`; working tree sin commit; evidencia de `2026-12-18`.
+Base de partida: `68dd5f55c2c98b732d619b05812033769dfc9fac`; evidencia de `2026-12-18`, registrada antes del commit de publicación.
 Entorno: sandbox Linux; Node.js `v22.22.3` y npm `10.9.8`. No hay Rust/Cargo, Windows/PowerShell ni executable de Chromium para Playwright.
 
 | Superficie | Resultado | Comando y salida observada |
@@ -63,7 +63,7 @@ Entorno: sandbox Linux; Node.js `v22.22.3` y npm `10.9.8`. No hay Rust/Cargo, Wi
 | Sintaxis YAML | `OK` | Parser YAML para CI, Desktop y Dependabot. |
 | Hash dummy Argon2 | `OK` (biblioteca temporal) | Verificación con Argon2 real: hash válido y contraseña incorrecta rechazada; no sustituye las pruebas Rust. |
 | Checksums de linters CI | `OK` (metadatos GitHub) | Los digests API de `actionlint_1.7.12_linux_amd64.tar.gz` y `zizmor-x86_64-unknown-linux-gnu.tar.gz` coinciden con los SHA256 fijados; los binarios no se ejecutaron localmente. |
-| Documentación R-01 | `OK` (working tree sin commit) | `review-modules.spec.ts` sigue ausente; las filas históricas se separan de esta ejecución; `git diff --check`: sin errores. |
+| Documentación R-01 | `OK` (validación local) | `review-modules.spec.ts` sigue ausente; las filas históricas se separan de esta ejecución; `git diff --check`: sin errores. |
 
 ### Evidencia histórica de la pasada de sandbox
 
@@ -85,8 +85,11 @@ Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js 
 | Auditoría de producción | `OK` | `npm --prefix apps/web audit --omit=dev`: found 0 vulnerabilities. |
 | Auditoría completa | `FALLO` | `npm audit`: 12 vulnerabilidades de desarrollo (2 bajas, 5 moderadas, 3 altas y 2 críticas). `npm audit fix --dry-run` solo propuso actualizaciones rompientes; no se aplicó ningún fix. |
 | actionlint | `PENDIENTE` | Binario no instalado; la descarga del release oficial no está disponible en este sandbox. |
+| Servidor Rust | `PENDIENTE en este sandbox` | `rustc` y `cargo` no están instalados; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
+| E2E y validación visual/accesibilidad | `OK` (evidencia histórica) | `npx playwright test` en `apps/web` con Chromium 1260; 1 test passed (critical product and sale flow). Capturas nuevas en `artifacts/` generadas al ejecutar el test. Este registro no valida el árbol actual. |
 
-En la pasada anterior, Rust, Desktop y E2E quedaron `PENDIENTE`; para el árbol actual véase **Estado del árbol actual**.
+En la pasada anterior, Rust y Desktop quedaron `PENDIENTE`; el resultado E2E histórico se conserva por separado y no sustituye la validación actual, véase **Estado del árbol actual**.
 
 ### Evidencia de PC heredada de main (2026-12-25)
 

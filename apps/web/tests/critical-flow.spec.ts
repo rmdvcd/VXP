@@ -19,17 +19,19 @@ test('critical product and sale flow', async ({ page }) => {
 
   await page.getByRole('link', { name: 'Productos', exact: true }).click();
   await page.getByRole('button', { name: 'Nuevo producto' }).click();
-  await page.getByLabel('Nombre', { exact: true }).fill('Producto E2E');
-  await page.getByLabel('SKU', { exact: true }).fill(`E2E-${Date.now()}`);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const productName = `ProdTest_${suffix}`;
+  await page.getByLabel('Nombre', { exact: true }).fill(productName);
+  await page.getByLabel('SKU', { exact: true }).fill(`SKU_${suffix}`);
   await page.getByLabel('Precio (centavos)').fill('1000');
   await page.getByLabel('Existencias iniciales').fill('10');
   await page.getByLabel('Alerta de stock').fill('2');
   await page.getByRole('button', { name: 'Crear producto', exact: true }).click();
-  await expect(page.getByText('Producto E2E', { exact: true })).toBeVisible();
+  await expect(page.getByText(productName, { exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Ventas', exact: true }).click();
   const productSelect = page.getByLabel('Producto', { exact: true }).first();
-  const option = productSelect.locator('option', { hasText: 'Producto E2E' }).first();
+  const option = productSelect.locator('option', { hasText: productName }).first();
   const value = await option.getAttribute('value');
   await productSelect.selectOption(value!);
   await page.getByLabel('Cantidad', { exact: true }).first().fill('2');
