@@ -52,14 +52,45 @@ function sale(idValue, lines) {
   return { id: idValue, lines, total_cents: lines.reduce((sum, item) => sum + item.line_total_cents, 0), revision: 1, created_at: now() };
 }
 
-function json(response, status, value) {
+function json(response, status, value, headers = {}) {
   if (status === 204) {
     response.writeHead(status, { 'Access-Control-Allow-Origin': '*' });
     response.end();
     return;
   }
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers': 'X-Total-Count, X-Limit, X-Offset',
+    ...headers
+  });
   response.end(JSON.stringify(value));
+}
+
+function paginatedJson(response, url, value) {
+  const requested = url.searchParams.has('limit') || url.searchParams.has('offset');
+  const total = value.length;
+  let limit = 50;
+  let offset = 0;
+  if (requested) {
+    for (const name of ['limit', 'offset']) {
+      const raw = url.searchParams.getAll(name);
+      if (raw.length > 1 || (raw.length === 1 && !/^\d+$/.test(raw[0]))) {
+        throw Object.assign(new Error(`${name} debe ser un entero no negativo`), { status: 400 });
+      }
+      if (raw.length === 1) {
+        const parsed = Number(raw[0]);
+        if (!Number.isSafeInteger(parsed)) throw Object.assign(new Error(`${name} es demasiado grande`), { status: 400 });
+        if (name === 'limit') limit = Math.min(100, Math.max(1, parsed));
+        else offset = parsed;
+      }
+    }
+  }
+  const items = requested ? value.slice(offset, offset + limit) : value;
+  return json(response, 200, items, {
+    'X-Total-Count': String(total),
+    ...(requested ? { 'X-Limit': String(limit), 'X-Offset': String(offset) } : {})
+  });
 }
 function jsonDownload(response, value, filename) {
   response.writeHead(200, {
@@ -91,13 +122,13 @@ function authorized(request) {
   const valueToken = bearerToken(request.headers.authorization);
   if (!valueToken || !sessions.has(valueToken)) return null;
   const session = sessions.get(valueToken);
-  return session.user;
+  return session.user.active === false ? null : session.user;
 }
 function requireRole(user, roles) {
   if (!user) throw Object.assign(new Error('No autenticado'), { status: 401 });
   if (!roles.includes(user.role)) throw Object.assign(new Error('No tienes permisos para realizar esta acción'), { status: 403 });
 }
-function publicUser(user) { return { id: user.id, username: user.username, role: user.role }; }
+function publicUser(user) { return { id: user.id, username: user.username, role: user.role, active: user.active !== false }; }
 function audit(actor, action, entityType, entityId) {
   auditEvents.unshift({ id: id('audit'), actor_id: actor.id, action, entity_type: entityType, entity_id: entityId, created_at: now() });
 }
@@ -183,7 +214,7 @@ const server = http.createServer(async (request, response) => {
       if (users.length) return error(response, 409, 'Ya existe una instalación configurada');
       const input = await readBody();
       if (!input.username?.trim() || String(input.password || '').length < 12) return error(response, 400, 'Usuario y contraseña de al menos 12 caracteres son obligatorios');
-      const user = { id: id('user'), username: input.username.trim(), passwordHash: hash(input.password), role: 'admin' };
+      const user = { id: id('user'), username: input.username.trim(), passwordHash: hash(input.password), role: 'admin', active: true };
       users.push(user);
       const sessionToken = token(); sessions.set(sessionToken, { user });
       return json(response, 201, { token: sessionToken, user: publicUser(user) });
@@ -191,7 +222,7 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/auth/login' && request.method === 'POST') {
       const input = await readBody();
       const user = users.find((item) => item.username === input.username);
-      if (!user || user.passwordHash !== hash(input.password || '')) return error(response, 401, 'No autenticado');
+      if (!user || user.active === false || user.passwordHash !== hash(input.password || '')) return error(response, 401, 'No autenticado');
       const sessionToken = token(); sessions.set(sessionToken, { user });
       return json(response, 200, { token: sessionToken, user: publicUser(user) });
     }
@@ -255,7 +286,9 @@ const server = http.createServer(async (request, response) => {
       if (!contactId) {
         if (request.method === 'GET') {
           const includeInactive = url.searchParams.get('include_inactive') === 'true';
-          return json(response, 200, list.filter((item) => includeInactive || item.active));
+          const filtered = list.filter((item) => includeInactive || item.active !== false);
+          filtered.sort((left, right) => left.name.localeCompare(right.name, 'es'));
+          return paginatedJson(response, url, filtered);
         }
         if (request.method === 'POST') {
           requireRole(user, ['admin', 'manager']);
@@ -307,7 +340,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (route === '/api/purchase-orders' && request.method === 'GET') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
-      return json(response, 200, [...purchaseOrders].reverse());
+      return paginatedJson(response, url, [...purchaseOrders].reverse());
     }
     if (route === '/api/purchase-orders' && request.method === 'POST') {
       requireRole(user, ['admin', 'manager']);
@@ -393,7 +426,9 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/products' && request.method === 'GET') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       const search = (url.searchParams.get('search') || '').toLowerCase();
-      return json(response, 200, products.filter((item) => item.active && (!search || `${item.name} ${item.sku} ${item.category}`.toLowerCase().includes(search))));
+      const filtered = products.filter((item) => item.active !== false && (!search || `${item.name} ${item.sku} ${item.category}`.toLowerCase().includes(search)));
+      filtered.sort((left, right) => left.name.localeCompare(right.name, 'es'));
+      return paginatedJson(response, url, filtered);
     }
     if (route === '/api/products' && request.method === 'POST') {
       requireRole(user, ['admin', 'manager']);
@@ -449,7 +484,10 @@ const server = http.createServer(async (request, response) => {
       item.stock_on_hand = next; item.revision += 1; item.updated_at = now();
       return json(response, 200, item);
     }
-    if (route === '/api/sales' && request.method === 'GET') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, [...sales].reverse()); }
+    if (route === '/api/sales' && request.method === 'GET') {
+      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      return paginatedJson(response, url, [...sales].reverse());
+    }
     if (route === '/api/sales' && request.method === 'POST') {
       requireRole(user, ['admin', 'manager', 'operator']);
       const input = await readBody();
@@ -577,17 +615,55 @@ const server = http.createServer(async (request, response) => {
         server_time_ms: Date.now()
       });
     }
-    if (route === '/api/users' && request.method === 'GET') { requireRole(user, ['admin']); return json(response, 200, users.map(publicUser)); }
+    if (route === '/api/users' && request.method === 'GET') {
+      requireRole(user, ['admin']);
+      const ordered = [...users].sort((left, right) => left.username.localeCompare(right.username, 'es'));
+      return paginatedJson(response, url, ordered.map(publicUser));
+    }
     if (route === '/api/users' && request.method === 'POST') {
       requireRole(user, ['admin']);
       const input = await readBody();
-      if (!input.username?.trim() || String(input.password || '').length < 12 || !['admin', 'manager', 'operator', 'reader'].includes(input.role)) {
+      const username = typeof input.username === 'string' ? input.username.trim() : '';
+      const password = typeof input.password === 'string' ? input.password : '';
+      if (!username || username.length > 64 || password.length < 12 || password.length > 128 ||
+          !['admin', 'manager', 'operator', 'reader'].includes(input.role)) {
         return error(response, 400, 'Usuario, contraseña y rol no son válidos');
       }
-      if (users.some((item) => item.username === input.username.trim())) return error(response, 409, 'El usuario ya existe');
-      const created = { id: id('user'), username: input.username.trim(), passwordHash: hash(input.password), role: input.role };
+      if (users.some((item) => item.username === username)) return error(response, 409, 'El usuario ya existe');
+      const created = { id: id('user'), username, passwordHash: hash(password), role: input.role, active: true };
       users.push(created);
+      audit(user, 'create_user', 'user', created.id);
       return json(response, 201, publicUser(created));
+    }
+    const userMatch = route.match(/^\/api\/users\/([^/]+)$/);
+    if (userMatch && request.method === 'PUT') {
+      requireRole(user, ['admin']);
+      const target = users.find((item) => item.id === userMatch[1]);
+      if (!target) return error(response, 404, 'Usuario no encontrado');
+      const input = await readBody();
+      if (input.role == null && input.active == null && input.password == null) {
+        return error(response, 400, 'Indica role, active o password para actualizar');
+      }
+      const role = input.role == null ? target.role : input.role;
+      const active = input.active == null ? target.active !== false : input.active;
+      const password = input.password == null ? undefined : input.password;
+      if (!['admin', 'manager', 'operator', 'reader'].includes(role) || typeof active !== 'boolean' ||
+          (password !== undefined && (typeof password !== 'string' || password.length < 12 || password.length > 128))) {
+        return error(response, 400, 'Rol, estado o contraseña no son válidos');
+      }
+      if (target.id === user.id && !active) return error(response, 409, 'No puedes desactivar tu propio usuario');
+      const removesAdmin = target.role === 'admin' && target.active !== false && (role !== 'admin' || !active);
+      if (removesAdmin && users.filter((item) => item.role === 'admin' && item.active !== false).length <= 1) {
+        return error(response, 409, 'Debe quedar al menos un administrador activo');
+      }
+      if (password !== undefined) target.passwordHash = hash(password);
+      target.role = role;
+      target.active = active;
+      if (!active || password !== undefined) {
+        for (const [key, session] of sessions) if (session.user.id === target.id) sessions.delete(key);
+      }
+      audit(user, 'update_user', 'user', target.id);
+      return json(response, 200, publicUser(target));
     }
     return error(response, 404, 'Ruta no encontrada');
   } catch (cause) {

@@ -17,9 +17,11 @@ use vxp_core::{
 use crate::{
     db::{
         get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
-        operation_receipt, raw_operation_request, request_value, store_operation_receipt, Database,
+        operation_receipt, page_bound, page_total, raw_operation_request, request_value,
+        store_operation_receipt, Database,
     },
     error::{AppError, AppResult},
+    migrations::ensure_integrity,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +88,7 @@ fn clean_name(value: &str, label: &str) -> AppResult<String> {
     }
 }
 
-fn record_audit_conn(
+pub(crate) fn record_audit_conn(
     conn: &Connection,
     actor_id: &str,
     action: &str,
@@ -277,6 +279,45 @@ impl Database {
             .query_map([], contact_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(contacts)
+    }
+
+    pub fn list_contacts_page(
+        &self,
+        kind: ContactKind,
+        include_inactive: bool,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<Contact>, usize)> {
+        let table = kind.table();
+        let total = if include_inactive {
+            self.conn().query_row(
+                &format!("SELECT COUNT(*) FROM {table}"),
+                [],
+                |row| row.get::<_, i64>(0),
+            )?
+        } else {
+            self.conn().query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE active=1"),
+                [],
+                |row| row.get::<_, i64>(0),
+            )?
+        };
+        let sql = if include_inactive {
+            format!(
+                "SELECT id,name,email,phone,active,revision,updated_at FROM {table}
+                 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
+            )
+        } else {
+            format!(
+                "SELECT id,name,email,phone,active,revision,updated_at FROM {table}
+                 WHERE active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
+            )
+        };
+        let mut statement = self.conn().prepare(&sql)?;
+        let contacts = statement
+            .query_map(params![page_bound(limit), page_bound(offset)], contact_from_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((contacts, page_total(total)))
     }
 
     pub fn get_contact(&self, kind: ContactKind, id: &str) -> AppResult<Option<Contact>> {
@@ -475,6 +516,33 @@ impl Database {
         ids.iter()
             .map(|id| get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound))
             .collect()
+    }
+
+    pub fn list_purchase_orders_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<PurchaseOrder>, usize)> {
+        let total = self.conn().query_row(
+            "SELECT COUNT(*) FROM purchase_orders",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let ids = {
+            let mut statement = self.conn().prepare(
+                "SELECT id FROM purchase_orders ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
+            )?;
+            statement
+                .query_map(params![page_bound(limit), page_bound(offset)], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let orders = ids
+            .iter()
+            .map(|id| get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound))
+            .collect::<AppResult<Vec<_>>>()?;
+        Ok((orders, page_total(total)))
     }
 
     pub fn get_purchase_order(&self, id: &str) -> AppResult<PurchaseOrder> {
@@ -1276,6 +1344,9 @@ impl Database {
                         backup.settings.utc_offset_minutes
                     ],
                 )?;
+                // Validar antes del commit: cualquier referencia o página
+                // dañada revierte toda la restauración.
+                ensure_integrity(tx)?;
                 record_audit_conn(tx, actor_id, "restore", "backup", "1")?;
                 Ok(RestoreResult { restored: true })
             },
@@ -1283,6 +1354,7 @@ impl Database {
     }
 
     pub fn backup(&self) -> AppResult<Backup> {
+        ensure_integrity(self.conn())?;
         Ok(Backup {
             format_version: 1,
             created_at: Utc::now(),

@@ -18,6 +18,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Hash Argon2id de la contraseña demo pública; no es una credencial de producción.
 const DEMO_ARGON2_HASH = '$argon2id$v=19$m=4096,t=3,p=1$CHUGgfma4hKetDXWWoa4Rw$YsHbssc5P/a4oD6BN/24xZR5kUDsUbAvWEtS1ruTHGc';
 
+// Se deja user_version en 0: al abrir la demo, el servidor aplica la
+// migración versionada y convierte estas tablas al esquema STRICT actual.
 const schema = `
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -26,7 +28,8 @@ CREATE TABLE users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
 );
 CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,
@@ -174,7 +177,7 @@ function insertUsers(db, backup, secondaryCount, passwordHash) {
       role: user.role
     }))
   ];
-  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at) VALUES(?,?,?,?,?)');
+  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active) VALUES(?,?,?,?,?,1)');
   for (const user of users) {
     statement.run(user.id, user.username, passwordHash, user.role, milliseconds(backup.created_at));
   }

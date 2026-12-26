@@ -1,31 +1,37 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { adjustStock, createProduct, deleteProduct, listProducts, updateProduct } from '$lib/api';
-  import { canManageCatalog, canManageSales } from '$lib/authz';
-  import { availableStock, errorMessage, formatMoney, isLowStock } from '$lib/format';
-  import { user } from '$lib/session';
-  import type { Product, ProductInput } from '$lib/types';
-  import Icon from '$lib/components/Icon.svelte';
-  import Modal from '$lib/components/Modal.svelte';
+  import { adjustStock, createProduct, deleteProduct, listProductsPage, updateProduct } from '#lib/api.ts';
+  import { canManageCatalog, canManageSales } from '#lib/authz.ts';
+  import { availableStock, errorMessage, formatMoney, isLowStock } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Product, ProductInput } from '#lib/types.ts';
+  import Icon from '#lib/components/Icon.svelte';
+  import Modal from '#lib/components/Modal.svelte';
 
-  let products: Product[] = [];
-  let loading = true;
-  let error = '';
-  let search = '';
-  let showForm = false;
-  let editing: Product | null = null;
-  let saving = false;
-  let stockProduct: Product | null = null;
-  let productToRemove: Product | null = null;
-  let removing = false;
-  let stockDelta = 1;
-  let stockReason = 'Ajuste manual';
-  let form = emptyForm();
+  let products: Product[] = $state([]);
+  let totalProducts: number | null = $state(null);
+  let loading = $state(true);
+  let loadingMore = $state(false);
+  let error = $state('');
+  let search = $state('');
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let showForm = $state(false);
+  let editing: Product | null = $state(null);
+  let saving = $state(false);
+  let stockProduct: Product | null = $state(null);
+  let productToRemove: Product | null = $state(null);
+  let removing = $state(false);
+  let stockDelta = $state(1);
+  let stockReason = $state('Ajuste manual');
+  let form = $state(emptyForm());
 
-  $: filtered = products.filter((product) => `${product.name} ${product.sku} ${product.category || ''}`.toLowerCase().includes(search.toLowerCase()));
-  $: canEdit = canManageCatalog($user?.role);
-  $: canAdjust = canManageSales($user?.role);
+  let filtered = $derived(products);
+  let hasMore = $derived(totalProducts === null ? products.length >= 50 : products.length < totalProducts);
+  let canEdit = $derived(canManageCatalog($user?.role));
+  let canAdjust = $derived(canManageSales($user?.role));
 
   function emptyForm(): ProductInput {
     return { sku: '', name: '', category: '', price_cents: 0, stock_on_hand: 0, low_stock_threshold: 3 };
@@ -37,7 +43,9 @@
     loading = true;
     error = '';
     try {
-      products = await listProducts();
+      const page = await listProductsPage(search, { limit: 50, offset: 0 });
+      products = page.items;
+      totalProducts = page.total;
     } catch (cause) {
       if (cause instanceof Error && 'status' in cause && cause.status === 401) {
         await goto('/acceso');
@@ -47,6 +55,23 @@
     } finally {
       loading = false;
     }
+  }
+
+  async function loadMore(): Promise<void> {
+    if (loadingMore || !hasMore) return;
+    loadingMore = true;
+    error = '';
+    try {
+      const page = await listProductsPage(search, { limit: 50, offset: products.length });
+      products = [...products, ...page.items.filter((item) => !products.some((current) => current.id === item.id))];
+      totalProducts = page.total;
+    } catch (cause) { error = errorMessage(cause); }
+    finally { loadingMore = false; }
+  }
+
+  function scheduleSearch(): void {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void load(); }, 250);
   }
 
   function openCreate(): void {
@@ -143,12 +168,12 @@
 
 <div class="page-header">
   <div><h1>Productos</h1></div>
-  <div class="page-actions">{#if canEdit}<button class="button button-primary" type="button" on:click={openCreate}><Icon name="plus" size={18} />Nuevo producto</button>{/if}</div>
+  <div class="page-actions">{#if canEdit}<button class="button button-primary" type="button" onclick={openCreate}><Icon name="plus" size={18} />Nuevo producto</button>{/if}</div>
 </div>
 
 {#if error && !showForm && !stockProduct && !productToRemove}<p class="form-error" role="alert">{error}</p>{/if}
 <section class="vxp-card">
-  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} placeholder="Buscar productos" aria-label="Buscar por nombre, SKU o categoría" /></div><span class="badge badge-primary">{filtered.length} resultados</span></div>
+  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} oninput={scheduleSearch} placeholder="Buscar productos" aria-label="Buscar por nombre, SKU o categoría" /></div><span class="badge badge-primary">{totalProducts ?? filtered.length} resultados</span></div>
   {#if loading}
     <div class="vxp-stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
   {:else if filtered.length}
@@ -159,20 +184,21 @@
           <td data-label="Precio">{formatMoney(product.price_cents)}</td>
           <td data-label="Existencias"><strong>{availableStock(product)} uds.</strong><small>{product.stock_reserved} reservadas</small></td>
           <td data-label="Estado"><span class="badge {isLowStock(product) ? 'badge-warning' : 'badge-success'}">{isLowStock(product) ? 'Stock bajo' : 'Disponible'}</span></td>
-          {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" on:click={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" on:click={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" on:click={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
+          {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" onclick={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" onclick={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" onclick={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
         </tr>
       {/each}
     </tbody></table></div>
   {:else}
-    <div class="empty-state"><h3>{search ? 'Sin coincidencias' : 'Sin productos'}</h3>{#if !search && canEdit}<button class="button button-primary" type="button" on:click={openCreate}>Crear producto</button>{/if}</div>
+    <div class="empty-state"><h3>{search ? 'Sin coincidencias' : 'Sin productos'}</h3>{#if !search && canEdit}<button class="button button-primary" type="button" onclick={openCreate}>Crear producto</button>{/if}</div>
   {/if}
+  {#if hasMore && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMore} onclick={loadMore}>{loadingMore ? 'Cargando…' : 'Cargar más productos'}</button>{/if}
 </section>
 
 {#if showForm}
-  <Modal labelledBy="product-form-title" on:close={closeForm}>
-    <div class="vxp-modal-header"><div><h2 id="product-form-title">{editing ? editing.name : 'Crear producto'}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeForm}><Icon name="close" /></button></div>
+  <Modal labelledBy="product-form-title" onClose={closeForm}>
+    <div class="vxp-modal-header"><div><h2 id="product-form-title">{editing ? editing.name : 'Crear producto'}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeForm}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-    <form on:submit|preventDefault={submitProduct}>
+    <form onsubmit={preventDefault(submitProduct)}>
       <div class="form-grid">
         <div class="field"><label for="product-name">Nombre</label><input id="product-name" bind:value={form.name} required placeholder="Ej. Café molido" /></div>
         <div class="field"><label for="product-sku">SKU</label><input id="product-sku" bind:value={form.sku} required placeholder="Ej. CAFE-001" /></div>
@@ -181,28 +207,28 @@
         <div class="field"><label for="product-stock">Existencias iniciales</label><input id="product-stock" type="number" min="0" step="1" bind:value={form.stock_on_hand} required disabled={Boolean(editing)} /></div>
         <div class="field"><label for="product-threshold">Alerta de stock</label><input id="product-threshold" type="number" min="0" step="1" bind:value={form.low_stock_threshold} required /></div>
       </div>
-      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} on:click={closeForm}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : editing ? 'Guardar cambios' : 'Crear producto'}</button></div>
+      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeForm}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : editing ? 'Guardar cambios' : 'Crear producto'}</button></div>
     </form>
   </Modal>
 {/if}
 
 {#if stockProduct}
-  <Modal compact labelledBy="stock-title" on:close={closeStock}>
-    <div class="vxp-modal-header"><div><h2 id="stock-title">Ajustar {stockProduct.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} on:click={closeStock}><Icon name="close" /></button></div>
+  <Modal compact labelledBy="stock-title" onClose={closeStock}>
+    <div class="vxp-modal-header"><div><h2 id="stock-title">Ajustar {stockProduct.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeStock}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-    <form on:submit|preventDefault={submitStock}>
+    <form onsubmit={preventDefault(submitStock)}>
       <p class="small">Existencias actuales: <strong>{stockProduct.stock_on_hand}</strong>. Usa un número negativo para salidas o positivo para entradas.</p>
       <div class="form-grid"><div class="field"><label for="stock-delta">Cantidad</label><input id="stock-delta" type="number" step="1" bind:value={stockDelta} required /></div><div class="field"><label for="stock-reason">Motivo</label><input id="stock-reason" bind:value={stockReason} required /></div></div>
-      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} on:click={closeStock}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving || stockDelta === 0}>{saving ? 'Registrando…' : 'Registrar movimiento'}</button></div>
+      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeStock}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving || stockDelta === 0}>{saving ? 'Registrando…' : 'Registrar movimiento'}</button></div>
     </form>
   </Modal>
 {/if}
 
 {#if productToRemove}
-  <Modal compact labelledBy="remove-title" describedBy="remove-description" on:close={closeRemove}>
-    <div class="vxp-modal-header"><div><h2 id="remove-title">Desactivar {productToRemove.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={removing} on:click={closeRemove}><Icon name="close" /></button></div>
+  <Modal compact labelledBy="remove-title" describedBy="remove-description" onClose={closeRemove}>
+    <div class="vxp-modal-header"><div><h2 id="remove-title">Desactivar {productToRemove.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={removing} onclick={closeRemove}><Icon name="close" /></button></div>
     <p id="remove-description" class="small">El producto dejará de estar disponible para nuevas ventas. Las ventas históricas se conservarán.</p>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-    <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={removing} on:click={closeRemove}>Cancelar</button><button class="button button-danger" type="button" disabled={removing} on:click={remove}>{removing ? 'Desactivando…' : 'Desactivar producto'}</button></div>
+    <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={removing} onclick={closeRemove}>Cancelar</button><button class="button button-danger" type="button" disabled={removing} onclick={remove}>{removing ? 'Desactivando…' : 'Desactivar producto'}</button></div>
   </Modal>
 {/if}

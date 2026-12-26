@@ -1,46 +1,153 @@
 <script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createUser, listUsers } from '$lib/api';
-  import { canManageUsers } from '$lib/authz';
-  import { errorMessage } from '$lib/format';
-  import { user } from '$lib/session';
-  import type { Role, User, UserInput } from '$lib/types';
-  import Feedback from '$lib/components/Feedback.svelte';
-  import PageHeader from '$lib/components/PageHeader.svelte';
-  import PageState from '$lib/components/PageState.svelte';
+  import { createUser, listUsersPage, updateUser } from '#lib/api.ts';
+  import { canManageUsers } from '#lib/authz.ts';
+  import { errorMessage } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Role, User, UserInput, UserUpdateInput } from '#lib/types.ts';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import Icon from '#lib/components/Icon.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
+  import PageState from '#lib/components/PageState.svelte';
 
-  let users: User[] = [];
-  let loading = true;
-  let saving = false;
-  let error = '';
-  let success = '';
-  let form: UserInput = { username: '', password: '', role: 'operator' };
-  $: allowed = canManageUsers($user?.role);
+  let users: User[] = $state([]);
+  let totalUsers: number | null = $state(null);
+  let loading = $state(true);
+  let loadingMore = $state(false);
+  let saving = $state(false);
+  let error = $state('');
+  let success = $state('');
+  let dialogError = $state('');
+  let form: UserInput = $state({ username: '', password: '', role: 'operator' });
+  let editing: User | null = $state(null);
+  let editRole: Role = $state('operator');
+  let editPassword = $state('');
+  let activeUser: User | null = $state(null);
+  let allowed = $derived(canManageUsers($user?.role));
+  let hasMore = $derived(totalUsers === null ? users.length >= 50 : users.length < totalUsers);
+  let activeAdminCount = $derived(users.filter((item) => item.active && item.role === 'admin').length);
 
   onMount(() => { if (allowed) void load(); else loading = false; });
 
   async function load(): Promise<void> {
     loading = true;
     error = '';
-    try { users = await listUsers(); }
-    catch (cause) {
+    try {
+      const page = await listUsersPage({ limit: 50, offset: 0 });
+      users = page.items;
+      totalUsers = page.total;
+    } catch (cause) {
       if (cause instanceof Error && 'status' in cause && cause.status === 401) await goto('/acceso');
       else error = errorMessage(cause);
     } finally { loading = false; }
   }
 
+  async function loadMore(): Promise<void> {
+    if (loadingMore || !hasMore) return;
+    loadingMore = true;
+    error = '';
+    try {
+      const page = await listUsersPage({ limit: 50, offset: users.length });
+      users = [...users, ...page.items.filter((item) => !users.some((current) => current.id === item.id))];
+      totalUsers = page.total;
+    } catch (cause) { error = errorMessage(cause); }
+    finally { loadingMore = false; }
+  }
+
   async function submit(): Promise<void> {
+    if (!allowed) return;
     saving = true;
     error = '';
     success = '';
     try {
-      await createUser({ ...form, role: form.role as Role });
+      await createUser({ ...form });
       success = 'Usuario creado.';
       form = { username: '', password: '', role: 'operator' };
       await load();
     } catch (cause) { error = errorMessage(cause); }
     finally { saving = false; }
+  }
+
+  function openEdit(item: User): void {
+    if (!allowed) return;
+    editing = item;
+    editRole = item.role;
+    editPassword = '';
+    dialogError = '';
+    success = '';
+  }
+
+  function closeEdit(): void {
+    if (saving) return;
+    editing = null;
+    editPassword = '';
+    dialogError = '';
+  }
+
+  async function submitEdit(): Promise<void> {
+    const current = editing;
+    if (!current || !allowed) return;
+    if (editPassword && (editPassword.length < 12 || editPassword.length > 128)) {
+      dialogError = 'La nueva contraseña debe tener entre 12 y 128 caracteres.';
+      return;
+    }
+    const input: UserUpdateInput = { role: editRole };
+    if (editPassword) input.password = editPassword;
+    saving = true;
+    dialogError = '';
+    success = '';
+    try {
+      const updated = await updateUser(current.id, input);
+      editing = null;
+      editPassword = '';
+      success = `Usuario ${updated.username} actualizado.`;
+      await load();
+    } catch (cause) { dialogError = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  function requestActive(item: User): void {
+    if (!allowed) return;
+    if (item.active && item.id === $user?.id) {
+      dialogError = 'No puedes desactivar tu propia cuenta.';
+      return;
+    }
+    activeUser = item;
+    dialogError = '';
+    success = '';
+  }
+
+  function closeActive(): void {
+    if (saving) return;
+    activeUser = null;
+    dialogError = '';
+  }
+
+  async function confirmActive(): Promise<void> {
+    const current = activeUser;
+    if (!current || !allowed) return;
+    if (current.active && current.id === $user?.id) {
+      dialogError = 'No puedes desactivar tu propia cuenta.';
+      return;
+    }
+    saving = true;
+    dialogError = '';
+    success = '';
+    try {
+      const updated = await updateUser(current.id, { active: !current.active });
+      activeUser = null;
+      success = updated.active ? 'Usuario reactivado.' : 'Usuario desactivado; sus sesiones se cerraron.';
+      await load();
+    } catch (cause) { dialogError = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  function isLastActiveAdmin(item: User): boolean {
+    return item.active && item.role === 'admin' && activeAdminCount === 1 && totalUsers !== null && users.length >= totalUsers;
   }
 </script>
 
@@ -50,18 +157,52 @@
 {#if !allowed}<p class="form-error" role="alert">Solo un administrador puede gestionar usuarios.</p>{:else}
   <Feedback {error} {success} />
   <div class="dashboard-grid">
-    <section class="vxp-card"><div class="section-header"><h2>Usuarios</h2><span class="badge badge-primary">{users.length}</span></div>
-      <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" on:retry={load}>
-        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th></tr></thead><tbody>{#each users as item (item.id)}<tr><td data-label="Usuario"><strong>{item.username}</strong></td><td data-label="Rol">{item.role}</td></tr>{/each}</tbody></table></div>
+    <section class="vxp-card">
+      <div class="section-header"><h2>Usuarios</h2><span class="badge badge-primary">{totalUsers === null ? users.length : `${users.length} de ${totalUsers}`}</span></div>
+      <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" onRetry={load}>
+        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+          {#each users as item (item.id)}<tr>
+            <td data-label="Usuario"><strong>{item.username}</strong>{#if item.id === $user?.id}<small>Tu cuenta</small>{/if}</td>
+            <td data-label="Rol">{item.role}</td>
+            <td data-label="Estado"><span class="badge {item.active ? 'badge-success' : 'badge-warning'}">{item.active ? 'Activo' : 'Inactivo'}</span></td>
+            <td data-label="Acciones"><div class="row" style="justify-content:flex-end">
+              <button class="icon-button" type="button" aria-label={`Editar ${item.username}`} title="Editar rol o contraseña" onclick={() => openEdit(item)}><Icon name="edit" size={17} /></button>
+              <button class="button button-ghost button-small" type="button" disabled={(item.active && item.id === $user?.id) || isLastActiveAdmin(item)} title={item.active && item.id === $user?.id ? 'No puedes desactivar tu propia cuenta' : item.active ? 'Desactivar usuario' : 'Reactivar usuario'} onclick={() => requestActive(item)}>{item.active ? 'Desactivar' : 'Reactivar'}</button>
+            </div></td>
+          </tr>{/each}
+        </tbody></table></div>
       </PageState>
+      {#if hasMore && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMore} onclick={loadMore}>{loadingMore ? 'Cargando…' : 'Cargar más usuarios'}</button>{/if}
     </section>
     <section class="vxp-card"><div class="section-header"><h2>Nuevo usuario</h2></div>
-      <form on:submit|preventDefault={submit} class="vxp-stack">
-        <div class="field"><label for="new-username">Usuario</label><input id="new-username" bind:value={form.username} required autocomplete="off" /></div>
-        <div class="field"><label for="new-password">Contraseña</label><input id="new-password" type="password" bind:value={form.password} required minlength="12" autocomplete="new-password" /><span class="field-hint">Mínimo 12 caracteres.</span></div>
+      <form onsubmit={preventDefault(submit)} class="vxp-stack">
+        <div class="field"><label for="new-username">Usuario</label><input id="new-username" bind:value={form.username} required autocomplete="off" maxlength="64" /></div>
+        <div class="field"><label for="new-password">Contraseña</label><input id="new-password" type="password" bind:value={form.password} required minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres.</span></div>
         <div class="field"><label for="new-role">Rol</label><select id="new-role" bind:value={form.role}><option value="admin">Administrador</option><option value="manager">Gerente</option><option value="operator">Operador</option><option value="reader">Lector</option></select></div>
         <button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Creando…' : 'Crear usuario'}</button>
       </form>
     </section>
   </div>
+{/if}
+
+{#if editing}
+  <Modal labelledBy="edit-user-title" describedBy="edit-user-description" onClose={closeEdit}>
+    <div class="vxp-modal-header"><div><h2 id="edit-user-title">Editar {editing.username}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeEdit}><Icon name="close" /></button></div>
+    <p id="edit-user-description" class="small">Actualiza el rol o establece una nueva contraseña. Si dejas la contraseña vacía se conservará la actual.</p>
+    {#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}
+    <form onsubmit={preventDefault(submitEdit)} class="vxp-stack">
+      <div class="field"><label for="edit-role">Rol</label><select id="edit-role" bind:value={editRole}><option value="admin">Administrador</option><option value="manager">Gerente</option><option value="operator">Operador</option><option value="reader">Lector</option></select></div>
+      <div class="field"><label for="edit-password">Nueva contraseña <span class="muted">(opcional)</span></label><input id="edit-password" type="password" bind:value={editPassword} minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres; vacía para no cambiarla.</span></div>
+      <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeEdit}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button></div>
+    </form>
+  </Modal>
+{/if}
+
+{#if activeUser}
+  <Modal compact labelledBy="active-user-title" describedBy="active-user-description" onClose={closeActive}>
+    <div class="vxp-modal-header"><div><h2 id="active-user-title">{activeUser.active ? 'Desactivar' : 'Reactivar'} {activeUser.username}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeActive}><Icon name="close" /></button></div>
+    <p id="active-user-description" class="small">{activeUser.active ? 'El usuario no podrá iniciar sesión y se cerrarán sus sesiones. El historial se conservará.' : 'El usuario volverá a poder iniciar sesión.'}</p>
+    {#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}
+    <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeActive}>Cancelar</button><button class="button {activeUser.active ? 'button-danger' : 'button-primary'}" type="button" disabled={saving} onclick={confirmActive}>{saving ? 'Guardando…' : activeUser.active ? 'Desactivar usuario' : 'Reactivar usuario'}</button></div>
+  </Modal>
 {/if}

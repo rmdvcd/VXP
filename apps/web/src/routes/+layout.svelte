@@ -1,21 +1,28 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { page } from '$app/stores';
-  import AppShell from '$lib/components/AppShell.svelte';
-  import { restoreSession, sessionReady, user } from '$lib/session';
-  import { getSettings, syncPendingOperations } from '$lib/api';
-  import { configureFormatting } from '$lib/format';
-  import { canAccessPath } from '$lib/authz';
-  import { initTheme } from '$lib/theme';
+  import { page } from '$app/state';
+  import AppShell from '#lib/components/AppShell.svelte';
+  import { restoreSession, sessionReady, user } from '#lib/session.ts';
+  import { getSettings, syncPendingOperations } from '#lib/api.ts';
+  import { configureFormatting } from '#lib/format.ts';
+  import { canAccessPath } from '#lib/authz.ts';
+  import { initTheme } from '#lib/theme.ts';
   import '../app.css';
-
-  let mounted = false;
-  $: isStandalone = $page.url.pathname === '/acceso';
-  $: allowed = canAccessPath($page.url.pathname, $user?.role);
-  $: if (mounted && $sessionReady && !isStandalone && !$user) {
-    void goto('/acceso', { replaceState: true });
+  interface Props {
+    children?: import('svelte').Snippet;
   }
+
+  let { children }: Props = $props();
+
+  let mounted = $state(false);
+  let isStandalone = $derived(page.url.pathname === '/acceso');
+  let allowed = $derived(canAccessPath(page.url.pathname, $user?.role));
+  $effect(() => {
+    if (mounted && $sessionReady && !isStandalone && !$user) {
+      void goto('/acceso', { replace: true });
+    }
+  });
 
   onMount(() => {
     initTheme();
@@ -55,7 +62,7 @@
 {#if !mounted && !isStandalone}
   <div class="app-loading" role="status"><span class="spinner"></span> Cargando VXP…</div>
 {:else if isStandalone}
-  <slot />
+  {@render children?.()}
 {:else if !$sessionReady}
   <div class="app-loading" role="status"><span class="spinner"></span> Preparando tu sesión…</div>
 {:else if !$user}
@@ -63,5 +70,5 @@
 {:else if !allowed}
   <div class="centered-state"><h1>Acceso restringido</h1><p>Rol insuficiente.</p><a class="button button-primary" href="/">Panel</a></div>
 {:else}
-  <AppShell><slot /></AppShell>
+  <AppShell>{@render children?.()}</AppShell>
 {/if}

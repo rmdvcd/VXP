@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$app/environment', () => ({ browser: true }));
+vi.mock('$app/env', () => ({ browser: true }));
 
 import {
   ApiError,
@@ -33,7 +33,7 @@ import type { AuthResponse, ProductInput } from './types';
 
 const session: AuthResponse = {
   token: 'token-de-prueba',
-  user: { id: 'user-1', username: 'admin', role: 'admin' }
+  user: { id: 'user-1', username: 'admin', role: 'admin', active: true }
 };
 
 const productInput: ProductInput = {

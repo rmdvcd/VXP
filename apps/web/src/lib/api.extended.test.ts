@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$app/environment', () => ({ browser: true }));
+vi.mock('$app/env', () => ({ browser: true }));
 
 import {
   cancelSale,
@@ -68,7 +68,7 @@ describe('API client_extended', () => {
     clearOfflineData();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
-    saveSession({ token: 'token-de-prueba', user: { id: 'user-1', username: 'admin', role: 'admin' } });
+    saveSession({ token: 'token-de-prueba', user: { id: 'user-1', username: 'admin', role: 'admin', active: true } });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:test') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});

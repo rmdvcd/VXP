@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { pendingOfflineCount } from '$lib/api';
-  import { offlineCacheIsStale, offlineMetadata } from '$lib/offline';
+  import { pendingOfflineCount } from '#lib/api.ts';
+  import { offlineCacheIsStale, offlineMetadata } from '#lib/offline.ts';
   import Icon from './Icon.svelte';
 
-  let online = true;
-  let pending = 0;
-  let stale = false;
-  let source = '';
+  let online = $state(true);
+  let pending = $state(0);
+  let stale = $state(false);
+  let source = $state('');
 
   function refresh(): void {
     online = navigator.onLine;
@@ -26,9 +26,9 @@
     };
   });
 
-  $: label = !online ? 'Sin conexión' : pending ? `${pending} pendientes` : stale ? 'Caché antiguo' : 'En línea';
-  $: tone = !online || pending || stale ? 'badge-warning' : 'badge-success';
-  $: icon = !online ? 'wifi-off' : pending || stale ? 'refresh' : 'wifi';
+  let label = $derived(!online ? 'Sin conexión' : pending ? `${pending} pendientes` : stale ? 'Caché antiguo' : 'En línea');
+  let tone = $derived(!online || pending || stale ? 'badge-warning' : 'badge-success');
+  let icon = $derived(!online ? 'wifi-off' : pending || stale ? 'refresh' : 'wifi');
 </script>
 
 <span class="badge {tone} connection-status" title={source ? `Origen de caché: ${source}` : 'Estado de conexión y sincronización'} role="status">

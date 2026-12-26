@@ -1,6 +1,10 @@
 <script lang="ts">
-  export let error = '';
-  export let success = '';
+  interface Props {
+    error?: string;
+    success?: string;
+  }
+
+  let { error = '', success = '' }: Props = $props();
 </script>
 
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}

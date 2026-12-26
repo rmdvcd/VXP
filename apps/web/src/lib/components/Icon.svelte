@@ -1,6 +1,10 @@
 <script lang="ts">
-  export let name: string = 'box';
-  export let size: number = 20;
+  interface Props {
+    name?: string;
+    size?: number;
+  }
+
+  let { name = 'box', size = 20 }: Props = $props();
 </script>
 
 <svg

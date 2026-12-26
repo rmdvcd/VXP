@@ -4,6 +4,25 @@ export interface User {
   id: string;
   username: string;
   role: Role;
+  active: boolean;
+}
+
+export interface UserUpdateInput {
+  role?: Role;
+  active?: boolean;
+  password?: string;
+}
+
+export interface ListPagination {
+  limit?: number;
+  offset?: number;
+}
+
+export interface PageResult<T> {
+  items: T[];
+  total: number | null;
+  limit: number;
+  offset: number;
 }
 
 export interface UserInput {

@@ -1,8 +1,8 @@
 use axum::{
-    extract::{Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
     Json, Router,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -18,11 +18,11 @@ use vxp_core::{
 use crate::{
     auth::{
         authenticate, authenticate_admin, create_session, hash_password, hash_token, require_role,
-        verify_password, AuthUser,
+        verify_password, AuthUser, DUMMY_PASSWORD_HASH,
     },
     db::{Summary, UserRecord},
     error::{AppError, AppResult},
-    extended::{ContactKind, ExtendedSyncChanges, RestoreResult},
+    extended::{record_audit_conn, ContactKind, ExtendedSyncChanges, RestoreResult},
     AppState,
 };
 
@@ -30,6 +30,155 @@ use crate::{
 struct CredentialsRequest {
     username: String,
     password: String,
+}
+
+const MAX_USERNAME_CHARS: usize = 64;
+const MAX_PASSWORD_CHARS: usize = 128;
+const AUTH_BODY_BYTES: usize = 4_096;
+/// Backup/restore puede contener varios años de movimientos; 64 MiB es un
+/// límite explícito amplia, no el default de Axum de 2 MiB.
+pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+fn validate_credentials(request: &CredentialsRequest, setup: bool) -> AppResult<()> {
+    let username_length = request.username.trim().chars().count();
+    if username_length == 0 || username_length > MAX_USERNAME_CHARS {
+        return Err(AppError::Validation(format!(
+            "El usuario debe tener entre 1 y {MAX_USERNAME_CHARS} caracteres"
+        )));
+    }
+    let password_length = request.password.chars().count();
+    if password_length > MAX_PASSWORD_CHARS || (setup && password_length < 12) {
+        return Err(AppError::Validation(if setup {
+            format!("La contraseña debe tener entre 12 y {MAX_PASSWORD_CHARS} caracteres")
+        } else {
+            format!("La contraseña no puede superar {MAX_PASSWORD_CHARS} caracteres")
+        }));
+    }
+    Ok(())
+}
+
+fn validate_password(password: &str) -> AppResult<()> {
+    let length = password.chars().count();
+    if !(12..=MAX_PASSWORD_CHARS).contains(&length) {
+        return Err(AppError::Validation(format!(
+            "La contraseña debe tener entre 12 y {MAX_PASSWORD_CHARS} caracteres"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_new_user(request: &UserRequest) -> AppResult<()> {
+    let username_length = request.username.trim().chars().count();
+    if username_length == 0 || username_length > MAX_USERNAME_CHARS {
+        return Err(AppError::Validation(format!(
+            "El usuario debe tener entre 1 y {MAX_USERNAME_CHARS} caracteres"
+        )));
+    }
+    validate_password(&request.password)
+}
+
+fn auth_key(username: &str) -> String {
+    format!("auth:{}", username.trim().to_lowercase())
+}
+
+const DEFAULT_PAGE_SIZE: usize = 50;
+const MAX_PAGE_SIZE: usize = 100;
+
+struct Page<T> {
+    items: Vec<T>,
+    total: usize,
+    limit: usize,
+    offset: usize,
+    requested: bool,
+}
+
+impl PaginationQuery {
+    fn requested(&self) -> bool {
+        self.limit.is_some() || self.offset.is_some()
+    }
+
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
+    }
+
+    fn offset(&self) -> usize {
+        self.offset.unwrap_or(0)
+    }
+}
+
+fn page_from_parts<T>(items: Vec<T>, total: usize, query: &PaginationQuery) -> Page<T> {
+    Page {
+        items,
+        total,
+        limit: query.limit(),
+        offset: query.offset(),
+        requested: query.requested(),
+    }
+}
+
+fn paginate<T>(items: Vec<T>, query: &PaginationQuery) -> Page<T> {
+    let total = items.len();
+    if !query.requested() {
+        // Compatibilidad: los clientes que no piden página reciben todo.
+        return page_from_parts(items, total, query);
+    }
+    let page = page_from_parts(Vec::new(), total, query);
+    Page {
+        items: items.into_iter().skip(page.offset).take(page.limit).collect(),
+        ..page
+    }
+}
+
+fn pagination_response<T: Serialize>(page: Page<T>) -> AppResult<Response> {
+    let Page {
+        items,
+        total,
+        limit,
+        offset,
+        requested,
+    } = page;
+    let mut response = (StatusCode::OK, Json(items)).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        HeaderName::from_static("x-total-count"),
+        HeaderValue::from_str(&total.to_string()).unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    if requested {
+        headers.insert(
+            HeaderName::from_static("x-limit"),
+            HeaderValue::from_str(&limit.to_string()).unwrap_or_else(|_| HeaderValue::from_static("50")),
+        );
+        headers.insert(
+            HeaderName::from_static("x-offset"),
+            HeaderValue::from_str(&offset.to_string()).unwrap_or_else(|_| HeaderValue::from_static("0")),
+        );
+    }
+    Ok(response)
+}
+
+fn record_auth_audit(state: &AppState, actor_id: &str, action: &str, username: &str) {
+    // La auditoría es best-effort: un fallo de escritura no convierte un 401
+    // esperado en un error interno ni expone la contraseña.
+    if let Ok(db) = state.db() {
+        let _ = record_audit_conn(db.conn(), actor_id, action, "auth", username);
+    }
+}
+
+fn register_auth_failure(
+    state: &AppState,
+    key: &str,
+    actor_id: &str,
+    username: &str,
+    operation: &str,
+) -> AppResult<Option<u64>> {
+    let retry_after = state.auth_rate()?.record_failure(key);
+    let action = if retry_after.is_some() {
+        format!("{operation}_blocked")
+    } else {
+        format!("{operation}_failed")
+    };
+    record_auth_audit(state, actor_id, &action, username);
+    Ok(retry_after)
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +243,8 @@ struct RevisionQuery {
 struct ContactQuery {
     #[serde(default)]
     include_inactive: bool,
+    #[serde(flatten)]
+    pagination: PaginationQuery,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +256,14 @@ struct AdvancedReportQuery {
 #[derive(Debug, Deserialize)]
 struct ProductQuery {
     search: Option<String>,
+    #[serde(flatten)]
+    pagination: PaginationQuery,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PaginationQuery {
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,11 +280,19 @@ struct UserRequest {
     role: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct UserUpdateRequest {
+    role: Option<String>,
+    active: Option<bool>,
+    password: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct UserResponse {
     id: String,
     username: String,
     role: Role,
+    active: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,11 +302,16 @@ struct AuthResponse {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/healthz", get(health))
-        .route("/api/auth/status", get(auth_status))
+    // El límite se aplica solo a credenciales; backups y demás cuerpos
+    // conservan su límite global independiente.
+    let auth_routes = Router::new()
         .route("/api/auth/setup", post(setup))
         .route("/api/auth/login", post(login))
+        .layer(DefaultBodyLimit::max(AUTH_BODY_BYTES));
+    Router::new()
+        .merge(auth_routes)
+        .route("/healthz", get(health))
+        .route("/api/auth/status", get(auth_status))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/products", get(list_products).post(create_product))
@@ -187,10 +359,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/export/sales.json", get(export_sales_json))
         .route("/api/sync/changes", get(sync_changes))
         .route("/api/users", get(list_users).post(create_user))
+        .route("/api/users/{id}", put(update_user))
         .route("/api/openapi.json", get(openapi))
         // Estos fallbacks internos impiden que el static-web devuelva HTML para API desconocidas.
         .route("/api", any(api_not_found))
         .route("/api/{*path}", any(api_not_found))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
 
@@ -217,9 +391,18 @@ async fn setup(
     State(state): State<AppState>,
     Json(request): Json<CredentialsRequest>,
 ) -> AppResult<(StatusCode, Json<AuthResponse>)> {
+    validate_credentials(&request, true)?;
+    let key = auth_key(&request.username);
+    state.auth_rate()?.check(&key)?;
     {
         let db = state.db()?;
         if db.user_count()? != 0 {
+            let normalized = request.username.trim().to_lowercase();
+            if let Some(retry_after) =
+                register_auth_failure(&state, &key, "anonymous", &normalized, "setup")?
+            {
+                return Err(AppError::TooManyRequests { retry_after });
+            }
             return Err(AppError::Conflict(
                 "Ya existe una instalación configurada".into(),
             ));
@@ -240,6 +423,7 @@ async fn setup(
     }
     let user = db.create_user(&request.username, password_hash, "admin")?;
     let token = create_session(&mut db, &user.id)?;
+    state.auth_rate()?.reset(&key);
     Ok((
         StatusCode::CREATED,
         Json(AuthResponse {
@@ -253,20 +437,48 @@ async fn login(
     State(state): State<AppState>,
     Json(request): Json<CredentialsRequest>,
 ) -> AppResult<Json<AuthResponse>> {
+    validate_credentials(&request, false)?;
+    let key = auth_key(&request.username);
+    state.auth_rate()?.check(&key)?;
     let user = {
         let db = state.db()?;
         db.find_user_by_username(request.username.trim())?
-            .ok_or(AppError::Unauthorized)?
     };
+    let normalized = request.username.trim().to_lowercase();
+    let password_hash = user
+        .as_ref()
+        .map(|record| record.password_hash.clone())
+        .unwrap_or_else(|| DUMMY_PASSWORD_HASH.to_owned());
+    // Tanto usuarios existentes como inexistentes ejecutan Argon2. El
+    // resultado del hash dummy se descarta: nunca autenticará a un usuario
+    // que no existe.
     let valid = offload_blocking({
         let password = request.password.clone();
-        let password_hash = user.password_hash.clone();
         move || Ok(verify_password(&password, &password_hash))
     })
     .await?;
-    if !valid {
+    let Some(user) = user else {
+        let actor_id = "anonymous";
+        if let Some(retry_after) =
+            register_auth_failure(&state, &key, actor_id, &normalized, "login")?
+        {
+            return Err(AppError::TooManyRequests { retry_after });
+        }
+        return Err(AppError::Unauthorized);
+    };
+    if !user.active || !valid {
+        if let Some(retry_after) = register_auth_failure(
+            &state,
+            &key,
+            &user.id,
+            &normalized,
+            "login",
+        )? {
+            return Err(AppError::TooManyRequests { retry_after });
+        }
         return Err(AppError::Unauthorized);
     }
+    state.auth_rate()?.reset(&key);
     let mut db = state.db()?;
     let token = create_session(&mut db, &user.id)?;
     Ok(Json(AuthResponse {
@@ -293,6 +505,7 @@ async fn me(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json
         id: user.id,
         username: user.username,
         role: user.role,
+        active: true,
     }))
 }
 
@@ -300,11 +513,20 @@ async fn list_products(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ProductQuery>,
-) -> AppResult<Json<Vec<Product>>> {
+) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
+    let search = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if query.pagination.requested() && search.is_none() {
+        let (products, total) = db.list_products_page(query.pagination.limit(), query.pagination.offset())?;
+        return pagination_response(page_from_parts(products, total, &query.pagination));
+    }
     let mut products = db.list_products()?;
-    if let Some(search) = query.search.filter(|value| !value.trim().is_empty()) {
+    if let Some(search) = search {
         let needle = search.to_lowercase();
         products.retain(|product| {
             product.name.to_lowercase().contains(&needle)
@@ -317,7 +539,8 @@ async fn list_products(
                     .contains(&needle)
         });
     }
-    Ok(Json(products))
+    // La búsqueda Unicode se filtra como antes; solo después se aplica la página.
+    pagination_response(paginate(products, &query.pagination))
 }
 
 async fn get_product(
@@ -415,10 +638,15 @@ async fn adjust_stock(
 async fn list_sales(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> AppResult<Json<Vec<Sale>>> {
+    Query(query): Query<PaginationQuery>,
+) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.list_sales()?))
+    if query.requested() {
+        let (sales, total) = db.list_sales_page(query.limit(), query.offset())?;
+        return pagination_response(page_from_parts(sales, total, &query));
+    }
+    pagination_response(paginate(db.list_sales()?, &query))
 }
 
 async fn create_sale(
@@ -531,14 +759,24 @@ async fn sync_changes(
 async fn list_users(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> AppResult<Json<Vec<UserResponse>>> {
+    Query(query): Query<PaginationQuery>,
+) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authenticate_admin(&db, authorization(&headers))?;
-    db.list_users()?
+    if query.requested() {
+        let (users, total) = db.list_users_page(query.limit(), query.offset())?;
+        let users = users
+            .into_iter()
+            .map(user_response)
+            .collect::<AppResult<Vec<_>>>()?;
+        return pagination_response(page_from_parts(users, total, &query));
+    }
+    let users = db
+        .list_users()?
         .into_iter()
         .map(user_response)
-        .collect::<AppResult<Vec<_>>>()
-        .map(Json)
+        .collect::<AppResult<Vec<_>>>()?;
+    pagination_response(paginate(users, &query))
 }
 
 async fn create_user(
@@ -550,6 +788,7 @@ async fn create_user(
         let db = state.db()?;
         authenticate_admin(&db, authorization(&headers))?;
     }
+    validate_new_user(&request)?;
     let password_hash = offload_blocking({
         let password = request.password.clone();
         move || hash_password(&password)
@@ -561,22 +800,66 @@ async fn create_user(
     Ok((StatusCode::CREATED, Json(user_response(created)?)))
 }
 
+async fn update_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<UserUpdateRequest>,
+) -> AppResult<Json<UserResponse>> {
+    let actor = {
+        let db = state.db()?;
+        authenticate_admin(&db, authorization(&headers))?
+    };
+    let password_hash = if let Some(password) = request.password.clone() {
+        validate_password(&password)?;
+        Some(
+            offload_blocking(move || hash_password(&password))
+                .await?,
+        )
+    } else {
+        None
+    };
+    let mut db = state.db()?;
+    // Revalida el rol y el objetivo dentro de la transacción de actualización.
+    authenticate_admin(&db, authorization(&headers))?;
+    let updated = db.update_user(
+        &actor.id,
+        &id,
+        request.role.as_deref(),
+        request.active,
+        password_hash,
+    )?;
+    Ok(Json(user_response(updated)?))
+}
+
 async fn list_contacts_impl(
     state: AppState,
     headers: HeaderMap,
     query: ContactQuery,
     kind: ContactKind,
-) -> AppResult<Json<Vec<Contact>>> {
+) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.list_contacts(kind, query.include_inactive)?))
+    if query.pagination.requested() {
+        let (contacts, total) = db.list_contacts_page(
+            kind,
+            query.include_inactive,
+            query.pagination.limit(),
+            query.pagination.offset(),
+        )?;
+        return pagination_response(page_from_parts(contacts, total, &query.pagination));
+    }
+    pagination_response(paginate(
+        db.list_contacts(kind, query.include_inactive)?,
+        &query.pagination,
+    ))
 }
 
 async fn list_customers(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ContactQuery>,
-) -> AppResult<Json<Vec<Contact>>> {
+) -> AppResult<Response> {
     list_contacts_impl(state, headers, query, ContactKind::Customer).await
 }
 
@@ -584,7 +867,7 @@ async fn list_suppliers(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ContactQuery>,
-) -> AppResult<Json<Vec<Contact>>> {
+) -> AppResult<Response> {
     list_contacts_impl(state, headers, query, ContactKind::Supplier).await
 }
 
@@ -727,10 +1010,15 @@ async fn delete_supplier(
 async fn list_purchase_orders(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> AppResult<Json<Vec<PurchaseOrder>>> {
+    Query(query): Query<PaginationQuery>,
+) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.list_purchase_orders()?))
+    if query.requested() {
+        let (orders, total) = db.list_purchase_orders_page(query.limit(), query.offset())?;
+        return pagination_response(page_from_parts(orders, total, &query));
+    }
+    pagination_response(paginate(db.list_purchase_orders()?, &query))
 }
 
 async fn get_purchase_order(
@@ -931,6 +1219,7 @@ fn user_response(user: UserRecord) -> AppResult<UserResponse> {
         id: user.id,
         username: user.username,
         role: parse_role(&user.role)?,
+        active: user.active,
     })
 }
 
@@ -991,6 +1280,58 @@ fn csv_response(filename: &str, body: String) -> Response {
 mod tests {
     use super::*;
     use crate::db::Database;
+
+    #[test]
+    fn credentials_have_bounded_lengths() {
+        let valid = CredentialsRequest {
+            username: "admin".into(),
+            password: "una-clave-segura".into(),
+        };
+        assert!(validate_credentials(&valid, false).is_ok());
+        assert!(validate_credentials(&valid, true).is_ok());
+        let long_user = CredentialsRequest {
+            username: "u".repeat(MAX_USERNAME_CHARS + 1),
+            password: valid.password.clone(),
+        };
+        assert!(validate_credentials(&long_user, false).is_err());
+        let long_password = CredentialsRequest {
+            username: valid.username.clone(),
+            password: "p".repeat(MAX_PASSWORD_CHARS + 1),
+        };
+        assert!(validate_credentials(&long_password, false).is_err());
+        let short_setup = CredentialsRequest {
+            username: valid.username,
+            password: "corta".into(),
+        };
+        assert!(validate_credentials(&short_setup, true).is_err());
+        assert!(validate_credentials(&short_setup, false).is_ok());
+    }
+
+    #[test]
+    fn pagination_is_optional_and_bounded() {
+        let all = paginate(vec![1, 2, 3], &PaginationQuery::default());
+        assert_eq!(all.items, vec![1, 2, 3]);
+        assert!(!all.requested);
+        let page = paginate(
+            vec![1, 2, 3, 4, 5],
+            &PaginationQuery {
+                limit: Some(2),
+                offset: Some(1),
+            },
+        );
+        assert_eq!(page.items, vec![2, 3]);
+        assert_eq!(page.total, 5);
+        assert_eq!(page.limit, 2);
+        assert_eq!(page.offset, 1);
+        let bounded = paginate(
+            vec![1],
+            &PaginationQuery {
+                limit: Some(usize::MAX),
+                offset: None,
+            },
+        );
+        assert_eq!(bounded.limit, MAX_PAGE_SIZE);
+    }
 
     #[test]
     fn csv_cells_escape_special_characters() {

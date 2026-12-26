@@ -20,6 +20,15 @@ pub struct UserRecord {
     pub username: String,
     pub password_hash: String,
     pub role: String,
+    pub active: bool,
+}
+
+pub(crate) fn page_bound(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+pub(crate) fn page_total(value: i64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,6 +153,34 @@ pub(crate) fn raw_operation_request(
 
 fn idempotency_conflict() -> AppError {
     AppError::Conflict("Idempotency-Key ya se usó con otra solicitud".into())
+}
+
+const DEFAULT_RECEIPT_RETENTION_DAYS: i64 = 30;
+const MAX_RECEIPT_RETENTION_DAYS: i64 = 3_650;
+
+fn receipt_retention_days() -> i64 {
+    std::env::var("VXP_RECEIPTS_RETENTION_DAYS")
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(DEFAULT_RECEIPT_RETENTION_DAYS)
+        .clamp(1, MAX_RECEIPT_RETENTION_DAYS)
+}
+
+fn receipt_cutoff_ms() -> i64 {
+    let retention_ms = receipt_retention_days()
+        .checked_mul(24 * 60 * 60 * 1_000)
+        .unwrap_or(i64::MAX);
+    Utc::now().timestamp_millis().saturating_sub(retention_ms)
+}
+
+/// Elimina solo recibos idempotentes antiguos; no borra productos, ventas,
+/// clientes ni otros datos de negocio. La ventana reciente conserva la
+/// idempotencia y los reintentos offline.
+pub(crate) fn prune_operation_receipts(conn: &Connection) -> AppResult<usize> {
+    Ok(conn.execute(
+        "DELETE FROM operation_receipts WHERE created_at < ?1",
+        params![receipt_cutoff_ms()],
+    )?)
 }
 
 fn parse_operation_receipt<T: DeserializeOwned>(
@@ -305,6 +342,8 @@ pub(crate) fn store_operation_receipt<T: Serialize>(
             Utc::now().timestamp_millis()
         ],
     )?;
+    // La poda forma parte de la misma transacción de la escritura.
+    prune_operation_receipts(conn)?;
     Ok(())
 }
 
@@ -330,19 +369,27 @@ impl Database {
         } else {
             Connection::open(path)?
         };
-        let database = Self { conn };
+        let mut database = Self { conn };
         database.initialize()?;
         Ok(database)
     }
 
     pub fn in_memory() -> AppResult<Self> {
         let conn = Connection::open_in_memory()?;
-        let database = Self { conn };
+        let mut database = Self { conn };
         database.initialize()?;
         Ok(database)
     }
 
-    fn initialize(&self) -> AppResult<()> {
+    fn initialize(&mut self) -> AppResult<()> {
+        let version = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+        if version > crate::migrations::SCHEMA_VERSION {
+            return Err(AppError::Internal(format!(
+                "La versión de esquema {version} es posterior a la soportada"
+            )));
+        }
         self.conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA journal_mode = WAL;
@@ -353,7 +400,8 @@ impl Database {
                  username TEXT NOT NULL UNIQUE,
                  password_hash TEXT NOT NULL,
                  role TEXT NOT NULL,
-                 created_at INTEGER NOT NULL
+                 created_at INTEGER NOT NULL,
+                 active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
              );
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash TEXT PRIMARY KEY,
@@ -405,7 +453,12 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);",
         )?;
         ensure_operation_receipt_columns(&self.conn)?;
+        crate::migrations::ensure_user_active_column(&self.conn)?;
         crate::extended::initialize(&self.conn)?;
+        if version < crate::migrations::SCHEMA_VERSION {
+            crate::migrations::migrate(&mut self.conn)?;
+        }
+        prune_operation_receipts(&self.conn)?;
         Ok(())
     }
 
@@ -430,9 +483,9 @@ impl Database {
         role: &str,
     ) -> AppResult<UserRecord> {
         let username = username.trim();
-        if username.is_empty() {
+        if username.is_empty() || username.chars().count() > 64 {
             return Err(AppError::Validation(
-                "El usuario no puede estar vacío".into(),
+                "El usuario debe tener entre 1 y 64 caracteres".into(),
             ));
         }
         if !matches!(role, "admin" | "manager" | "operator" | "reader") {
@@ -443,10 +496,11 @@ impl Database {
             username: username.to_owned(),
             password_hash,
             role: role.to_owned(),
+            active: true,
         };
         self.conn.execute(
-            "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis()],
+            "INSERT INTO users (id, username, password_hash, role, created_at, active) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis(), 1],
         )?;
         Ok(user)
     }
@@ -454,7 +508,7 @@ impl Database {
     pub fn find_user_by_username(&self, username: &str) -> AppResult<Option<UserRecord>> {
         self.conn
             .query_row(
-                "SELECT id, username, password_hash, role FROM users WHERE username = ?1",
+                "SELECT id, username, password_hash, role, active FROM users WHERE username = ?1",
                 params![username],
                 user_from_row,
             )
@@ -462,18 +516,120 @@ impl Database {
             .map_err(AppError::from)
     }
 
+    pub fn find_user_by_id(&self, id: &str) -> AppResult<Option<UserRecord>> {
+        find_user_by_id_conn(&self.conn, id)
+    }
+
     pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
         let mut statement = self
             .conn
-            .prepare("SELECT id, username, password_hash, role FROM users ORDER BY username")?;
+            .prepare("SELECT id, username, password_hash, role, active FROM users ORDER BY username")?;
         let users = statement
             .query_map([], user_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(users)
     }
 
+    pub fn list_users_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<UserRecord>, usize)> {
+        let total = self.conn.query_row(
+            "SELECT COUNT(*) FROM users",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let mut statement = self.conn.prepare(
+            "SELECT id, username, password_hash, role, active FROM users
+             ORDER BY username LIMIT ?1 OFFSET ?2",
+        )?;
+        let users = statement
+            .query_map(params![page_bound(limit), page_bound(offset)], user_from_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((users, page_total(total)))
+    }
+
+    /// Actualiza rol, estado o contraseña en una sola transacción. La
+    /// comprobación se repite aquí para cerrar carreras entre dos administradores.
+    pub fn update_user(
+        &mut self,
+        actor_id: &str,
+        id: &str,
+        role: Option<&str>,
+        active: Option<bool>,
+        password_hash: Option<String>,
+    ) -> AppResult<UserRecord> {
+        if role.is_none() && active.is_none() && password_hash.is_none() {
+            return Err(AppError::Validation(
+                "Indica rol, active o password para actualizar".into(),
+            ));
+        }
+        let tx = self
+            .conn_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let actor = find_user_by_id_conn(&tx, actor_id)?.ok_or(AppError::Unauthorized)?;
+        if actor.role != "admin" || !actor.active {
+            return Err(AppError::Forbidden);
+        }
+        let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
+        let new_role = role.unwrap_or(&target.role).to_owned();
+        if !matches!(new_role.as_str(), "admin" | "manager" | "operator" | "reader") {
+            return Err(AppError::Validation("Rol no válido".into()));
+        }
+        let new_active = active.unwrap_or(target.active);
+        if target.id == actor_id && !new_active {
+            return Err(AppError::Conflict(
+                "No puedes desactivar tu propio usuario".into(),
+            ));
+        }
+        let removes_admin = target.role == "admin" && (new_role != "admin" || !new_active);
+        if removes_admin {
+            let removed_active_admin = if target.active { 1 } else { 0 };
+            let remaining_active_admins = count_active_admins_conn(&tx)? - removed_active_admin;
+            if remaining_active_admins <= 0 {
+                return Err(AppError::Conflict(
+                    "Debe quedar al menos un administrador activo".into(),
+                ));
+            }
+        }
+        let password_changed = password_hash.is_some();
+        if let Some(password_hash) = password_hash {
+            tx.execute(
+                "UPDATE users SET password_hash=?1 WHERE id=?2",
+                params![password_hash, id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE users SET role=?1, active=?2 WHERE id=?3",
+            params![new_role, new_active, id],
+        )?;
+        if !new_active || password_changed {
+            tx.execute("DELETE FROM sessions WHERE user_id=?1", params![id])?;
+        }
+        crate::extended::record_audit_conn(&tx, actor_id, "update_user", "user", id)?;
+        let updated = find_user_by_id_conn(&tx, id)?.ok_or_else(|| {
+            AppError::Internal("El usuario actualizado no está disponible".into())
+        })?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
     pub fn list_products(&self) -> AppResult<Vec<Product>> {
         list_products_conn(&self.conn)
+    }
+
+    pub fn list_products_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Product>, usize)> {
+        let total = self.conn.query_row(
+            "SELECT COUNT(*) FROM products WHERE active=1",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let mut statement = self.conn.prepare(
+            "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+             low_stock_threshold, active, revision, updated_at FROM products
+             WHERE active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
+        )?;
+        let products = statement
+            .query_map(params![page_bound(limit), page_bound(offset)], product_from_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((products, page_total(total)))
     }
 
     pub fn get_product(&self, id: &str) -> AppResult<Option<Product>> {
@@ -962,6 +1118,29 @@ impl Database {
         list_sales_conn(&self.conn)
     }
 
+    pub fn list_sales_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Sale>, usize)> {
+        let total = self.conn.query_row(
+            "SELECT COUNT(*) FROM sales",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let ids = {
+            let mut statement = self.conn.prepare(
+                "SELECT id FROM sales ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
+            )?;
+            statement
+                .query_map(params![page_bound(limit), page_bound(offset)], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let sales = ids
+            .iter()
+            .map(|id| get_sale_conn(&self.conn, id))
+            .collect::<AppResult<Vec<_>>>()?;
+        Ok((sales, page_total(total)))
+    }
+
     pub fn summary(&self) -> AppResult<Summary> {
         let products: i64 =
             self.conn
@@ -1070,7 +1249,26 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
         username: row.get(1)?,
         password_hash: row.get(2)?,
         role: row.get(3)?,
+        active: row.get::<_, i64>(4)? != 0,
     })
+}
+
+fn find_user_by_id_conn(conn: &Connection, id: &str) -> AppResult<Option<UserRecord>> {
+    conn.query_row(
+        "SELECT id, username, password_hash, role, active FROM users WHERE id=?1",
+        params![id],
+        user_from_row,
+    )
+    .optional()
+    .map_err(AppError::from)
+}
+
+fn count_active_admins_conn(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM users WHERE role='admin' AND active=1",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
@@ -1197,6 +1395,145 @@ mod tests {
             stock_on_hand: stock,
             low_stock_threshold: 2,
         }
+    }
+
+    #[test]
+    fn fresh_database_uses_versioned_strict_schema() {
+        let db = Database::in_memory().unwrap();
+        let version = db
+            .conn()
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+            .unwrap();
+        assert_eq!(version, crate::migrations::SCHEMA_VERSION);
+        let sql = db
+            .conn()
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='products'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap();
+        assert!(sql.contains("STRICT"));
+        assert!(sql.contains("price_cents >= 0"));
+    }
+
+    #[test]
+    fn legacy_rows_survive_migration_and_checks_reject_invalid_roles() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (
+                 id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+                 password_hash TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL
+             );
+             CREATE TABLE products (
+                 id TEXT PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                 category TEXT, price_cents INTEGER NOT NULL, stock_on_hand INTEGER NOT NULL,
+                 stock_reserved INTEGER NOT NULL DEFAULT 0, low_stock_threshold INTEGER NOT NULL,
+                 active INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL
+             );
+             INSERT INTO users VALUES('legacy-user','admin','hash','admin',1);
+             INSERT INTO products VALUES('legacy-product','LEGACY','Producto heredado',NULL,100,4,0,2,1,1,1);",
+        )
+        .unwrap();
+        let mut db = Database { conn };
+        db.initialize().unwrap();
+        assert_eq!(
+            db.conn()
+                .query_row("SELECT name FROM products WHERE id='legacy-product'", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap(),
+            "Producto heredado"
+        );
+        assert!(db
+            .conn()
+            .execute(
+                "INSERT INTO users(id,username,password_hash,role,created_at)
+                 VALUES('bad','bad','hash','invalid',1)",
+                [],
+            )
+            .is_err());
+        assert_eq!(db.user_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn user_updates_protect_last_admin_and_invalidate_sessions() {
+        let mut db = Database::in_memory().unwrap();
+        let first = db.create_user("first", "hash-1".into(), "admin").unwrap();
+        let second = db.create_user("second", "hash-2".into(), "admin").unwrap();
+        assert!(db
+            .update_user(&first.id, &first.id, None, Some(false), None)
+            .is_err());
+        let token = crate::auth::create_session(&mut db, &second.id).unwrap();
+        let deactivated = db
+            .update_user(&first.id, &second.id, None, Some(false), None)
+            .unwrap();
+        assert!(!deactivated.active);
+        assert_eq!(
+            db.conn()
+                .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(db
+            .update_user(&first.id, &second.id, None, Some(true), Some("new-hash".into()))
+            .is_ok());
+        assert!(db
+            .conn()
+            .query_row("SELECT 1 FROM sessions WHERE token_hash=?1", params![crate::auth::hash_token(&token)], |_| Ok(()))
+            .is_err());
+
+        // Con otro administrador activo se permite la auto-degradación de rol.
+        let demoted = db
+            .update_user(&first.id, &first.id, Some("reader"), None, None)
+            .unwrap();
+        assert_eq!(demoted.role, "reader");
+
+        let mut single = Database::in_memory().unwrap();
+        let only = single.create_user("only", "hash".into(), "admin").unwrap();
+        assert!(single
+            .update_user(&only.id, &only.id, Some("reader"), None, None)
+            .is_err());
+    }
+
+    #[test]
+    fn database_pages_apply_limit_offset_and_total() {
+        let mut db = Database::in_memory().unwrap();
+        let mut products = Vec::new();
+        for sku in ["P-1", "P-2", "P-3"] {
+            products.push(db.create_product(input(sku, 5), None).unwrap());
+        }
+        let (first, total) = db.list_products_page(2, 0).unwrap();
+        assert_eq!(first.len(), 2);
+        assert_eq!(total, 3);
+        let (last, total) = db.list_products_page(2, 2).unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].id, products[2].id);
+        assert_eq!(total, 3);
+
+        db.create_sale(
+            vec![SaleLineInput {
+                product_id: products[0].id.clone(),
+                quantity: 1,
+                unit_price_cents: 1_000,
+            }],
+            None,
+        )
+        .unwrap();
+        let (sales, total) = db.list_sales_page(1, 0).unwrap();
+        assert_eq!(sales.len(), 1);
+        assert_eq!(total, 1);
+        let (empty, total) = db.list_sales_page(1, 1).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(total, 1);
+
+        db.create_user("a-user", "hash-a".into(), "reader").unwrap();
+        db.create_user("b-user", "hash-b".into(), "reader").unwrap();
+        let (users, total) = db.list_users_page(1, 1).unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].username, "b-user");
+        assert_eq!(total, 2);
     }
 
     #[test]
@@ -1455,6 +1792,39 @@ mod tests {
         let result = db.create_product(input("L-2", 5), Some("user-1:legacy"));
         assert!(matches!(result, Err(AppError::Conflict(_))));
         assert!(db.list_products().unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_receipts_are_pruned_without_touching_recent_retries() {
+        let db = Database::in_memory().unwrap();
+        let now = Utc::now().timestamp_millis();
+        let old = now - 31 * 24 * 60 * 60 * 1_000;
+        for (key, created_at) in [("old-receipt", old), ("recent-receipt", now)] {
+            db.conn()
+                .execute(
+                    "INSERT INTO operation_receipts
+                     (operation_key,request_body,response_body,created_at)
+                     VALUES(?1,'{}','null',?2)",
+                    params![key, created_at],
+                )
+                .unwrap();
+        }
+        assert_eq!(prune_operation_receipts(db.conn()).unwrap(), 1);
+        let remaining = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM operation_receipts", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 1);
+        assert!(db
+            .conn()
+            .query_row(
+                "SELECT 1 FROM operation_receipts WHERE operation_key='recent-receipt'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatMoney } from '$lib/format';
+  import { formatMoney } from '#lib/format.ts';
 
   type Day = { label: string; total: number };
   type Props = { days?: Day[]; chartId?: string };
