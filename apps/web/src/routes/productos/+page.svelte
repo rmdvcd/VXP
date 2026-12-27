@@ -8,6 +8,7 @@
   import { availableStock, errorMessage, formatMoney, isLowStock } from '#lib/format.ts';
   import { user } from '#lib/session.ts';
   import type { Product, ProductInput } from '#lib/types.ts';
+  import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
 
@@ -37,7 +38,10 @@
     return { sku: '', name: '', category: '', price_cents: 0, stock_on_hand: 0, low_stock_threshold: 3 };
   }
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
 
   async function load(): Promise<void> {
     loading = true;

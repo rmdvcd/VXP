@@ -3,6 +3,7 @@ pub mod db;
 pub mod error;
 pub mod extended;
 pub mod handlers;
+pub mod inventory;
 pub mod migrations;
 pub mod security;
 
@@ -67,6 +68,7 @@ fn cors_layer() -> CorsLayer {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             header::HeaderName::from_static("idempotency-key"),
+            header::HeaderName::from_static("x-branch-id"),
         ])
         .expose_headers([
             header::HeaderName::from_static("x-total-count"),

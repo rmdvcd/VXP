@@ -7,6 +7,7 @@
   import type { Product, Sale, Summary } from '#lib/types.ts';
   import { user } from '#lib/session.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
+  import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import SalesChart from '#lib/components/SalesChart.svelte';
 
@@ -17,7 +18,10 @@
   let error = $state('');
 
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
 
   function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
     return Array.from({ length: 7 }, (_, index) => {

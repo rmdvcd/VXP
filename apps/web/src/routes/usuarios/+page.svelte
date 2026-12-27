@@ -3,11 +3,11 @@
 
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { createUser, listUsersPage, updateUser } from '#lib/api.ts';
+  import { createBranch, createUser, listBranches, listUsersPage, updateUser, updateUserBranches } from '#lib/api.ts';
   import { canManageUsers } from '#lib/authz.ts';
   import { errorMessage } from '#lib/format.ts';
   import { user } from '#lib/session.ts';
-  import type { Role, User, UserInput, UserUpdateInput } from '#lib/types.ts';
+  import type { Branch, Role, User, UserInput, UserUpdateInput } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
@@ -15,6 +15,11 @@
   import PageState from '#lib/components/PageState.svelte';
 
   let users: User[] = $state([]);
+  let branches: Branch[] = $state([]);
+  let assignmentUser: User | null = $state(null);
+  let assignmentBranchIds: string[] = $state([]);
+  let newBranchName = $state('');
+  let showBranchForm = $state(false);
   let totalUsers: number | null = $state(null);
   let loading = $state(true);
   let loadingMore = $state(false);
@@ -37,8 +42,11 @@
     loading = true;
     error = '';
     try {
-      const page = await listUsersPage({ limit: 50, offset: 0 });
+      const [page, branchResponse] = await Promise.all([
+        listUsersPage({ limit: 50, offset: 0 }), listBranches()
+      ]);
       users = page.items;
+      branches = branchResponse.branches;
       totalUsers = page.total;
     } catch (cause) {
       if (cause instanceof Error && 'status' in cause && cause.status === 401) await goto('/acceso');
@@ -146,6 +154,56 @@
     finally { saving = false; }
   }
 
+  function branchLabel(id: string): string {
+    return branches.find((branch) => branch.id === id)?.name || id;
+  }
+
+  function openAssignment(item: User): void {
+    if (!allowed) return;
+    assignmentUser = item;
+    assignmentBranchIds = [...(item.branch_ids || [])];
+    dialogError = '';
+  }
+
+  function closeAssignment(): void {
+    if (saving) return;
+    assignmentUser = null;
+    assignmentBranchIds = [];
+    dialogError = '';
+  }
+
+  async function saveAssignment(): Promise<void> {
+    const current = assignmentUser;
+    if (!current || !allowed) return;
+    if (assignmentBranchIds.length === 0) {
+      dialogError = 'Selecciona al menos una sucursal.';
+      return;
+    }
+    saving = true;
+    dialogError = '';
+    try {
+      await updateUserBranches(current.id, assignmentBranchIds);
+      assignmentUser = null;
+      success = `Sucursales de ${current.username} actualizadas.`;
+      await load();
+    } catch (cause) { dialogError = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  async function submitBranch(): Promise<void> {
+    if (!allowed || !newBranchName.trim()) return;
+    saving = true;
+    dialogError = '';
+    try {
+      await createBranch(newBranchName.trim());
+      newBranchName = '';
+      showBranchForm = false;
+      success = 'Sucursal creada. Asigna las que correspondan a cada usuario.';
+      await load();
+    } catch (cause) { dialogError = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
   function isLastActiveAdmin(item: User): boolean {
     return item.active && item.role === 'admin' && activeAdminCount === 1 && totalUsers !== null && users.length >= totalUsers;
   }
@@ -153,17 +211,26 @@
 
 <svelte:head><title>Usuarios · VXP</title></svelte:head>
 
-<PageHeader title="Usuarios" />
+<PageHeader title="Usuarios">
+  {#if allowed}<button class="button button-secondary" type="button" onclick={() => { showBranchForm = !showBranchForm; dialogError = ''; }}>Sucursales</button>{/if}
+</PageHeader>
 {#if !allowed}<p class="form-error" role="alert">Solo un administrador puede gestionar usuarios.</p>{:else}
   <Feedback {error} {success} />
+  {#if showBranchForm}
+    <section class="vxp-card"><form class="row" onsubmit={preventDefault(submitBranch)}>
+      <div class="field"><label for="new-branch">Nueva sucursal</label><input id="new-branch" bind:value={newBranchName} required maxlength="120" /></div>
+      <button class="button button-primary" type="submit" disabled={saving || !newBranchName.trim()}>Crear sucursal</button>
+    </form>{#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}</section>
+  {/if}
   <div class="dashboard-grid">
     <section class="vxp-card">
       <div class="section-header"><h2>Usuarios</h2><span class="badge badge-primary">{totalUsers === null ? users.length : `${users.length} de ${totalUsers}`}</span></div>
       <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" onRetry={load}>
-        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Sucursales</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
           {#each users as item (item.id)}<tr>
             <td data-label="Usuario"><strong>{item.username}</strong>{#if item.id === $user?.id}<small>Tu cuenta</small>{/if}</td>
             <td data-label="Rol">{item.role}</td>
+            <td data-label="Sucursales"><button class="button button-ghost button-small" type="button" onclick={() => openAssignment(item)}>{(item.branch_ids || []).map(branchLabel).join(', ') || 'Sin asignar'}</button></td>
             <td data-label="Estado"><span class="badge {item.active ? 'badge-success' : 'badge-warning'}">{item.active ? 'Activo' : 'Inactivo'}</span></td>
             <td data-label="Acciones"><div class="row" style="justify-content:flex-end">
               <button class="icon-button" type="button" aria-label={`Editar ${item.username}`} title="Editar rol o contraseña" onclick={() => openEdit(item)}><Icon name="edit" size={17} /></button>
@@ -195,6 +262,20 @@
       <div class="field"><label for="edit-password">Nueva contraseña <span class="muted">(opcional)</span></label><input id="edit-password" type="password" bind:value={editPassword} minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres; vacía para no cambiarla.</span></div>
       <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeEdit}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button></div>
     </form>
+  </Modal>
+{/if}
+
+{#if assignmentUser}
+  <Modal labelledBy="assignment-title" onClose={closeAssignment}>
+    <div class="vxp-modal-header"><div><h2 id="assignment-title">Sucursales de {assignmentUser.username}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeAssignment}><Icon name="close" /></button></div>
+    <p class="small">El servidor solo permitirá operaciones en las sucursales seleccionadas.</p>
+    {#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}
+    <div class="vxp-stack">
+      {#each branches as branch (branch.id)}
+        <label class="row"><input type="checkbox" value={branch.id} bind:group={assignmentBranchIds} />{branch.name}</label>
+      {/each}
+    </div>
+    <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeAssignment}>Cancelar</button><button class="button button-primary" type="button" disabled={saving} onclick={saveAssignment}>{saving ? 'Guardando…' : 'Guardar sucursales'}</button></div>
   </Modal>
 {/if}
 

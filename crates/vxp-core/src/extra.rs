@@ -1,7 +1,4 @@
 //! Tipos compartidos por las funciones comerciales ampliadas.
-//!
-//! Las ventas conservan el contrato original de `model::Sale`; los datos
-//! adicionales se representan aparte para no invalidar recibos existentes.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Contact {
     pub id: String,
+    #[serde(default = "crate::model::default_branch_id")]
+    pub branch_id: String,
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
@@ -28,45 +27,6 @@ pub struct ContactInput {
     pub expected_revision: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PurchaseOrderLineInput {
-    pub product_id: String,
-    pub quantity: i64,
-    pub unit_price_cents: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PurchaseOrderLine {
-    pub id: String,
-    pub product_id: String,
-    pub quantity: i64,
-    pub unit_price_cents: i64,
-    pub received_quantity: i64,
-    pub line_total_cents: i64,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PurchaseOrderInput {
-    pub supplier_id: String,
-    #[serde(default)]
-    pub notes: Option<String>,
-    pub lines: Vec<PurchaseOrderLineInput>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PurchaseOrder {
-    pub id: String,
-    pub supplier_id: String,
-    pub status: String,
-    pub notes: Option<String>,
-    pub total_cents: i64,
-    pub revision: u64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub received_at: Option<DateTime<Utc>>,
-    pub lines: Vec<PurchaseOrderLine>,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SaleOptions {
     #[serde(default)]
@@ -79,6 +39,11 @@ pub struct SaleOptions {
     pub discount_cents: i64,
     #[serde(default)]
     pub tax_cents: i64,
+    /// Puntos básicos: 10.000 equivalen a 100 %.
+    #[serde(default)]
+    pub discount_basis_points: i64,
+    #[serde(default)]
+    pub tax_basis_points: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,6 +51,8 @@ pub struct SaleMetadata {
     pub sale_id: String,
     pub status: String,
     pub customer_id: Option<String>,
+    #[serde(default)]
+    pub customer_name: Option<String>,
     pub payment_method: Option<String>,
     pub notes: Option<String>,
     pub discount_cents: i64,
@@ -108,6 +75,14 @@ use crate::model::Sale;
 pub struct CancelSaleInput {
     pub expected_revision: u64,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Branch {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -181,6 +156,71 @@ pub struct Tombstone {
     pub entity_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StockMovement {
+    pub id: String,
+    pub product_id: String,
+    #[serde(default = "crate::model::default_branch_id")]
+    pub branch_id: String,
+    pub quantity_delta: i64,
+    pub reason: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StockReservation {
+    pub id: String,
+    pub product_id: String,
+    #[serde(default = "crate::model::default_branch_id")]
+    pub branch_id: String,
+    pub quantity: i64,
+    #[serde(default)]
+    pub consumed_quantity: i64,
+    pub status: String,
+    pub sale_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReservationConsumption {
+    pub reservation_id: String,
+    pub sale_id: String,
+    pub quantity: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StockTransfer {
+    pub id: String,
+    pub product_id: String,
+    pub from_branch_id: String,
+    pub to_branch_id: String,
+    pub quantity: i64,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupUser {
+    pub id: String,
+    pub username: String,
+    pub password_hash: String,
+    pub role: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub branch_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OperationReceipt {
+    pub operation_key: String,
+    pub request_body: Option<String>,
+    pub response_body: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Backup {
     pub format_version: u32,
@@ -188,7 +228,21 @@ pub struct Backup {
     pub products: Vec<crate::model::Product>,
     pub sales: Vec<SaleDetail>,
     pub customers: Vec<Contact>,
-    pub suppliers: Vec<Contact>,
-    pub purchase_orders: Vec<PurchaseOrder>,
     pub settings: Settings,
+    #[serde(default)]
+    pub branches: Vec<Branch>,
+    #[serde(default)]
+    pub stock_movements: Vec<StockMovement>,
+    #[serde(default)]
+    pub reservations: Vec<StockReservation>,
+    #[serde(default)]
+    pub transfers: Vec<StockTransfer>,
+    #[serde(default)]
+    pub reservation_consumptions: Vec<ReservationConsumption>,
+    #[serde(default)]
+    pub users: Vec<BackupUser>,
+    #[serde(default)]
+    pub audit_events: Vec<AuditEvent>,
+    #[serde(default)]
+    pub operation_receipts: Vec<OperationReceipt>,
 }

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{cell::RefCell, collections::BTreeMap, path::Path};
 
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -12,6 +12,111 @@ use crate::error::{AppError, AppResult};
 
 pub struct Database {
     conn: Connection,
+    // AppState serializa el acceso con un Mutex; el contexto pertenece a la
+    // petición actual y no se comparte entre usuarios.
+    active_branch_id: RefCell<String>,
+}
+
+impl Database {
+    pub fn active_branch(&self) -> String {
+        self.active_branch_id.borrow().clone()
+    }
+
+    pub fn set_active_branch(&self, branch_id: &str) {
+        *self.active_branch_id.borrow_mut() = branch_id.to_owned();
+    }
+
+    fn ensure_active_branch(&self, branch_id: &str) -> AppResult<()> {
+        if branch_id == self.active_branch() {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    pub fn branch_ids_for_user(&self, user_id: &str) -> AppResult<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT branch_id FROM user_branch_assignments WHERE user_id=?1 ORDER BY branch_id",
+        )?;
+        let branch_ids = statement
+            .query_map([user_id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(branch_ids)
+    }
+
+    pub fn list_branches(&self) -> AppResult<Vec<vxp_core::extra::Branch>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
+        let branches = statement
+            .query_map([], |row| {
+                Ok(vxp_core::extra::Branch {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    active: row.get::<_, i64>(2)? != 0,
+                    created_at: timestamp_from_db(row.get(3)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(branches)
+    }
+
+    pub fn create_branch(&mut self, name: &str) -> AppResult<vxp_core::extra::Branch> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 120 {
+            return Err(AppError::Validation(
+                "El nombre de la sucursal debe tener entre 1 y 120 caracteres".into(),
+            ));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let created_at = Utc::now();
+        self.conn.execute(
+            "INSERT INTO branches(id,name,active,created_at) VALUES(?1,?2,1,?3)",
+            params![id, name, created_at.timestamp_millis()],
+        )?;
+        Ok(vxp_core::extra::Branch {
+            id,
+            name: name.to_owned(),
+            active: true,
+            created_at,
+        })
+    }
+
+    pub fn set_user_branches(&mut self, user_id: &str, branch_ids: &[String]) -> AppResult<()> {
+        if branch_ids.is_empty() {
+            return Err(AppError::Validation(
+                "El usuario necesita al menos una sucursal".into(),
+            ));
+        }
+        let tx = self
+            .conn_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if find_user_by_id_conn(&tx, user_id)?.is_none() {
+            return Err(AppError::NotFound);
+        }
+        for branch_id in branch_ids {
+            let exists: Option<i64> = tx
+                .query_row("SELECT 1 FROM branches WHERE id=?1", [branch_id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if exists.is_none() {
+                return Err(AppError::Validation("La sucursal no existe".into()));
+            }
+        }
+        tx.execute(
+            "DELETE FROM user_branch_assignments WHERE user_id=?1",
+            params![user_id],
+        )?;
+        for branch_id in branch_ids {
+            tx.execute(
+                "INSERT INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
+                params![user_id, branch_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -369,14 +474,20 @@ impl Database {
         } else {
             Connection::open(path)?
         };
-        let mut database = Self { conn };
+        let mut database = Self {
+            conn,
+            active_branch_id: RefCell::new("main".into()),
+        };
         database.initialize()?;
         Ok(database)
     }
 
     pub fn in_memory() -> AppResult<Self> {
         let conn = Connection::open_in_memory()?;
-        let mut database = Self { conn };
+        let mut database = Self {
+            conn,
+            active_branch_id: RefCell::new("main".into()),
+        };
         database.initialize()?;
         Ok(database)
     }
@@ -455,10 +566,7 @@ impl Database {
         ensure_operation_receipt_columns(&self.conn)?;
         crate::migrations::ensure_user_active_column(&self.conn)?;
         crate::extended::initialize(&self.conn)?;
-        if version < crate::migrations::SCHEMA_VERSION {
-            crate::migrations::migrate(&mut self.conn)?;
-        }
-        prune_operation_receipts(&self.conn)?;
+        crate::migrations::migrate(&mut self.conn)?;
         Ok(())
     }
 
@@ -501,6 +609,10 @@ impl Database {
         self.conn.execute(
             "INSERT INTO users (id, username, password_hash, role, created_at, active) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis(), 1],
+        )?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,'main')",
+            params![user.id],
         )?;
         Ok(user)
     }
@@ -620,7 +732,11 @@ impl Database {
     }
 
     pub fn list_products(&self) -> AppResult<Vec<Product>> {
-        list_products_conn(&self.conn)
+        let branch = self.active_branch();
+        Ok(list_products_conn(&self.conn)?
+            .into_iter()
+            .filter(|product| product.branch_id == branch)
+            .collect())
     }
 
     pub fn list_products_page(
@@ -628,19 +744,20 @@ impl Database {
         limit: usize,
         offset: usize,
     ) -> AppResult<(Vec<Product>, usize)> {
-        let total =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM products WHERE active=1", [], |row| {
-                    row.get::<_, i64>(0)
-                })?;
+        let branch = self.active_branch();
+        let total = self.conn.query_row(
+            "SELECT COUNT(*) FROM products WHERE active=1 AND branch_id=?1",
+            params![branch],
+            |row| row.get::<_, i64>(0),
+        )?;
         let mut statement = self.conn.prepare(
-            "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+            "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
              low_stock_threshold, active, revision, updated_at FROM products
-             WHERE active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
+             WHERE active=1 AND branch_id=?3 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
         )?;
         let products = statement
             .query_map(
-                params![page_bound(limit), page_bound(offset)],
+                params![page_bound(limit), page_bound(offset), branch],
                 product_from_row,
             )?
             .collect::<Result<Vec<_>, _>>()?;
@@ -648,7 +765,11 @@ impl Database {
     }
 
     pub fn get_product(&self, id: &str) -> AppResult<Option<Product>> {
-        get_product_conn(&self.conn, id)
+        let product = get_product_conn(&self.conn, id)?;
+        if let Some(product) = &product {
+            self.ensure_active_branch(&product.branch_id)?;
+        }
+        Ok(product)
     }
 
     pub fn create_product(
@@ -688,24 +809,28 @@ impl Database {
             }
             None => operation_request("POST", "/api/products", &input)?,
         };
+        let active_branch = self.active_branch();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(product) = operation_receipt(&tx, operation_key, &request)? {
             return Ok(product);
         }
-        let product = Product::new(input)?;
+        let mut product = Product::new(input)?;
+        product.branch_id = active_branch;
         tx.execute(
             "INSERT INTO products
-             (id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
-              low_stock_threshold, active, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,
+              low_stock_threshold,active,revision,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             params![
                 product.id,
+                product.branch_id,
                 product.sku,
                 product.name,
                 product.category,
                 product.price_cents,
+                product.standard_cost_cents,
                 product.stock_on_hand,
                 product.stock_reserved,
                 product.low_stock_threshold,
@@ -767,6 +892,7 @@ impl Database {
                 &(&input, expected_revision),
             )?,
         };
+        let active_branch = self.active_branch();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -774,20 +900,26 @@ impl Database {
             return Ok(product);
         }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
+        if product.branch_id != active_branch {
+            return Err(AppError::Forbidden);
+        }
         product.check_revision(expected_revision)?;
         product.update_details(input)?;
         tx.execute(
             "UPDATE products SET sku=?2, name=?3, category=?4, price_cents=?5,
-             low_stock_threshold=?6, revision=?7, updated_at=?8 WHERE id=?1 AND revision=?9",
+             standard_cost_cents=?6, low_stock_threshold=?7, revision=?8, updated_at=?9
+             WHERE id=?1 AND branch_id=?10 AND revision=?11",
             params![
                 product.id,
                 product.sku,
                 product.name,
                 product.category,
                 product.price_cents,
+                product.standard_cost_cents,
                 product.low_stock_threshold,
                 product.revision,
                 product.updated_at.timestamp_millis(),
+                active_branch,
                 expected_revision,
             ],
         )?;
@@ -804,6 +936,7 @@ impl Database {
     ) -> AppResult<bool> {
         let request =
             operation_request("DELETE", &format!("/api/products/{id}"), &expected_revision)?;
+        let active_branch = self.active_branch();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -812,6 +945,9 @@ impl Database {
             return Ok(false);
         }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
+        if product.branch_id != active_branch {
+            return Err(AppError::Forbidden);
+        }
         product.check_revision(expected_revision)?;
         product.active = false;
         product.touch();
@@ -895,6 +1031,7 @@ impl Database {
                 &(&delta, reason, expected_revision),
             )?,
         };
+        let active_branch = self.active_branch();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -902,6 +1039,9 @@ impl Database {
             return Ok(product);
         }
         let mut product = get_product_conn(&tx, id)?.ok_or(AppError::NotFound)?;
+        if product.branch_id != active_branch {
+            return Err(AppError::Forbidden);
+        }
         product.check_revision(expected_revision)?;
         product.apply_stock_delta(delta)?;
         tx.execute(
@@ -914,11 +1054,12 @@ impl Database {
             ],
         )?;
         tx.execute(
-            "INSERT INTO stock_movements (id, product_id, quantity_delta, reason, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6)",
             params![
                 uuid::Uuid::new_v4().to_string(),
                 product.id,
+                product.branch_id,
                 delta,
                 normalized_reason,
                 Utc::now().timestamp_millis(),
@@ -979,6 +1120,8 @@ impl Database {
             "notes": options.notes.clone(),
             "discount_cents": options.discount_cents,
             "tax_cents": options.tax_cents,
+            "discount_basis_points": options.discount_basis_points,
+            "tax_basis_points": options.tax_basis_points,
         });
         let request = match raw_body {
             Some(body) => {
@@ -1003,60 +1146,138 @@ impl Database {
             }
             None => operation_request("POST", "/api/sales", &options_body)?,
         };
-        if options.discount_cents < 0 || options.tax_cents < 0 {
+        if options.discount_cents < 0
+            || options.tax_cents < 0
+            || !(0..=10_000).contains(&options.discount_basis_points)
+            || !(0..=10_000).contains(&options.tax_basis_points)
+        {
             return Err(AppError::Validation(
-                "El descuento y el impuesto no pueden ser negativos".into(),
+                "Descuento, impuesto o porcentaje no válido".into(),
             ));
         }
+        let active_branch = self.active_branch();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(sale) = operation_receipt(&tx, operation_key, &request)? {
             return Ok(sale);
         }
-        if let Some(customer_id) = options.customer_id.as_deref() {
-            let active: Option<i64> = tx
+
+        let customer_name = if let Some(customer_id) = options.customer_id.as_deref() {
+            let customer = tx
                 .query_row(
-                    "SELECT active FROM customers WHERE id=?1",
+                    "SELECT name,active,branch_id FROM customers WHERE id=?1",
                     params![customer_id],
-                    |row| row.get(0),
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
                 )
-                .optional()?;
-            if active != Some(1) {
+                .optional()?
+                .ok_or_else(|| {
+                    AppError::Validation("El cliente no existe o está inactivo".into())
+                })?;
+            if customer.2 != active_branch {
+                return Err(AppError::Forbidden);
+            }
+            if customer.1 != 1 {
                 return Err(AppError::Validation(
                     "El cliente no existe o está inactivo".into(),
                 ));
             }
+            Some(customer.0)
+        } else {
+            None
+        };
+
+        // El precio del cliente se descarta antes de validar y calcular. Así
+        // un request manipulado no puede alterar el importe de la venta.
+        let mut authoritative_lines = lines.clone();
+        for line in &mut authoritative_lines {
+            line.unit_price_cents = 0;
         }
-        let mut sale = Sale::new(lines.clone())?;
-        let subtotal_cents = sale.total_cents;
+        let mut sale = Sale::new(authoritative_lines)?;
+        sale.branch_id = active_branch.clone();
+        let mut products = BTreeMap::<String, Product>::new();
+        let mut subtotal_cents = 0i64;
+        for line in &mut sale.lines {
+            if !products.contains_key(&line.product_id) {
+                let product =
+                    get_product_any_conn(&tx, &line.product_id)?.ok_or(AppError::NotFound)?;
+                if product.branch_id != active_branch {
+                    return Err(AppError::Forbidden);
+                }
+                if !product.active {
+                    return Err(AppError::Validation("El producto está inactivo".into()));
+                }
+                products.insert(line.product_id.clone(), product);
+            }
+            let product = products.get(&line.product_id).ok_or(AppError::NotFound)?;
+            line.unit_price_cents = product.price_cents;
+            line.product_name = Some(product.name.clone());
+            line.product_sku = Some(product.sku.clone());
+            line.line_total_cents = product
+                .price_cents
+                .checked_mul(line.quantity)
+                .ok_or(CoreError::Overflow)?;
+            subtotal_cents = subtotal_cents
+                .checked_add(line.line_total_cents)
+                .ok_or(CoreError::Overflow)?;
+        }
+        sale.total_cents = subtotal_cents;
+
+        let percentage_amount = |subtotal: i64, basis_points: i64| -> AppResult<i64> {
+            subtotal
+                .checked_mul(basis_points)
+                .ok_or(CoreError::Overflow)?
+                .checked_div(10_000)
+                .ok_or_else(|| AppError::from(CoreError::Overflow))
+        };
+        let discount_cents = if options.discount_basis_points != 0 {
+            percentage_amount(subtotal_cents, options.discount_basis_points)?
+        } else {
+            options.discount_cents
+        };
+        let tax_cents = if options.tax_basis_points != 0 {
+            percentage_amount(subtotal_cents, options.tax_basis_points)?
+        } else {
+            options.tax_cents
+        };
         sale.total_cents = subtotal_cents
-            .checked_add(options.tax_cents)
-            .and_then(|total| total.checked_sub(options.discount_cents))
+            .checked_add(tax_cents)
+            .and_then(|total| total.checked_sub(discount_cents))
             .ok_or(CoreError::Overflow)?;
         if sale.total_cents < 0 {
             return Err(AppError::Validation(
                 "El descuento no puede superar el total de la venta".into(),
             ));
         }
+
         let mut quantities = BTreeMap::<String, i64>::new();
-        for line in &lines {
-            if line.product_id.trim().is_empty() {
-                return Err(AppError::Validation(
-                    "El producto de la línea es obligatorio".into(),
-                ));
-            }
+        for line in &sale.lines {
             let quantity = quantities.entry(line.product_id.clone()).or_default();
             *quantity = quantity
                 .checked_add(line.quantity)
                 .ok_or(CoreError::Overflow)?;
         }
+        tx.execute(
+            "INSERT INTO sales(id,branch_id,total_cents,revision,created_at) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                sale.id,
+                sale.branch_id,
+                sale.total_cents,
+                sale.revision,
+                sale.created_at.timestamp_millis()
+            ],
+        )?;
 
         for (product_id, quantity) in quantities {
-            let mut product = get_product_conn(&tx, &product_id)?.ok_or(AppError::NotFound)?;
-            if !product.active {
-                return Err(AppError::Validation("El producto está inactivo".into()));
-            }
+            let product = products.get(&product_id).ok_or(AppError::NotFound)?;
+            let mut product = product.clone();
+            crate::inventory::consume_reservations_for_sale(&tx, &mut product, quantity, &sale.id)?;
             if quantity > product.available_stock() {
                 return Err(AppError::Validation(format!(
                     "Existentes insuficientes para {}",
@@ -1065,20 +1286,22 @@ impl Database {
             }
             product.apply_stock_delta(-quantity)?;
             tx.execute(
-                "UPDATE products SET stock_on_hand=?2, revision=?3, updated_at=?4 WHERE id=?1",
+                "UPDATE products SET stock_on_hand=?2,stock_reserved=?3,revision=?4,updated_at=?5 WHERE id=?1",
                 params![
                     product.id,
                     product.stock_on_hand,
+                    product.stock_reserved,
                     product.revision,
                     product.updated_at.timestamp_millis()
                 ],
             )?;
             tx.execute(
-                "INSERT INTO stock_movements (id, product_id, quantity_delta, reason, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     product.id,
+                    product.branch_id,
                     -quantity,
                     format!("Venta {}", sale.id),
                     sale.created_at.timestamp_millis(),
@@ -1086,24 +1309,17 @@ impl Database {
             )?;
         }
 
-        tx.execute(
-            "INSERT INTO sales (id, total_cents, revision, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                sale.id,
-                sale.total_cents,
-                sale.revision,
-                sale.created_at.timestamp_millis()
-            ],
-        )?;
         for line in &sale.lines {
             tx.execute(
                 "INSERT INTO sale_items
-                 (id, sale_id, product_id, quantity, unit_price_cents, line_total_cents)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
                     line.id,
                     sale.id,
                     line.product_id,
+                    line.product_name,
+                    line.product_sku,
                     line.quantity,
                     line.unit_price_cents,
                     line.line_total_cents,
@@ -1112,15 +1328,16 @@ impl Database {
         }
         tx.execute(
             "INSERT INTO sale_metadata
-             (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
-             VALUES (?1,'completed',?2,?3,?4,?5,?6,1,?7,NULL,NULL)",
+             (sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
+             VALUES(?1,'completed',?2,?3,?4,?5,?6,?7,1,?8,NULL,NULL)",
             params![
                 sale.id,
                 options.customer_id,
+                customer_name,
                 options.payment_method,
                 options.notes,
-                options.discount_cents,
-                options.tax_cents,
+                discount_cents,
+                tax_cents,
                 sale.created_at.timestamp_millis(),
             ],
         )?;
@@ -1130,23 +1347,31 @@ impl Database {
     }
 
     pub fn list_sales(&self) -> AppResult<Vec<Sale>> {
-        list_sales_conn(&self.conn)
+        let branch = self.active_branch();
+        Ok(list_sales_conn(&self.conn)?
+            .into_iter()
+            .filter(|sale| sale.branch_id == branch)
+            .collect())
     }
 
     pub fn list_sales_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Sale>, usize)> {
-        let total = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM sales", [], |row| row.get::<_, i64>(0))?;
+        let branch = self.active_branch();
+        let total = self.conn.query_row(
+            "SELECT COUNT(*) FROM sales WHERE branch_id=?1",
+            params![branch],
+            |row| row.get::<_, i64>(0),
+        )?;
         let ids = {
-            let mut statement = self
-                .conn
-                .prepare("SELECT id FROM sales ORDER BY created_at DESC LIMIT ?1 OFFSET ?2")?;
-            let x = statement
-                .query_map(params![page_bound(limit), page_bound(offset)], |row| {
-                    row.get::<_, String>(0)
-                })?
+            let mut statement = self.conn.prepare(
+                "SELECT id FROM sales WHERE branch_id=?3 ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
+            )?;
+            let ids = statement
+                .query_map(
+                    params![page_bound(limit), page_bound(offset), branch],
+                    |row| row.get::<_, String>(0),
+                )?
                 .collect::<Result<Vec<_>, _>>()?;
-            x
+            ids
         };
         let sales = ids
             .iter()
@@ -1156,15 +1381,15 @@ impl Database {
     }
 
     pub fn summary(&self) -> AppResult<Summary> {
-        let products: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM products WHERE active=1", [], |row| {
-                    row.get(0)
-                })?;
+        let products: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM products WHERE active=1 AND branch_id=?1",
+            params![self.active_branch()],
+            |row| row.get(0),
+        )?;
         let low_stock: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM products
-             WHERE active=1 AND (stock_on_hand-stock_reserved) <= low_stock_threshold",
-            [],
+             WHERE active=1 AND branch_id=?1 AND (stock_on_hand-stock_reserved) <= low_stock_threshold",
+            params![self.active_branch()],
             |row| row.get(0),
         )?;
         let utc_offset_minutes: i64 = self
@@ -1194,11 +1419,13 @@ impl Database {
                 "SELECT s.total_cents FROM sales s
                  LEFT JOIN sale_metadata m ON m.sale_id=s.id
                  WHERE s.created_at >= ?1 AND s.created_at < ?2
+                 AND s.branch_id=?3
                  AND COALESCE(m.status,'completed') <> 'cancelled'",
             )?;
-            let rows = statement.query_map(params![start_of_today, end_of_today], |row| {
-                row.get::<_, i64>(0)
-            })?;
+            let rows = statement.query_map(
+                params![start_of_today, end_of_today, self.active_branch()],
+                |row| row.get::<_, i64>(0),
+            )?;
             for total in rows {
                 sales_today = sales_today.checked_add(1).ok_or(CoreError::Overflow)?;
                 revenue_today_cents = revenue_today_cents
@@ -1208,11 +1435,12 @@ impl Database {
         }
         let mut inventory_value_cents = 0i64;
         {
-            let mut statement = self
-                .conn
-                .prepare("SELECT price_cents, stock_on_hand FROM products WHERE active=1")?;
-            let rows = statement
-                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+            let mut statement = self.conn.prepare(
+                "SELECT price_cents, stock_on_hand FROM products WHERE active=1 AND branch_id=?1",
+            )?;
+            let rows = statement.query_map(params![self.active_branch()], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })?;
             for value in rows {
                 let (price, stock) = value?;
                 let line_value = price.checked_mul(stock).ok_or(CoreError::Overflow)?;
@@ -1288,22 +1516,24 @@ fn count_active_admins_conn(conn: &Connection) -> AppResult<i64> {
 pub(crate) fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
     Ok(Product {
         id: row.get(0)?,
-        sku: row.get(1)?,
-        name: row.get(2)?,
-        category: row.get(3)?,
-        price_cents: row.get(4)?,
-        stock_on_hand: row.get(5)?,
-        stock_reserved: row.get(6)?,
-        low_stock_threshold: row.get(7)?,
-        active: row.get::<_, i64>(8)? != 0,
-        revision: row.get::<_, i64>(9)? as u64,
-        updated_at: timestamp_from_db(row.get(10)?),
+        branch_id: row.get(1)?,
+        sku: row.get(2)?,
+        name: row.get(3)?,
+        category: row.get(4)?,
+        price_cents: row.get(5)?,
+        standard_cost_cents: row.get(6)?,
+        stock_on_hand: row.get(7)?,
+        stock_reserved: row.get(8)?,
+        low_stock_threshold: row.get(9)?,
+        active: row.get::<_, i64>(10)? != 0,
+        revision: row.get::<_, i64>(11)? as u64,
+        updated_at: timestamp_from_db(row.get(12)?),
     })
 }
 
 pub(crate) fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     conn.query_row(
-        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+        "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1 AND active=1",
         params![id],
         product_from_row,
@@ -1314,7 +1544,7 @@ pub(crate) fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<
 
 pub(crate) fn get_product_any_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     conn.query_row(
-        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+        "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1",
         params![id],
         product_from_row,
@@ -1333,11 +1563,11 @@ pub(crate) fn list_all_products_conn(conn: &Connection) -> AppResult<Vec<Product
 
 fn list_products_where(conn: &Connection, active_only: bool) -> AppResult<Vec<Product>> {
     let sql = if active_only {
-        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+        "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products
          WHERE active=1 ORDER BY name COLLATE NOCASE"
     } else {
-        "SELECT id, sku, name, category, price_cents, stock_on_hand, stock_reserved,
+        "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
          low_stock_threshold, active, revision, updated_at FROM products
          ORDER BY name COLLATE NOCASE"
     };
@@ -1360,13 +1590,13 @@ pub(crate) fn list_sales_conn(conn: &Connection) -> AppResult<Vec<Sale>> {
 }
 
 pub(crate) fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
-    let (total_cents, revision, created_at): (i64, i64, i64) = conn.query_row(
-        "SELECT total_cents, revision, created_at FROM sales WHERE id=?1",
+    let (branch_id, total_cents, revision, created_at): (String, i64, i64, i64) = conn.query_row(
+        "SELECT branch_id,total_cents,revision,created_at FROM sales WHERE id=?1",
         params![id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let mut statement = conn.prepare(
-        "SELECT id, product_id, quantity, unit_price_cents, line_total_cents
+        "SELECT id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents
          FROM sale_items WHERE sale_id=?1 ORDER BY rowid",
     )?;
     let lines = statement
@@ -1374,14 +1604,17 @@ pub(crate) fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
             Ok(SaleLine {
                 id: row.get(0)?,
                 product_id: row.get(1)?,
-                quantity: row.get(2)?,
-                unit_price_cents: row.get(3)?,
-                line_total_cents: row.get(4)?,
+                product_name: row.get(2)?,
+                product_sku: row.get(3)?,
+                quantity: row.get(4)?,
+                unit_price_cents: row.get(5)?,
+                line_total_cents: row.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Sale {
         id: id.to_owned(),
+        branch_id,
         lines,
         total_cents,
         revision: revision as u64,
@@ -1406,6 +1639,7 @@ mod tests {
             name: format!("Producto {sku}"),
             category: Some("Prueba".into()),
             price_cents: 1_000,
+            standard_cost_cents: 0,
             stock_on_hand: stock,
             low_stock_threshold: 2,
         }
@@ -1450,7 +1684,10 @@ mod tests {
              INSERT INTO products VALUES('legacy-product','LEGACY','Producto heredado',NULL,100,4,0,2,1,1,1);",
         )
         .unwrap();
-        let mut db = Database { conn };
+        let mut db = Database {
+            conn,
+            active_branch_id: RefCell::new("main".into()),
+        };
         db.initialize().unwrap();
         assert_eq!(
             db.conn()
@@ -1622,6 +1859,7 @@ mod tests {
                     name: "Nombre actualizado".into(),
                     category: Some("Actualizada".into()),
                     price_cents: 1_250,
+                    standard_cost_cents: 0,
                     stock_on_hand: 5,
                     low_stock_threshold: 4,
                 },
@@ -1814,7 +2052,10 @@ mod tests {
              VALUES ('user-1:POST:/api/products:legacy', 'null', 0);",
         )
         .unwrap();
-        let mut db = Database { conn };
+        let mut db = Database {
+            conn,
+            active_branch_id: RefCell::new("main".into()),
+        };
         db.initialize().unwrap();
         let result = db.create_product(input("L-2", 5), Some("user-1:legacy"));
         assert!(matches!(result, Err(AppError::Conflict(_))));
@@ -1861,6 +2102,111 @@ mod tests {
         product_input.price_cents = i64::MAX;
         db.create_product(product_input, None).unwrap();
         assert!(matches!(db.summary(), Err(AppError::Validation(_))));
+    }
+
+    #[test]
+    fn mixed_legacy_and_detailed_consumptions_restore_each_sale_once() {
+        let mut db = Database::in_memory().unwrap();
+        let product = db.create_product(input("MIX-1", 20), None).unwrap();
+        let reservation = db
+            .create_reservation(
+                &product.id,
+                7,
+                Some(product.revision),
+                None,
+                &serde_json::json!({}),
+                "test-actor",
+            )
+            .unwrap();
+        let legacy_sale = db
+            .create_sale(
+                vec![SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: 3,
+                    unit_price_cents: 1,
+                }],
+                None,
+            )
+            .unwrap();
+        let detailed_sale = db
+            .create_sale(
+                vec![SaleLineInput {
+                    product_id: product.id.clone(),
+                    quantity: 2,
+                    unit_price_cents: 1,
+                }],
+                None,
+            )
+            .unwrap();
+
+        // Convertimos la venta legacy en el formato anterior: sale_id y
+        // consumed_quantity agregado, sin su fila detallada. La otra venta
+        // conserva su detalle y debe seguir siendo autoritativa.
+        db.conn()
+            .execute(
+                "UPDATE stock_reservations SET sale_id=?1 WHERE id=?2",
+                params![legacy_sale.id, reservation.id],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "DELETE FROM reservation_sale_consumptions
+                 WHERE reservation_id=?1 AND sale_id=?2",
+                params![reservation.id, legacy_sale.id],
+            )
+            .unwrap();
+
+        db.cancel_sale(
+            &legacy_sale.id,
+            1,
+            "cancelar legacy",
+            None,
+            &serde_json::json!({"expected_revision":1,"reason":"cancelar legacy"}),
+            "test-actor",
+        )
+        .unwrap();
+        let current = db.get_product(&product.id).unwrap().unwrap();
+        assert_eq!((current.stock_on_hand, current.stock_reserved), (18, 5));
+        let current_reservation = db
+            .list_reservations()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == reservation.id)
+            .unwrap();
+        assert_eq!(current_reservation.consumed_quantity, 2);
+        assert_eq!(current_reservation.status, "active");
+        assert_eq!(current_reservation.sale_id, None);
+        assert_eq!(
+            db.list_reservation_consumptions()
+                .unwrap()
+                .iter()
+                .filter(|item| item.reservation_id == reservation.id)
+                .map(|item| (item.sale_id.clone(), item.quantity))
+                .collect::<Vec<_>>(),
+            vec![(detailed_sale.id.clone(), 2)]
+        );
+
+        db.cancel_sale(
+            &detailed_sale.id,
+            1,
+            "cancelar detalle restante",
+            None,
+            &serde_json::json!({"expected_revision":1,"reason":"cancelar detalle restante"}),
+            "test-actor",
+        )
+        .unwrap();
+        let current = db.get_product(&product.id).unwrap().unwrap();
+        assert_eq!((current.stock_on_hand, current.stock_reserved), (20, 7));
+        let current_reservation = db
+            .list_reservations()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == reservation.id)
+            .unwrap();
+        assert_eq!(current_reservation.consumed_quantity, 0);
+        assert_eq!(current_reservation.status, "active");
+        assert_eq!(current_reservation.sale_id, None);
+        assert!(db.list_reservation_consumptions().unwrap().is_empty());
     }
 
     #[test]

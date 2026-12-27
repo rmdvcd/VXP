@@ -38,9 +38,29 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check Rust workspace
-        run: cargo check --workspace --locked
+        shell: bash
+        run: |
+          set +e
+          export CARGO_TERM_COLOR=never
+          cargo check --workspace --locked --message-format short > /tmp/vxp-cargo-check.log 2>&1
+          status=$?
+          cat /tmp/vxp-cargo-check.log
+          if [ "$status" -ne 0 ]; then
+            awk 'BEGIN { first=1 } { gsub(/%/, "%25"); gsub(/\r/, "%0D"); if (!first) printf "%%0A"; printf "%s", $0; first=0 } END { print "" }' /tmp/vxp-cargo-check.log | sed 's/^/::error::/'
+          fi
+          exit "$status"
       - name: Clippy Rust workspace
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          set +e
+          export CARGO_TERM_COLOR=never
+          cargo clippy --workspace --all-targets --locked --message-format short -- -D warnings > /tmp/vxp-cargo-clippy.log 2>&1
+          status=$?
+          cat /tmp/vxp-cargo-clippy.log
+          if [ "$status" -ne 0 ]; then
+            awk 'BEGIN { first=1 } { gsub(/%/, "%25"); gsub(/\r/, "%0D"); if (!first) printf "%%0A"; printf "%s", $0; first=0 } END { print "" }' /tmp/vxp-cargo-clippy.log | sed 's/^/::error::/'
+          fi
+          exit "$status"
       - name: Test Rust workspace and desktop integration
         run: cargo test --workspace --locked
       - name: Check OpenAPI contract

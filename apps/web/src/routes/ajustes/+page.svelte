@@ -95,7 +95,7 @@
     error = '';
     try {
       const backup = JSON.parse(await file.text()) as Backup;
-      if (backup.format_version !== 1) throw new Error('La versión del respaldo no es compatible.');
+      if (backup.format_version !== 1 && backup.format_version !== 2) throw new Error('La versión del respaldo no es compatible.');
       if (!window.confirm('La restauración sustituirá los datos comerciales actuales. ¿Continuar?')) { input.value = ''; return; }
       await restoreBackup(backup);
       message = 'Respaldo restaurado.';

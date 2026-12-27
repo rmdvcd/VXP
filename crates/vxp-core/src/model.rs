@@ -4,6 +4,12 @@ use uuid::Uuid;
 
 use crate::sync::ensure_revision;
 
+pub const DEFAULT_BRANCH_ID: &str = "main";
+
+pub fn default_branch_id() -> String {
+    DEFAULT_BRANCH_ID.to_owned()
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CoreError {
     #[error("El nombre del producto no puede estar vacío")]
@@ -40,8 +46,20 @@ impl Role {
         matches!(self, Self::Admin | Self::Manager)
     }
 
+    pub fn can_manage_stock(self) -> bool {
+        matches!(self, Self::Admin | Self::Manager | Self::Operator)
+    }
+
     pub fn can_manage_sales(self) -> bool {
         matches!(self, Self::Admin | Self::Manager | Self::Operator)
+    }
+
+    pub fn can_manage_customers(self) -> bool {
+        matches!(self, Self::Admin | Self::Manager)
+    }
+
+    pub fn can_cancel_sales(self) -> bool {
+        matches!(self, Self::Admin | Self::Manager)
     }
 
     pub fn can_manage_users(self) -> bool {
@@ -56,10 +74,14 @@ impl Role {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Product {
     pub id: String,
+    #[serde(default = "default_branch_id")]
+    pub branch_id: String,
     pub sku: String,
     pub name: String,
     pub category: Option<String>,
     pub price_cents: i64,
+    #[serde(default)]
+    pub standard_cost_cents: i64,
     pub stock_on_hand: i64,
     pub stock_reserved: i64,
     pub low_stock_threshold: i64,
@@ -74,6 +96,8 @@ pub struct NewProduct {
     pub name: String,
     pub category: Option<String>,
     pub price_cents: i64,
+    #[serde(default)]
+    pub standard_cost_cents: i64,
     pub stock_on_hand: i64,
     pub low_stock_threshold: i64,
 }
@@ -88,7 +112,7 @@ impl Product {
         if name.is_empty() {
             return Err(CoreError::EmptyName);
         }
-        if input.price_cents < 0 {
+        if input.price_cents < 0 || input.standard_cost_cents < 0 {
             return Err(CoreError::NegativePrice);
         }
         if input.stock_on_hand < 0 || input.low_stock_threshold < 0 {
@@ -97,6 +121,7 @@ impl Product {
 
         Ok(Self {
             id: Uuid::new_v4().to_string(),
+            branch_id: default_branch_id(),
             sku,
             name,
             category: input.category.and_then(|value| {
@@ -104,6 +129,7 @@ impl Product {
                 (!value.is_empty()).then(|| value.to_owned())
             }),
             price_cents: input.price_cents,
+            standard_cost_cents: input.standard_cost_cents,
             stock_on_hand: input.stock_on_hand,
             stock_reserved: 0,
             low_stock_threshold: input.low_stock_threshold,
@@ -129,7 +155,7 @@ impl Product {
             .stock_on_hand
             .checked_add(delta)
             .ok_or(CoreError::Overflow)?;
-        if next < 0 {
+        if next < 0 || next < self.stock_reserved {
             return Err(CoreError::InsufficientStock);
         }
         self.stock_on_hand = next;
@@ -167,6 +193,7 @@ impl Product {
         self.name = replacement.name;
         self.category = replacement.category;
         self.price_cents = replacement.price_cents;
+        self.standard_cost_cents = replacement.standard_cost_cents;
         self.low_stock_threshold = replacement.low_stock_threshold;
         self.touch();
         Ok(())
@@ -186,6 +213,7 @@ impl Product {
 pub struct SaleLineInput {
     pub product_id: String,
     pub quantity: i64,
+    // Se conserva por compatibilidad; el servidor siempre usa el precio del catálogo.
     pub unit_price_cents: i64,
 }
 
@@ -193,6 +221,10 @@ pub struct SaleLineInput {
 pub struct SaleLine {
     pub id: String,
     pub product_id: String,
+    #[serde(default)]
+    pub product_name: Option<String>,
+    #[serde(default)]
+    pub product_sku: Option<String>,
     pub quantity: i64,
     pub unit_price_cents: i64,
     pub line_total_cents: i64,
@@ -201,6 +233,8 @@ pub struct SaleLine {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Sale {
     pub id: String,
+    #[serde(default = "default_branch_id")]
+    pub branch_id: String,
     pub lines: Vec<SaleLine>,
     pub total_cents: i64,
     pub revision: u64,
@@ -235,6 +269,8 @@ impl Sale {
                 Ok(SaleLine {
                     id: Uuid::new_v4().to_string(),
                     product_id: line.product_id,
+                    product_name: None,
+                    product_sku: None,
                     quantity: line.quantity,
                     unit_price_cents: line.unit_price_cents,
                     line_total_cents: line_total,
@@ -244,6 +280,7 @@ impl Sale {
 
         Ok(Self {
             id: Uuid::new_v4().to_string(),
+            branch_id: default_branch_id(),
             lines: sale_lines,
             total_cents,
             revision: 1,
@@ -266,6 +303,7 @@ mod tests {
             name: "  Producto de prueba  ".into(),
             category: Some(" General ".into()),
             price_cents: 1_250,
+            standard_cost_cents: 700,
             stock_on_hand: 10,
             low_stock_threshold: 3,
         })
@@ -284,6 +322,7 @@ mod tests {
             name: "X".into(),
             category: None,
             price_cents: 0,
+            standard_cost_cents: 0,
             stock_on_hand: 0,
             low_stock_threshold: 0,
         })

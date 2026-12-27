@@ -1,4 +1,4 @@
-import type { Contact, Product, ProductInput, PurchaseOrder, Sale, SaleDetail, SaleLineInput, Settings, Summary, SyncChanges } from './types';
+import type { Branch, Contact, Product, ProductInput, Sale, SaleDetail, SaleLineInput, Settings, StockReservation, StockTransfer, Summary, SyncChanges } from './types';
 
 export interface PendingOperation {
   id: string;
@@ -6,6 +6,8 @@ export interface PendingOperation {
   path: string;
   body: Record<string, unknown>;
   createdAt: string;
+  /** Sucursal efectiva al encolar; ausente en colas legacy (main). */
+  branchId?: string;
 }
 
 interface OfflineMetadata {
@@ -18,6 +20,12 @@ export interface CachedPage {
   total: number | null;
 }
 
+interface OfflineConsumption {
+  reservation_id: string;
+  sale_id: string;
+  quantity: number;
+}
+
 interface OfflineCache {
   products: Product[];
   sales: Sale[];
@@ -28,13 +36,12 @@ interface OfflineCache {
   summaryDirty: boolean;
   lowStockDirty: boolean;
   customers: Contact[] | null;
-  suppliers: Contact[] | null;
   customersComplete: boolean;
-  suppliersComplete: boolean;
   customersIncludeInactive: boolean;
-  suppliersIncludeInactive: boolean;
-  purchaseOrders: PurchaseOrder[] | null;
-  purchaseOrdersComplete: boolean;
+  branches: Branch[] | null;
+  reservations: StockReservation[] | null;
+  transfers: StockTransfer[] | null;
+  reservationConsumptions: OfflineConsumption[];
   saleDetails: SaleDetail[] | null;
   saleDetailsComplete: boolean;
   settings: Settings | null;
@@ -45,14 +52,56 @@ interface OfflineCache {
 const CACHE_KEY = 'vxp.offline.cache';
 const QUEUE_KEY = 'vxp.offline.queue';
 const ID_MAP_KEY = 'vxp.offline.product-ids';
+const RESERVATION_ID_MAP_KEY = 'vxp.offline.reservation-ids';
+const TRANSFER_ID_MAP_KEY = 'vxp.offline.transfer-ids';
+const SALE_ID_MAP_KEY = 'vxp.offline.sale-ids';
+const BRANCH_KEY = 'vxp.offline.branch';
+const DEFAULT_BRANCH = 'main';
+
+function scopedKey(base: string, branch: string): string {
+  return branch === DEFAULT_BRANCH ? base : `${base}.${branch}`;
+}
+
+function cacheKey(branch = getActiveBranch()): string { return scopedKey(CACHE_KEY, branch); }
+function queueKey(branch = getActiveBranch()): string { return scopedKey(QUEUE_KEY, branch); }
+function idMapKey(branch = getActiveBranch()): string { return scopedKey(ID_MAP_KEY, branch); }
+function reservationIdMapKey(branch = getActiveBranch()): string { return scopedKey(RESERVATION_ID_MAP_KEY, branch); }
+function transferIdMapKey(branch = getActiveBranch()): string { return scopedKey(TRANSFER_ID_MAP_KEY, branch); }
+function saleIdMapKey(branch = getActiveBranch()): string { return scopedKey(SALE_ID_MAP_KEY, branch); }
+
+export function getActiveBranch(): string {
+  const branch = read<string>(BRANCH_KEY, DEFAULT_BRANCH);
+  return typeof branch === 'string' && branch.trim() ? branch.trim() : DEFAULT_BRANCH;
+}
+
+export function setActiveBranch(branchId: string): void {
+  const branch = branchId.trim();
+  if (!branch || branch.length > 128) throw new Error('Sucursal no válida.');
+  write(BRANCH_KEY, branch);
+}
+
+function branchMatches(entity: { branch_id?: string }, branch = getActiveBranch()): boolean {
+  // Los registros anteriores a las sucursales pertenecen a main; no deben
+  // duplicarse en las cachés de otras sucursales.
+  return (entity.branch_id || DEFAULT_BRANCH) === branch;
+}
+
+function scopedEntities<T extends { branch_id?: string }>(items: T[], branch = getActiveBranch()): T[] {
+  return items.filter((item) => branchMatches(item, branch));
+}
+
+function transferMatches(transfer: StockTransfer, branch = getActiveBranch()): boolean {
+  return transfer.from_branch_id === branch || transfer.to_branch_id === branch;
+}
+
 const emptyCache = (): OfflineCache => ({
   products: [], sales: [], summary: null, lowStock: null,
   productsComplete: false, salesComplete: false,
   summaryDirty: true, lowStockDirty: true,
-  customers: null, suppliers: null,
-  customersComplete: false, suppliersComplete: false,
-  customersIncludeInactive: false, suppliersIncludeInactive: false,
-  purchaseOrders: null, purchaseOrdersComplete: false,
+  customers: null,
+  customersComplete: false,
+  customersIncludeInactive: false,
+  branches: null, reservations: null, transfers: null, reservationConsumptions: [],
   saleDetails: null, saleDetailsComplete: false, settings: null,
   pages: {}, metadata: null
 });
@@ -74,8 +123,8 @@ function write(key: string, value: unknown): void {
   }
 }
 
-function cache(): OfflineCache {
-  const stored = read<Partial<OfflineCache>>(CACHE_KEY, {});
+function cache(branch = getActiveBranch()): OfflineCache {
+  const stored = read<Partial<OfflineCache>>(cacheKey(branch), {});
   const value = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
   const current: OfflineCache = { ...emptyCache(), ...value };
   if (!('summaryDirty' in value) && value.summary) current.summaryDirty = false;
@@ -83,33 +132,32 @@ function cache(): OfflineCache {
   // Los campos nuevos se infieren con cautela: una lista de contactos
   // activa no se presenta como una lista completa que incluye archivados.
   if (!('customersComplete' in value)) current.customersComplete = Array.isArray(value.customers);
-  if (!('suppliersComplete' in value)) current.suppliersComplete = Array.isArray(value.suppliers);
-  if (!('purchaseOrdersComplete' in value)) current.purchaseOrdersComplete = Array.isArray(value.purchaseOrders);
   if (!('saleDetailsComplete' in value)) current.saleDetailsComplete = Array.isArray(value.saleDetails);
+  if (!Array.isArray(current.reservationConsumptions)) current.reservationConsumptions = [];
   return current;
 }
 
-function hasCachedData(): boolean {
+function hasCachedData(branch = getActiveBranch()): boolean {
   if (typeof localStorage === 'undefined') return false;
-  try { return localStorage.getItem(CACHE_KEY) !== null; } catch { return false; }
+  try { return localStorage.getItem(cacheKey(branch)) !== null; } catch { return false; }
 }
 
-function saveCache(value: OfflineCache): void {
+function saveCache(value: OfflineCache, branch = getActiveBranch()): void {
   try {
-    write(CACHE_KEY, value);
+    write(cacheKey(branch), value);
   } catch {
     // La cola es obligatoria; la caché es solo un beneficio. Si no hay espacio,
     // se retira la copia anterior para no ofrecer datos obsoletos como actuales.
-    try { localStorage.removeItem(CACHE_KEY); } catch { /* almacenamiento no disponible */ }
+    try { localStorage.removeItem(cacheKey(branch)); } catch { /* almacenamiento no disponible */ }
   }
 }
 
-export function pendingOperations(): PendingOperation[] {
-  const value = read<PendingOperation[]>(QUEUE_KEY, []);
+export function pendingOperations(branch = getActiveBranch()): PendingOperation[] {
+  const value = read<PendingOperation[]>(queueKey(branch), []);
   return Array.isArray(value) ? value : [];
 }
 
-export function pendingCount(): number { return pendingOperations().length; }
+export function pendingCount(branch = getActiveBranch()): number { return pendingOperations(branch).length; }
 
 export function createOperationId(): string {
   if (typeof crypto !== 'undefined') {
@@ -127,26 +175,31 @@ export function enqueueOperation(
   id = createOperationId()
 ): PendingOperation {
   const operation: PendingOperation = {
-    id, method, path, body, createdAt: new Date().toISOString()
+    id, method, path, body, createdAt: new Date().toISOString(), branchId: getActiveBranch()
   };
-  write(QUEUE_KEY, [...pendingOperations(), operation]);
+  write(queueKey(), [...pendingOperations(), operation]);
   return operation;
 }
 
-export function removeOperation(id: string): void {
-  write(QUEUE_KEY, pendingOperations().filter((operation) => operation.id !== id));
+export function removeOperation(id: string, branch = getActiveBranch()): void {
+  write(queueKey(branch), pendingOperations(branch).filter((operation) => operation.id !== id));
 }
 
-function idMap(): Record<string, string> {
-  const value = read<Record<string, string>>(ID_MAP_KEY, {});
+function readIdMap(key: string): Record<string, string> {
+  const value = read<Record<string, string>>(key, {});
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
+function idMap(branch = getActiveBranch()): Record<string, string> { return readIdMap(idMapKey(branch)); }
+function reservationIdMap(branch = getActiveBranch()): Record<string, string> { return readIdMap(reservationIdMapKey(branch)); }
+function transferIdMap(branch = getActiveBranch()): Record<string, string> { return readIdMap(transferIdMapKey(branch)); }
+function saleIdMap(branch = getActiveBranch()): Record<string, string> { return readIdMap(saleIdMapKey(branch)); }
+
 /** Conserva el ID temporal y actualiza la caché al confirmar el alta. */
-export function rememberProductId(localId: string, serverId: string): void {
-  write(ID_MAP_KEY, { ...idMap(), [localId]: serverId });
+export function rememberProductId(localId: string, serverId: string, branch = getActiveBranch()): void {
+  write(idMapKey(branch), { ...idMap(branch), [localId]: serverId });
   if (localId === serverId) return;
-  const current = cache();
+  const current = cache(branch);
   current.products = current.products.map((product) =>
     product.id === localId ? { ...product, id: serverId } : product
   );
@@ -159,6 +212,12 @@ export function rememberProductId(localId: string, serverId: string): void {
       line.product_id === localId ? { ...line, product_id: serverId } : line
     )
   }));
+  current.reservations = current.reservations?.map((item) =>
+    item.product_id === localId ? { ...item, product_id: serverId } : item
+  ) || null;
+  current.transfers = current.transfers?.map((item) =>
+    item.product_id === localId ? { ...item, product_id: serverId } : item
+  ) || null;
   invalidatePages(current);
   current.saleDetails = current.saleDetails?.map((detail) => ({
     ...detail,
@@ -169,12 +228,13 @@ export function rememberProductId(localId: string, serverId: string): void {
       )
     }
   })) || null;
-  saveCache(current);
+  saveCache(current, branch);
 }
 
 /** Reemplaza una venta temporal por la respuesta autoritativa. */
-export function rememberSaleId(localId: string, serverSale: Sale): void {
-  const current = cache();
+export function rememberSaleId(localId: string, serverSale: Sale, branch = getActiveBranch()): void {
+  write(saleIdMapKey(branch), { ...saleIdMap(branch), [localId]: serverSale.id });
+  const current = cache(branch);
   const localDetail = current.saleDetails?.find((detail) => detail.sale.id === localId);
   const existingDetail = current.saleDetails?.find((detail) => detail.sale.id === serverSale.id);
   const withoutLocalSale = current.sales.filter((sale) => sale.id !== localId);
@@ -193,30 +253,72 @@ export function rememberSaleId(localId: string, serverSale: Sale): void {
       });
     }
   }
+  current.reservations = current.reservations?.map((item) =>
+    item.sale_id === localId ? { ...item, sale_id: serverSale.id } : item
+  ) || null;
+  current.reservationConsumptions = current.reservationConsumptions.map((item) =>
+    item.sale_id === localId ? { ...item, sale_id: serverSale.id } : item
+  );
   // Confirmar una venta no convierte una caché parcial en una lista completa.
   current.summaryDirty = true;
   invalidatePages(current);
-  saveCache(current);
+  saveCache(current, branch);
 }
 
-export function resolveProductId(id: string): string {
-  return idMap()[id] || id;
+export function rememberReservationId(localId: string, serverId: string, branch = getActiveBranch()): void {
+  write(reservationIdMapKey(branch), { ...reservationIdMap(branch), [localId]: serverId });
+  const current = cache(branch);
+  current.reservations = current.reservations?.map((item) => item.id === localId ? { ...item, id: serverId } : item) || null;
+  current.reservationConsumptions = current.reservationConsumptions.map((item) =>
+    item.reservation_id === localId ? { ...item, reservation_id: serverId } : item
+  );
+  saveCache(current, branch);
+}
+
+export function rememberTransferId(localId: string, serverId: string, branch = getActiveBranch()): void {
+  write(transferIdMapKey(branch), { ...transferIdMap(branch), [localId]: serverId });
+  const current = cache(branch);
+  current.transfers = current.transfers?.map((item) => item.id === localId ? { ...item, id: serverId } : item) || null;
+  saveCache(current, branch);
+}
+
+export function resolveProductId(id: string, branch = getActiveBranch()): string {
+  return idMap(branch)[id] || id;
+}
+
+export function resolveReservationId(id: string, branch = getActiveBranch()): string {
+  return reservationIdMap(branch)[id] || id;
+}
+
+export function resolveTransferId(id: string, branch = getActiveBranch()): string {
+  return transferIdMap(branch)[id] || id;
+}
+
+export function resolveSaleId(id: string, branch = getActiveBranch()): string {
+  return saleIdMap(branch)[id] || id;
 }
 
 /** Reescribe referencias de productos creados offline antes de reenviar. */
 export function operationForSync(operation: PendingOperation): PendingOperation {
-  const path = operation.path.replace(
+  const branch = operation.branchId || DEFAULT_BRANCH;
+  let path = operation.path.replace(
     /^(\/api\/products\/)([^/]+)/,
-    (_match: string, prefix: string, id: string) => `${prefix}${resolveProductId(id)}`
+    (_match: string, prefix: string, id: string) => `${prefix}${resolveProductId(id, branch)}`
   );
+  path = path.replace(/^(\/api\/reservations\/)([^/]+)/, (_match, prefix: string, id: string) =>
+    `${prefix}${resolveReservationId(id, branch)}`);
+  path = path.replace(/^(\/api\/stock\/transfers\/)([^/]+)(\/complete$)/, (_match, prefix: string, id: string, suffix: string) =>
+    `${prefix}${resolveTransferId(id, branch)}${suffix}`);
+  path = path.replace(/^(\/api\/sales\/)([^/]+)(\/cancel$)/, (_match, prefix: string, id: string, suffix: string) =>
+    `${prefix}${resolveSaleId(id, branch)}${suffix}`);
   const body = { ...operation.body };
-  if (typeof body.product_id === 'string') body.product_id = resolveProductId(body.product_id);
+  if (typeof body.product_id === 'string') body.product_id = resolveProductId(body.product_id, branch);
   if (Array.isArray(body.lines)) {
     body.lines = body.lines.map((line) => {
       if (typeof line !== 'object' || line === null) return line;
       const record = line as Record<string, unknown>;
       return typeof record.product_id === 'string'
-        ? { ...record, product_id: resolveProductId(record.product_id) }
+        ? { ...record, product_id: resolveProductId(record.product_id, branch) }
         : record;
     });
   }
@@ -225,8 +327,13 @@ export function operationForSync(operation: PendingOperation): PendingOperation 
 
 export function clearOfflineData(): void {
   if (typeof localStorage === 'undefined') return;
-  for (const key of [CACHE_KEY, QUEUE_KEY, ID_MAP_KEY]) {
-    try { localStorage.removeItem(key); } catch { /* la limpieza debe continuar con las demás claves */ }
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith('vxp.offline.')) keys.push(key);
+  }
+  for (const key of keys) {
+    try { localStorage.removeItem(key); } catch { /* la limpieza debe continuar */ }
   }
 }
 
@@ -254,44 +361,53 @@ export function isSaleCancelled(saleId: string): boolean {
   return saleIsCancelledIn(cache(), saleId);
 }
 
-export function applySyncChanges(changes: SyncChanges, source = 'same-origin', replace = false): void {
-  const current = cache();
+export function applySyncChanges(changes: SyncChanges, source = 'same-origin', replace = false, branch = getActiveBranch()): void {
+  const current = cache(branch);
   let inventoryChanged = false;
   let salesChanged = false;
 
+  const scoped = <T extends { branch_id?: string }>(items: T[]): T[] =>
+    items.filter((item) => branchMatches(item, branch));
   if (Array.isArray(changes.products)) {
-    current.products = mergeById(current.products, changes.products, replace);
+    current.products = mergeById(current.products, scoped(changes.products), replace);
     if (replace) current.productsComplete = true;
     inventoryChanged = true;
-  } else if (replace) {
-    current.productsComplete = false;
-  }
+  } else if (replace) current.productsComplete = false;
   if (Array.isArray(changes.sales)) {
-    current.sales = mergeById(current.sales, changes.sales, replace);
+    current.sales = mergeById(current.sales, scoped(changes.sales), replace);
     if (replace) current.salesComplete = true;
     salesChanged = true;
-  } else if (replace) {
-    current.salesComplete = false;
-  }
+  } else if (replace) current.salesComplete = false;
+
+  if (Array.isArray(changes.reservations)) {
+    current.reservations = replace
+      ? scoped(changes.reservations)
+      : mergeById(current.reservations, scoped(changes.reservations), false);
+  } else if (replace) current.reservations = null;
+  const reservationIds = new Set((current.reservations || []).map((item) => item.id));
 
   if (replace) {
-    current.customers = Array.isArray(changes.customers) ? changes.customers : null;
+    current.customers = Array.isArray(changes.customers) ? scoped(changes.customers) : null;
     current.customersComplete = Array.isArray(changes.customers);
-    // sync_changes_extended siempre lista contactos, incluidos los archivados.
     current.customersIncludeInactive = Array.isArray(changes.customers);
-    current.suppliers = Array.isArray(changes.suppliers) ? changes.suppliers : null;
-    current.suppliersComplete = Array.isArray(changes.suppliers);
-    current.suppliersIncludeInactive = Array.isArray(changes.suppliers);
-    current.purchaseOrders = Array.isArray(changes.purchase_orders) ? changes.purchase_orders : null;
-    current.purchaseOrdersComplete = Array.isArray(changes.purchase_orders);
-    current.saleDetails = Array.isArray(changes.sale_details) ? changes.sale_details : null;
+    current.branches = Array.isArray(changes.branches) ? changes.branches : null;
+    current.transfers = Array.isArray(changes.transfers) ? changes.transfers.filter((item) => transferMatches(item, branch)) : null;
+    if (Array.isArray(changes.reservation_consumptions)) {
+      current.reservationConsumptions = changes.reservation_consumptions.filter((item) => reservationIds.has(item.reservation_id));
+    } else current.reservationConsumptions = [];
+    current.saleDetails = Array.isArray(changes.sale_details) ? changes.sale_details.filter((detail) => branchMatches(detail.sale, branch)) : null;
     current.saleDetailsComplete = Array.isArray(changes.sale_details);
   } else {
-    if (Array.isArray(changes.customers)) current.customers = mergeById(current.customers, changes.customers, false);
-    if (Array.isArray(changes.suppliers)) current.suppliers = mergeById(current.suppliers, changes.suppliers, false);
-    if (Array.isArray(changes.purchase_orders)) current.purchaseOrders = mergeById(current.purchaseOrders, changes.purchase_orders, false);
+    if (Array.isArray(changes.customers)) current.customers = mergeById(current.customers, scoped(changes.customers), false);
+    if (Array.isArray(changes.branches)) current.branches = mergeById(current.branches, changes.branches, false);
+    if (Array.isArray(changes.transfers)) current.transfers = mergeById(current.transfers, changes.transfers.filter((item) => transferMatches(item, branch)), false);
+    if (Array.isArray(changes.reservation_consumptions)) {
+      const merged = new Map(current.reservationConsumptions.map((item) => [`${item.reservation_id}\u0000${item.sale_id}`, item]));
+      for (const item of changes.reservation_consumptions.filter((item) => reservationIds.has(item.reservation_id))) merged.set(`${item.reservation_id}\u0000${item.sale_id}`, item);
+      current.reservationConsumptions = [...merged.values()].filter((item) => reservationIds.has(item.reservation_id));
+    }
     if (Array.isArray(changes.sale_details)) {
-      current.saleDetails = mergeSaleDetails(current.saleDetails, changes.sale_details);
+      current.saleDetails = mergeSaleDetails(current.saleDetails, changes.sale_details.filter((detail) => branchMatches(detail.sale, branch)));
       salesChanged = true;
     }
   }
@@ -307,10 +423,6 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
         current.customers = current.customers?.map((contact) =>
           contact.id === tombstone.entity_id ? { ...contact, active: false } : contact
         ) || null;
-      } else if (tombstone.entity_type === 'supplier') {
-        current.suppliers = current.suppliers?.map((contact) =>
-          contact.id === tombstone.entity_id ? { ...contact, active: false } : contact
-        ) || null;
       }
     }
   }
@@ -322,7 +434,7 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
   if (salesChanged) current.summaryDirty = true;
   invalidatePages(current);
   current.metadata = { source, updatedAt: new Date().toISOString() };
-  saveCache(current);
+  saveCache(current, branch);
 }
 
 function saleDetailPathId(path: string): string | null {
@@ -331,7 +443,7 @@ function saleDetailPathId(path: string): string | null {
   try { return decodeURIComponent(match[1]); } catch { return null; }
 }
 
-function contactCacheMode(path: string, collection: 'customers' | 'suppliers'): 'active' | 'all' | null {
+function contactCacheMode(path: string, collection: 'customers'): 'active' | 'all' | null {
   const collectionPath = `/api/${collection}`;
   if (path === collectionPath) return 'active';
   if (!path.startsWith(`${collectionPath}?`)) return null;
@@ -341,8 +453,8 @@ function contactCacheMode(path: string, collection: 'customers' | 'suppliers'): 
 }
 
 const listPaths = new Set([
-  '/api/products', '/api/sales', '/api/customers', '/api/suppliers',
-  '/api/users', '/api/purchase-orders'
+  '/api/products', '/api/sales', '/api/customers', '/api/users',
+  '/api/reservations', '/api/stock/transfers'
 ]);
 
 function pathname(path: string): string { return path.split('?')[0]; }
@@ -388,9 +500,9 @@ function collectionForPath(path: string): string | null {
   if (base === '/api/products' || base.startsWith('/api/products/')) return '/api/products';
   if (base === '/api/sales' || base.startsWith('/api/sales/')) return '/api/sales';
   if (base === '/api/customers' || base.startsWith('/api/customers/')) return '/api/customers';
-  if (base === '/api/suppliers' || base.startsWith('/api/suppliers/')) return '/api/suppliers';
   if (base === '/api/users' || base.startsWith('/api/users/')) return '/api/users';
-  if (base === '/api/purchase-orders' || base.startsWith('/api/purchase-orders/')) return '/api/purchase-orders';
+  if (base === '/api/reservations' || base.startsWith('/api/reservations/')) return '/api/reservations';
+  if (base === '/api/stock/transfers' || base.startsWith('/api/stock/transfers/')) return '/api/stock/transfers';
   return null;
 }
 
@@ -410,16 +522,16 @@ function collectionComplete(path: string, current: OfflineCache): boolean {
     case '/api/products': return current.productsComplete;
     case '/api/sales': return current.salesComplete;
     case '/api/customers': return current.customersComplete;
-    case '/api/suppliers': return current.suppliersComplete;
-    case '/api/purchase-orders': return current.purchaseOrdersComplete;
+    case '/api/reservations': return current.reservations !== null;
+    case '/api/stock/transfers': return current.transfers !== null;
     default: return false;
   }
 }
 
 /** Devuelve una página cacheada o la deriva de una colección completa. */
-export function cachedPage(path: string, source = 'same-origin'): CachedPage | undefined {
-  if (!hasCachedData()) return undefined;
-  const current = cache();
+export function cachedPage(path: string, source = 'same-origin', branch = getActiveBranch()): CachedPage | undefined {
+  if (!hasCachedData(branch)) return undefined;
+  const current = cache(branch);
   if (current.metadata && current.metadata.source !== source) return undefined;
   const query = paginationQuery(path);
   if (!query) return undefined;
@@ -430,7 +542,7 @@ export function cachedPage(path: string, source = 'same-origin'): CachedPage | u
   // se deriva primero para no reutilizar una página que ya quedó obsoleta.
   const base = withoutPagination(path);
   if (collectionComplete(base, current)) {
-    const value = cachedGet(base, source);
+    const value = cachedGet(base, source, branch);
     if (Array.isArray(value)) {
       return {
         items: value.slice(values.offset, values.offset + values.limit),
@@ -450,10 +562,11 @@ export function cacheGet(
   path: string,
   value: unknown,
   source = 'same-origin',
-  total: number | null = null
+  total: number | null = null,
+  branch = getActiveBranch()
 ): void {
   if (!path.startsWith('/api/') || path.includes('/auth/')) return;
-  const current = cache();
+  const current = cache(branch);
   current.metadata = { source, updatedAt: new Date().toISOString() };
   const pageQuery = paginationQuery(path);
   if (!pageQuery) {
@@ -465,26 +578,26 @@ export function cacheGet(
     current.pages[path] = { items: value, total: validTotal(total) };
   } else if (path === '/api/products' || path.startsWith('/api/products?')) {
     if (Array.isArray(value) && !path.includes('?')) {
-      current.products = value as Product[];
+      current.products = scopedEntities(value as Product[], branch);
       current.productsComplete = true;
       current.summaryDirty = true;
       current.lowStockDirty = true;
     }
   } else if (path === '/api/sales' && Array.isArray(value)) {
-    current.sales = value as Sale[];
+      current.sales = scopedEntities(value as Sale[], branch);
     current.salesComplete = true;
     if (current.productsComplete) current.summaryDirty = true;
   } else if (contactCacheMode(path, 'customers') && Array.isArray(value)) {
-    current.customers = value as Contact[];
+    current.customers = scopedEntities(value as Contact[], branch);
     current.customersComplete = true;
     current.customersIncludeInactive = contactCacheMode(path, 'customers') === 'all';
-  } else if (contactCacheMode(path, 'suppliers') && Array.isArray(value)) {
-    current.suppliers = value as Contact[];
-    current.suppliersComplete = true;
-    current.suppliersIncludeInactive = contactCacheMode(path, 'suppliers') === 'all';
-  } else if (path === '/api/purchase-orders' && Array.isArray(value)) {
-    current.purchaseOrders = value as PurchaseOrder[];
-    current.purchaseOrdersComplete = true;
+  } else if (path === '/api/reservations' && Array.isArray(value)) {
+    current.reservations = scopedEntities(value as StockReservation[], branch);
+  } else if (path === '/api/stock/transfers' && Array.isArray(value)) {
+    current.transfers = (value as StockTransfer[]).filter((item) => transferMatches(item, branch));
+  } else if (path === '/api/branches' && value) {
+    const branches = Array.isArray(value) ? value : (value as { branches?: Branch[] }).branches;
+    if (Array.isArray(branches)) current.branches = branches;
   } else if (path === '/api/settings' && value) {
     current.settings = value as Settings;
   } else if (path === '/api/reports/summary' && value) {
@@ -495,7 +608,7 @@ export function cacheGet(
     current.lowStockDirty = false;
   } else if (saleDetailPathId(path) && value) {
     const detail = value as SaleDetail;
-    if (detail.sale?.id && detail.metadata?.sale_id) {
+    if (detail.sale?.id && detail.metadata?.sale_id && branchMatches(detail.sale, branch)) {
       current.saleDetails = [detail, ...(current.saleDetails || []).filter((item) => item.sale.id !== detail.sale.id)];
       current.sales = [detail.sale, ...current.sales.filter((item) => item.id !== detail.sale.id)];
       current.summaryDirty = true;
@@ -504,55 +617,53 @@ export function cacheGet(
     const productMatch = path.match(/^\/api\/products\/([^/?]+)$/);
     if (productMatch && value) {
       const product = value as Product;
-      current.products = [...current.products.filter((item) => item.id !== product.id), product];
+      if (branchMatches(product, branch)) current.products = [...current.products.filter((item) => item.id !== product.id), product];
       current.summaryDirty = true;
       current.lowStockDirty = true;
     }
   }
   try {
-    saveCache(current);
+    saveCache(current, branch);
   } catch {
     // Una lectura online válida no debe fallar si el caché no tiene espacio.
   }
 }
 
-export function cachedGet(path: string, source = 'same-origin'): unknown {
-  if (!hasCachedData()) return undefined;
-  const current = cache();
+export function cachedGet(path: string, source = 'same-origin', branch = getActiveBranch()): unknown {
+  if (!hasCachedData(branch)) return undefined;
+  const current = cache(branch);
   if (current.metadata && current.metadata.source !== source) return undefined;
-  if (paginationQuery(path)) return cachedPage(path, source)?.items;
+  if (paginationQuery(path)) return cachedPage(path, source, branch)?.items;
   if (path === '/api/products' || path.startsWith('/api/products?')) {
-    const activeProducts = current.products.filter((product) => product.active);
+    const activeProducts = scopedEntities(current.products, branch).filter((product) => product.active);
     const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.trim().toLowerCase();
     if (!search) return activeProducts;
     return activeProducts.filter((product) =>
       `${product.name} ${product.sku} ${product.category || ''}`.toLowerCase().includes(search)
     );
   }
-  if (path === '/api/sales') return current.sales;
+  if (path === '/api/sales') return scopedEntities(current.sales, branch);
   if (path === '/api/customers' || path.startsWith('/api/customers?')) {
     if (!current.customersComplete || !current.customers) return undefined;
     const query = new URLSearchParams(path.split('?')[1] || '');
     const includeInactive = query.get('include_inactive') === 'true';
     if (includeInactive && !current.customersIncludeInactive) return undefined;
     const search = query.get('search')?.toLowerCase();
-    return current.customers
+    return scopedEntities(current.customers, branch)
       .filter((contact) => includeInactive || contact.active)
       .filter((contact) => !search || `${contact.name} ${contact.email || ''}`.toLowerCase().includes(search));
   }
-  if (path === '/api/suppliers' || path.startsWith('/api/suppliers?')) {
-    if (!current.suppliersComplete || !current.suppliers) return undefined;
-    const includeInactive = new URLSearchParams(path.split('?')[1] || '').get('include_inactive') === 'true';
-    if (includeInactive && !current.suppliersIncludeInactive) return undefined;
-    return current.suppliers.filter((contact) => includeInactive || contact.active);
+  if (path === '/api/reservations') return current.reservations ? scopedEntities(current.reservations, branch) : undefined;
+  if (path === '/api/stock/transfers') return current.transfers ? current.transfers.filter((item) => transferMatches(item, branch)) : undefined;
+  if (path === '/api/branches') {
+    return current.branches ? { branches: current.branches, active_branch_id: branch } : undefined;
   }
-  if (path === '/api/purchase-orders') return current.purchaseOrdersComplete ? current.purchaseOrders || undefined : undefined;
   if (path === '/api/settings') return current.settings || undefined;
   const saleDetailId = saleDetailPathId(path);
-  if (saleDetailId) return current.saleDetails?.find((detail) => detail.sale.id === saleDetailId);
+  if (saleDetailId) return current.saleDetails?.find((detail) => detail.sale.id === saleDetailId && branchMatches(detail.sale, branch));
   if (path === '/api/reports/summary') {
     if (current.summaryDirty) {
-      const derived = deriveSummary(current);
+      const derived = deriveSummary(current, branch);
       if (derived === null) return undefined;
       current.summary = derived;
       current.summaryDirty = false;
@@ -561,7 +672,7 @@ export function cachedGet(path: string, source = 'same-origin'): unknown {
   }
   if (path === '/api/reports/low-stock') {
     if (current.lowStockDirty) {
-      const derived = deriveLowStock(current);
+      const derived = deriveLowStock(current, branch);
       if (derived === null) return undefined;
       current.lowStock = derived;
       current.lowStockDirty = false;
@@ -569,7 +680,7 @@ export function cachedGet(path: string, source = 'same-origin'): unknown {
     return current.lowStock ?? undefined;
   }
   const productMatch = path.match(/^\/api\/products\/([^/?]+)$/);
-  if (productMatch) return current.products.find((product) => product.id === productMatch[1] && product.active);
+  if (productMatch) return current.products.find((product) => product.id === productMatch[1] && product.active && branchMatches(product, branch));
   return undefined;
 }
 
@@ -592,8 +703,10 @@ function productFromInput(operation: PendingOperation): Product {
     id: operation.id,
     sku: String(input.sku || '').trim().toUpperCase(),
     name: String(input.name || '').trim(),
+    branch_id: getActiveBranch(),
     category: input.category || null,
     price_cents: Number(input.price_cents),
+    standard_cost_cents: Number(input.standard_cost_cents || 0),
     stock_on_hand: Number(input.stock_on_hand),
     stock_reserved: 0,
     low_stock_threshold: Number(input.low_stock_threshold),
@@ -610,15 +723,28 @@ function requireProduct(current: OfflineCache, id: string): Product {
 }
 
 function checkRevision(product: Product, expected: unknown): void {
-  if (expected !== undefined && Number(expected) !== product.revision) {
+  if (expected !== undefined && expected !== null && Number(expected) !== product.revision) {
     throw new Error(`Conflicto de revisión: la versión local es ${product.revision}.`);
   }
 }
 
-function deriveLowStock(current: OfflineCache): Product[] | null {
+function detailedConsumptionTotal(consumptions: OfflineConsumption[], reservationId: string): number {
+  let total = 0;
+  for (const consumption of consumptions) {
+    if (consumption.reservation_id !== reservationId) continue;
+    if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+      throw new Error('La reserva local no es consistente.');
+    }
+    total += consumption.quantity;
+    if (!Number.isSafeInteger(total)) throw new Error('La reserva local no es consistente.');
+  }
+  return total;
+}
+
+function deriveLowStock(current: OfflineCache, branch = getActiveBranch()): Product[] | null {
   if (!current.productsComplete) return null;
   const result: Product[] = [];
-  for (const product of current.products.filter((item) => item.active)) {
+  for (const product of scopedEntities(current.products, branch).filter((item) => item.active)) {
     const available = product.stock_on_hand - product.stock_reserved;
     if (!Number.isSafeInteger(available)) return null;
     if (available <= product.low_stock_threshold) result.push(product);
@@ -626,11 +752,11 @@ function deriveLowStock(current: OfflineCache): Product[] | null {
   return result;
 }
 
-function deriveSummary(current: OfflineCache): Summary | null {
+function deriveSummary(current: OfflineCache, branch = getActiveBranch()): Summary | null {
   if (!current.productsComplete || !current.salesComplete) return null;
-  const lowStock = deriveLowStock(current);
+  const lowStock = deriveLowStock(current, branch);
   if (lowStock === null) return null;
-  const active = current.products.filter((product) => product.active);
+  const active = scopedEntities(current.products, branch).filter((product) => product.active);
   let inventoryValue = 0;
   for (const product of active) {
     const lineValue = product.price_cents * product.stock_on_hand;
@@ -650,7 +776,7 @@ function deriveSummary(current: OfflineCache): Summary | null {
   const end = start + 86_400_000;
   let salesToday = 0;
   let revenue = 0;
-  for (const sale of current.sales) {
+  for (const sale of scopedEntities(current.sales, branch)) {
     if (saleIsCancelledIn(current, sale.id)) continue;
     const created = Date.parse(sale.created_at);
     if (!Number.isFinite(created) || !Number.isSafeInteger(sale.total_cents)) return null;
@@ -687,9 +813,11 @@ export function enqueueMutation(operation: PendingOperation): unknown {
   const current = cache();
   if (operation.method === 'POST' && operation.path === '/api/products') {
     const product = productFromInput(operation);
+    const standardCost = Number(product.standard_cost_cents || 0);
     if (
       !product.sku || !product.name ||
       !Number.isSafeInteger(product.price_cents) || product.price_cents < 0 ||
+      !Number.isSafeInteger(standardCost) || standardCost < 0 ||
       !Number.isSafeInteger(product.stock_on_hand) || product.stock_on_hand < 0 ||
       !Number.isSafeInteger(product.low_stock_threshold) || product.low_stock_threshold < 0
     ) {
@@ -711,6 +839,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const sku = String(input.sku || product.sku).trim().toUpperCase();
     const name = String(input.name || product.name).trim();
     const price = Number(input.price_cents);
+    const standardCost = Number(input.standard_cost_cents || 0);
     const threshold = Number(input.low_stock_threshold);
     if (!sku || !name || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(threshold) || threshold < 0) {
       throw new Error('Los datos del producto no son válidos.');
@@ -721,6 +850,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       name,
       category: input.category || null,
       price_cents: price,
+      standard_cost_cents: standardCost,
       low_stock_threshold: threshold,
       revision: product.revision + 1,
       updated_at: new Date().toISOString()
@@ -746,7 +876,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     checkRevision(product, operation.body.expected_revision);
     const delta = Number(operation.body.delta);
     const nextStock = product.stock_on_hand + delta;
-    if (!Number.isSafeInteger(delta) || !delta || !Number.isSafeInteger(nextStock) || nextStock < 0) {
+    if (!Number.isSafeInteger(delta) || !delta || !Number.isSafeInteger(nextStock) || nextStock < 0 || nextStock < product.stock_reserved) {
       throw new Error('El stock offline no puede ser negativo o la cantidad no es válida.');
     }
     if (typeof operation.body.reason !== 'string' || !operation.body.reason.trim()) {
@@ -758,6 +888,113 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     return updated;
   }
 
+  if (operation.method === 'POST' && /^\/api\/products\/[^/]+\/reservations$/.test(operation.path)) {
+    const productId = operation.path.split('/')[3];
+    const product = requireProduct(current, productId);
+    const quantity = Number(operation.body.quantity);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('La cantidad de la reserva no es válida.');
+    checkRevision(product, operation.body.expected_revision);
+    if (!Number.isSafeInteger(product.stock_on_hand - product.stock_reserved) ||
+      product.stock_on_hand - product.stock_reserved < quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    const now = new Date().toISOString();
+    const reservation: StockReservation = {
+      id: operation.id,
+      product_id: product.id,
+      branch_id: getActiveBranch(),
+      quantity,
+      consumed_quantity: 0,
+      status: 'active',
+      sale_id: null,
+      created_at: now,
+      updated_at: now
+    };
+    current.products = current.products.map((item) => item.id === product.id ? {
+      ...item,
+      stock_reserved: item.stock_reserved + quantity,
+      revision: item.revision + 1,
+      updated_at: now
+    } : item);
+    current.reservations = [reservation, ...(current.reservations || [])];
+    saveMutationCache(current);
+    return reservation;
+  }
+
+  if (operation.method === 'DELETE' && /^\/api\/reservations\/[^/]+$/.test(operation.path)) {
+    const id = operation.path.split('/')[3];
+    const reservation = (current.reservations || []).find((item) => item.id === id);
+    if (!reservation || reservation.status !== 'active' || reservation.sale_id || (reservation.consumed_quantity || 0) !== 0) {
+      throw new Error('La reserva ya no está disponible para liberar offline.');
+    }
+    const product = requireProduct(current, reservation.product_id);
+    const quantity = reservation.quantity - (reservation.consumed_quantity || 0);
+    if (product.stock_reserved < quantity) throw new Error('La reserva local no es consistente.');
+    const now = new Date().toISOString();
+    current.products = current.products.map((item) => item.id === product.id ? {
+      ...item,
+      stock_reserved: item.stock_reserved - quantity,
+      revision: item.revision + 1,
+      updated_at: now
+    } : item);
+    current.reservations = (current.reservations || []).map((item) => item.id === id ? {
+      ...item, status: 'released', updated_at: now
+    } : item);
+    saveMutationCache(current);
+    return undefined;
+  }
+
+  if (operation.method === 'POST' && operation.path === '/api/stock/transfers') {
+    const input = operation.body as unknown as {
+      product_id: string;
+      to_branch_id: string;
+      quantity: number;
+      expected_revision: number;
+    };
+    const product = requireProduct(current, input.product_id);
+    const quantity = Number(input.quantity);
+    checkRevision(product, input.expected_revision);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || !input.to_branch_id || input.to_branch_id === getActiveBranch()) {
+      throw new Error('La transferencia no es válida.');
+    }
+    checkRevision(product, input.expected_revision);
+    const available = product.stock_on_hand - product.stock_reserved;
+    if (!Number.isSafeInteger(available) || available < quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    const now = new Date().toISOString();
+    const transfer: StockTransfer = {
+      id: operation.id,
+      product_id: product.id,
+      from_branch_id: getActiveBranch(),
+      to_branch_id: input.to_branch_id,
+      quantity,
+      status: 'pending',
+      created_at: now,
+      completed_at: null
+    };
+    current.transfers = [transfer, ...(current.transfers || [])];
+    saveMutationCache(current);
+    return transfer;
+  }
+
+  if (operation.method === 'POST' && /^\/api\/stock\/transfers\/[^/]+\/complete$/.test(operation.path)) {
+    const id = operation.path.split('/')[4];
+    const transfer = (current.transfers || []).find((item) => item.id === id);
+    if (!transfer || transfer.status !== 'pending') throw new Error('La transferencia no está disponible offline.');
+    const product = requireProduct(current, transfer.product_id);
+    checkRevision(product, operation.body.expected_revision);
+    if (product.stock_on_hand - product.stock_reserved < transfer.quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    const now = new Date().toISOString();
+    current.products = current.products.map((item) => item.id === product.id ? {
+      ...item,
+      stock_on_hand: item.stock_on_hand - transfer.quantity,
+      revision: item.revision + 1,
+      updated_at: now
+    } : item);
+    current.transfers = (current.transfers || []).map((item) => item.id === id ? {
+      ...item, status: 'completed', completed_at: now
+    } : item);
+    saveMutationCache(current);
+    return undefined;
+  }
+
   if (operation.method === 'POST' && operation.path === '/api/sales') {
     const input = operation.body as unknown as {
       lines: SaleLineInput[];
@@ -766,6 +1003,8 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       notes?: string | null;
       discount_cents?: number;
       tax_cents?: number;
+      discount_basis_points?: number;
+      tax_basis_points?: number;
     };
     if (!Array.isArray(input.lines) || !input.lines.length) throw new Error('La venta necesita líneas.');
     const quantities = new Map<string, number>();
@@ -775,36 +1014,62 @@ export function enqueueMutation(operation: PendingOperation): unknown {
         !Number.isSafeInteger(line.unit_price_cents) || line.unit_price_cents < 0) {
         throw new Error('Cantidad y precio de cada línea no son válidos.');
       }
-      const lineTotal = line.quantity * line.unit_price_cents;
+      const requestedLineTotal = line.quantity * line.unit_price_cents;
       const quantity = (quantities.get(line.product_id) || 0) + line.quantity;
-      if (!Number.isSafeInteger(lineTotal) || !Number.isSafeInteger(quantity)) {
+      if (!Number.isSafeInteger(requestedLineTotal) || !Number.isSafeInteger(quantity)) {
         throw new Error('La venta excede el rango numérico permitido.');
       }
       quantities.set(line.product_id, quantity);
     }
     for (const [id, quantity] of quantities) {
       const product = requireProduct(current, id);
-      const available = product.stock_on_hand - product.stock_reserved;
-      if (!Number.isSafeInteger(available) || available < quantity) {
+      if (!Number.isSafeInteger(product.stock_on_hand) || product.stock_on_hand < quantity ||
+        !Number.isSafeInteger(product.stock_reserved) || product.stock_reserved < 0 ||
+        product.stock_reserved > product.stock_on_hand) {
         throw new Error(`Existentes insuficientes para ${product.name}.`);
       }
     }
-    const lines = input.lines.map((line, index) => ({
-      ...line,
-      id: `${operation.id}-${index}`,
-      line_total_cents: line.quantity * line.unit_price_cents
-    }));
+    // El precio enviado por el cliente se valida por compatibilidad, pero el
+    // catálogo es la fuente autoritativa, igual que en el servidor.
+    const lines = input.lines.map((line, index) => {
+      const product = requireProduct(current, line.product_id);
+      const unitPrice = product.price_cents;
+      const lineTotal = line.quantity * unitPrice;
+      if (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || !Number.isSafeInteger(lineTotal)) {
+        throw new Error('La venta excede el rango numérico permitido.');
+      }
+      return {
+        ...line,
+        id: `${operation.id}-${index}`,
+        unit_price_cents: unitPrice,
+        product_name: product.name,
+        product_sku: product.sku,
+        line_total_cents: lineTotal
+      };
+    });
     const subtotalCents = lines.reduce((sum, line) => sum + line.line_total_cents, 0);
     const discountCents = Number(input.discount_cents || 0);
     const taxCents = Number(input.tax_cents || 0);
+    const discountBasisPoints = Number(input.discount_basis_points || 0);
+    const taxBasisPoints = Number(input.tax_basis_points || 0);
     if (!Number.isSafeInteger(subtotalCents) || !Number.isSafeInteger(discountCents) || discountCents < 0 ||
-      !Number.isSafeInteger(taxCents) || taxCents < 0) {
-      throw new Error('El descuento, impuesto o total no es válido.');
+      !Number.isSafeInteger(taxCents) || taxCents < 0 ||
+      !Number.isSafeInteger(discountBasisPoints) || discountBasisPoints < 0 || discountBasisPoints > 10_000 ||
+      !Number.isSafeInteger(taxBasisPoints) || taxBasisPoints < 0 || taxBasisPoints > 10_000) {
+      throw new Error('El descuento, impuesto o porcentaje no es válido.');
     }
-    const totalCents = subtotalCents + taxCents - discountCents;
+    const percentage = (basisPoints: number): number => {
+      const value = subtotalCents * basisPoints;
+      if (!Number.isSafeInteger(value)) throw new Error('La venta excede el rango numérico permitido.');
+      return Math.trunc(value / 10_000);
+    };
+    const discount = discountBasisPoints ? percentage(discountBasisPoints) : discountCents;
+    const tax = taxBasisPoints ? percentage(taxBasisPoints) : taxCents;
+    const totalCents = subtotalCents + tax - discount;
     if (!Number.isSafeInteger(totalCents) || totalCents < 0) throw new Error('La venta excede el rango numérico permitido.');
     const sale: Sale = {
       id: operation.id,
+      branch_id: getActiveBranch(),
       lines,
       total_cents: totalCents,
       revision: 1,
@@ -814,26 +1079,182 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       sale_id: sale.id,
       status: 'completed',
       customer_id: input.customer_id || null,
+      customer_name: current.customers?.find((contact) => contact.id === input.customer_id)?.name || null,
       payment_method: input.payment_method || null,
       notes: input.notes || null,
-      discount_cents: discountCents,
-      tax_cents: taxCents,
+      discount_cents: discount,
+      tax_cents: tax,
       revision: 1,
       updated_at: sale.created_at,
       cancelled_at: null,
       cancellation_reason: null
     };
+    const consumption: OfflineConsumption[] = [];
+    for (const [productId, quantity] of quantities) {
+      const product = requireProduct(current, productId);
+      let needed = quantity;
+      let reservedConsumed = 0;
+      const reservations = (current.reservations || [])
+        .filter((item) => item.product_id === productId && item.status === 'active' &&
+          (item.consumed_quantity || 0) < item.quantity)
+        .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id));
+      for (const reservation of reservations) {
+        if (needed === 0) break;
+        const detailedTotal = detailedConsumptionTotal(current.reservationConsumptions, reservation.id);
+        const legacyRemaining = (reservation.consumed_quantity || 0) - detailedTotal;
+        if (!Number.isSafeInteger(legacyRemaining) || legacyRemaining < 0) {
+          throw new Error('La reserva local no es consistente.');
+        }
+        const legacySaleId = legacyRemaining > 0 ? reservation.sale_id : null;
+        const remaining = reservation.quantity - (reservation.consumed_quantity || 0);
+        const take = Math.min(remaining, needed);
+        if (take <= 0) continue;
+        const consumed = (reservation.consumed_quantity || 0) + take;
+        const fullyConsumed = consumed === reservation.quantity;
+        current.reservations = (current.reservations || []).map((item) => item.id === reservation.id ? {
+          ...item,
+          consumed_quantity: consumed,
+          status: fullyConsumed ? 'consumed' : 'active',
+          // Conserva la referencia legacy mientras su cantidad no tenga detalle.
+          sale_id: legacySaleId || (fullyConsumed ? sale.id : null),
+          updated_at: sale.created_at
+        } : item);
+        consumption.push({ reservation_id: reservation.id, sale_id: sale.id, quantity: take });
+        reservedConsumed += take;
+        needed -= take;
+      }
+      const reserved = product.stock_reserved - reservedConsumed;
+      const onHand = product.stock_on_hand - quantity;
+      if (!Number.isSafeInteger(reserved) || reserved < 0 || !Number.isSafeInteger(onHand) || onHand < 0 ||
+        product.stock_on_hand - reserved < quantity) {
+        throw new Error(`Existentes insuficientes para ${product.name}.`);
+      }
+      current.products = current.products.map((item) => item.id === productId ? {
+        ...item,
+        stock_on_hand: onHand,
+        stock_reserved: reserved,
+        revision: item.revision + 1,
+        updated_at: sale.created_at
+      } : item);
+    }
+    current.reservationConsumptions = [...current.reservationConsumptions, ...consumption];
     current.saleDetails = [
       { sale, metadata },
       ...(current.saleDetails || []).filter((detail) => detail.sale.id !== sale.id)
     ];
-    current.products = current.products.map((product) => {
-      const quantity = quantities.get(product.id);
-      return quantity ? { ...product, stock_on_hand: product.stock_on_hand - quantity, revision: product.revision + 1, updated_at: sale.created_at } : product;
-    });
-    current.sales = [sale, ...current.sales];
+    current.sales = [sale, ...current.sales.filter((item) => item.id !== sale.id)];
     saveMutationCache(current);
     return sale;
+  }
+
+  if (operation.method === 'POST' && /^\/api\/sales\/[^/]+\/cancel$/.test(operation.path)) {
+    const id = operation.path.split('/')[3];
+    const detail = current.saleDetails?.find((item) => item.sale.id === id);
+    if (!detail || detail.metadata.status === 'cancelled') throw new Error('La venta no está disponible offline.');
+    const expected = Number(operation.body.expected_revision);
+    if (!Number.isSafeInteger(expected) || expected !== detail.metadata.revision) {
+      throw new Error(`Conflicto de revisión: la versión local es ${detail.metadata.revision}.`);
+    }
+    const reason = String(operation.body.reason || '').trim();
+    if (!reason) throw new Error('El motivo de cancelación es obligatorio.');
+    const quantities = new Map<string, number>();
+    for (const line of detail.sale.lines) {
+      quantities.set(line.product_id, (quantities.get(line.product_id) || 0) + line.quantity);
+    }
+    const now = new Date().toISOString();
+    const branch = getActiveBranch();
+    const restoredReservationIds = new Set<string>();
+    for (const [productId, quantity] of quantities) {
+      const product = requireProduct(current, productId);
+      const reservations = current.reservations || [];
+      const related = current.reservationConsumptions.filter((item) => item.sale_id === id &&
+        reservations.some((reservation) => reservation.id === item.reservation_id &&
+          reservation.product_id === productId && (reservation.branch_id || 'main') === branch));
+      const restorations = new Map<string, number>();
+      for (const consumption of related) {
+        if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+          throw new Error('La reserva local no es consistente.');
+        }
+        restorations.set(consumption.reservation_id,
+          (restorations.get(consumption.reservation_id) || 0) + consumption.quantity);
+      }
+      // El detalle por venta es autoritativo. Si sale_id identifica una venta
+      // legacy y el total agregado excede las filas detalladas, solo el residuo
+      // pertenece al fallback; no se vuelve a sumar el total completo.
+      for (const reservation of reservations) {
+        if (reservation.sale_id !== id || reservation.product_id !== productId ||
+          (reservation.branch_id || 'main') !== branch || (reservation.consumed_quantity || 0) <= 0) continue;
+        const legacyQuantity = (reservation.consumed_quantity || 0) -
+          detailedConsumptionTotal(current.reservationConsumptions, reservation.id);
+        if (!Number.isSafeInteger(legacyQuantity) || legacyQuantity < 0) {
+          throw new Error('La reserva local no es consistente.');
+        }
+        if (legacyQuantity > 0) {
+          restorations.set(reservation.id, (restorations.get(reservation.id) || 0) + legacyQuantity);
+        }
+      }
+      const plans = [...restorations].map(([reservationId, consumptionQuantity]) => {
+        const reservation = reservations.find((item) => item.id === reservationId);
+        if (!reservation || reservation.product_id !== productId || (reservation.branch_id || 'main') !== branch) {
+          throw new Error('La reserva local no es consistente.');
+        }
+        if (reservation.status === 'released') throw new Error('La reserva liberada ya no puede revertirse.');
+        const relatedQuantity = related.filter((item) => item.reservation_id === reservationId)
+          .reduce((total, item) => total + item.quantity, 0);
+        const detailedTotal = detailedConsumptionTotal(current.reservationConsumptions, reservationId);
+        const consumed = (reservation.consumed_quantity || 0) - consumptionQuantity;
+        const remainingDetailed = detailedTotal - relatedQuantity;
+        const remainingLegacy = consumed - remainingDetailed;
+        if (!Number.isSafeInteger(consumptionQuantity) || consumptionQuantity <= 0 ||
+          !Number.isSafeInteger(consumed) || consumed < 0 ||
+          !Number.isSafeInteger(remainingDetailed) || remainingDetailed < 0 ||
+          !Number.isSafeInteger(remainingLegacy) || remainingLegacy < 0) {
+          throw new Error('La reserva local no es consistente.');
+        }
+        return {
+          reservation, quantity: consumptionQuantity, consumed,
+          nextSaleId: remainingLegacy > 0 && reservation.sale_id && reservation.sale_id !== id
+            ? reservation.sale_id : null
+        };
+      });
+      let restoredReserved = 0;
+      for (const plan of plans) {
+        current.reservations = (current.reservations || []).map((item) => item.id === plan.reservation.id ? {
+          ...item,
+          consumed_quantity: plan.consumed,
+          status: plan.consumed === item.quantity ? 'consumed' : 'active',
+          // Conserva únicamente una referencia legacy de otra venta que aún
+          // tenga cantidad sin detalle; no la uses como venta única actual.
+          sale_id: plan.nextSaleId,
+          updated_at: now
+        } : item);
+        restoredReserved += plan.quantity;
+        restoredReservationIds.add(plan.reservation.id);
+      }
+      const onHand = product.stock_on_hand + quantity;
+      const reserved = product.stock_reserved + restoredReserved;
+      if (!Number.isSafeInteger(onHand) || !Number.isSafeInteger(reserved) || reserved < 0 || reserved > onHand) {
+        throw new Error('La cancelación offline no es consistente.');
+      }
+      current.products = current.products.map((item) => item.id === productId ? {
+        ...item, stock_on_hand: onHand, stock_reserved: reserved,
+        revision: item.revision + 1, updated_at: now
+      } : item);
+    }
+    current.reservationConsumptions = current.reservationConsumptions.filter((item) =>
+      item.sale_id !== id || !restoredReservationIds.has(item.reservation_id));
+    const metadata = {
+      ...detail.metadata,
+      status: 'cancelled',
+      revision: detail.metadata.revision + 1,
+      updated_at: now,
+      cancelled_at: now,
+      cancellation_reason: reason
+    };
+    current.saleDetails = (current.saleDetails || []).map((item) => item.sale.id === id ? { ...item, metadata } : item);
+    current.sales = current.sales.map((item) => item.id === id ? detail.sale : item);
+    saveMutationCache(current);
+    return { sale: detail.sale, metadata };
   }
 
   throw new Error('Operación offline no reconocida.');
@@ -847,17 +1268,20 @@ export interface FlushResult {
 
 /** Reenvía en orden; un error de red o conflicto detiene la cola sin perderla. */
 export async function flushPendingOperations(
-  send: (operation: PendingOperation) => Promise<void>
+  send: (operation: PendingOperation) => Promise<void>,
+  branch = getActiveBranch()
 ): Promise<FlushResult> {
   let synced = 0;
-  for (const operation of pendingOperations()) {
+  // La cola y sus bajas siempre pertenecen al branch con el que se inició el
+  // flush, aunque el selector cambie mientras await send está pendiente.
+  for (const operation of pendingOperations(branch)) {
     try {
       await send(operation);
-      removeOperation(operation.id);
+      removeOperation(operation.id, branch);
       synced += 1;
     } catch (error) {
-      return { synced, remaining: pendingCount(), error };
+      return { synced, remaining: pendingCount(branch), error };
     }
   }
-  return { synced, remaining: pendingCount() };
+  return { synced, remaining: pendingCount(branch) };
 }

@@ -2,15 +2,16 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
     Json, Router,
 };
+use rusqlite::OptionalExtension;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 use vxp_core::{
     extra::{
-        AdvancedReport, AuditEvent, Backup, CancelSaleInput, Contact, ContactInput, PurchaseOrder,
-        PurchaseOrderInput, SaleDetail, Settings,
+        AdvancedReport, AuditEvent, Backup, Branch, CancelSaleInput, Contact, ContactInput,
+        SaleDetail, Settings, StockReservation, StockTransfer,
     },
     model::{NewProduct, Product, Role, Sale, SaleLineInput},
 };
@@ -195,6 +196,8 @@ struct ProductRequest {
     name: String,
     category: Option<String>,
     price_cents: i64,
+    #[serde(default)]
+    standard_cost_cents: i64,
     stock_on_hand: i64,
     low_stock_threshold: i64,
     expected_revision: Option<u64>,
@@ -207,6 +210,7 @@ impl ProductRequest {
             name: self.name,
             category: self.category,
             price_cents: self.price_cents,
+            standard_cost_cents: self.standard_cost_cents,
             stock_on_hand: self.stock_on_hand,
             low_stock_threshold: self.low_stock_threshold,
         }
@@ -217,6 +221,25 @@ impl ProductRequest {
 struct StockRequest {
     delta: i64,
     reason: String,
+    expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReservationRequest {
+    quantity: i64,
+    expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferRequest {
+    product_id: String,
+    to_branch_id: String,
+    quantity: i64,
+    expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferCompleteRequest {
     expected_revision: u64,
 }
 
@@ -301,12 +324,29 @@ struct UserResponse {
     username: String,
     role: Role,
     active: bool,
+    branch_ids: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 struct AuthResponse {
     token: String,
     user: UserResponse,
+}
+
+#[derive(Debug, Serialize)]
+struct BranchListResponse {
+    branches: Vec<Branch>,
+    active_branch_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct BranchRequest {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct BranchAssignmentsRequest {
+    branch_ids: Vec<String>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -322,12 +362,25 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/status", get(auth_status))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/branches", get(list_branches).post(create_branch))
+        .route("/api/users/{id}/branches", put(update_user_branches))
         .route("/api/products", get(list_products).post(create_product))
         .route(
             "/api/products/{id}",
             get(get_product).put(update_product).delete(delete_product),
         )
         .route("/api/products/{id}/stock", post(adjust_stock))
+        .route("/api/products/{id}/reservations", post(create_reservation))
+        .route("/api/reservations", get(list_reservations))
+        .route("/api/reservations/{id}", delete(release_reservation))
+        .route(
+            "/api/stock/transfers",
+            get(list_transfers).post(create_transfer),
+        )
+        .route(
+            "/api/stock/transfers/{id}/complete",
+            post(complete_transfer),
+        )
         .route("/api/sales", get(list_sales).post(create_sale))
         .route("/api/sales/{id}", get(get_sale))
         .route("/api/sales/{id}/cancel", post(cancel_sale))
@@ -337,22 +390,6 @@ pub fn router(state: AppState) -> Router {
             get(get_customer)
                 .put(update_customer)
                 .delete(delete_customer),
-        )
-        .route("/api/suppliers", get(list_suppliers).post(create_supplier))
-        .route(
-            "/api/suppliers/{id}",
-            get(get_supplier)
-                .put(update_supplier)
-                .delete(delete_supplier),
-        )
-        .route(
-            "/api/purchase-orders",
-            get(list_purchase_orders).post(create_purchase_order),
-        )
-        .route("/api/purchase-orders/{id}", get(get_purchase_order))
-        .route(
-            "/api/purchase-orders/{id}/receive",
-            post(receive_purchase_order),
         )
         .route("/api/settings", get(get_settings).put(update_settings))
         .route("/api/reports/advanced", get(advanced_report))
@@ -436,7 +473,7 @@ async fn setup(
         StatusCode::CREATED,
         Json(AuthResponse {
             token,
-            user: user_response(user)?,
+            user: user_response(&db, user)?,
         }),
     ))
 }
@@ -487,13 +524,13 @@ async fn login(
     let token = create_session(&mut db, &user.id)?;
     Ok(Json(AuthResponse {
         token,
-        user: user_response(user)?,
+        user: user_response(&db, user)?,
     }))
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<StatusCode> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let _user = authenticate(&db, authorization(&headers))?;
     let token = bearer(&headers).ok_or(AppError::Unauthorized)?;
     db.conn().execute(
         "DELETE FROM sessions WHERE token_hash=?1",
@@ -504,13 +541,75 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
 
 async fn me(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<UserResponse>> {
     let db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    Ok(Json(UserResponse {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-        active: true,
+    let auth = authenticate(&db, authorization(&headers))?;
+    let user = db
+        .find_user_by_id(&auth.id)?
+        .ok_or(AppError::Unauthorized)?;
+    Ok(Json(user_response(&db, user)?))
+}
+
+async fn list_branches(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<BranchListResponse>> {
+    let db = state.db()?;
+    let user = authenticate(&db, authorization(&headers))?;
+    let assigned = db.branch_ids_for_user(&user.id)?;
+    let mut branches = db.list_branches()?;
+    branches.retain(|branch| {
+        branch.active && (user.role == Role::Admin || assigned.contains(&branch.id))
+    });
+    let requested = headers
+        .get("x-branch-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let active_branch_id = requested
+        .filter(|requested| branches.iter().any(|branch| branch.id == *requested))
+        .map(str::to_owned)
+        .or_else(|| branches.first().map(|branch| branch.id.clone()))
+        .unwrap_or_default();
+    Ok(Json(BranchListResponse {
+        branches,
+        active_branch_id,
     }))
+}
+
+async fn create_branch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<BranchRequest>,
+) -> AppResult<(StatusCode, Json<Branch>)> {
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin])?;
+    let branch = db.create_branch(&request.name)?;
+    db.conn().execute(
+        "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
+        rusqlite::params![user.id, branch.id],
+    )?;
+    record_audit_conn(db.conn(), &user.id, "create", "branch", &branch.id)?;
+    Ok((StatusCode::CREATED, Json(branch)))
+}
+
+async fn update_user_branches(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<BranchAssignmentsRequest>,
+) -> AppResult<StatusCode> {
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin])?;
+    let branch_ids = request
+        .branch_ids
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    db.set_user_branches(&id, &branch_ids)?;
+    record_audit_conn(db.conn(), &user.id, "assign_branches", "user", &id)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_products(
@@ -570,7 +669,7 @@ async fn create_product(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let product = db.create_product_with_raw_body(
         request.into_new_product(),
         operation_key.as_deref(),
@@ -592,7 +691,7 @@ async fn update_product(
     let expected = request
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let product = db.update_product_with_raw_body(
         &id,
         request.into_new_product(),
@@ -615,7 +714,7 @@ async fn delete_product(
     let expected = query
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     db.delete_product(&id, expected, operation_key.as_deref())?;
     // El reintento idempotente conserva la respuesta original: 204 sin cuerpo.
     Ok(StatusCode::NO_CONTENT)
@@ -631,7 +730,7 @@ async fn adjust_stock(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let product = db.adjust_stock_with_raw_body(
         &id,
         request.delta,
@@ -641,6 +740,106 @@ async fn adjust_stock(
         &body,
     )?;
     Ok(Json(product))
+}
+
+async fn create_reservation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<(StatusCode, Json<StockReservation>)> {
+    let request: ReservationRequest = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
+    let reservation = db.create_reservation(
+        &id,
+        request.quantity,
+        request.expected_revision,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok((StatusCode::CREATED, Json(reservation)))
+}
+
+async fn list_reservations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Vec<StockReservation>>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.list_reservations()?))
+}
+
+async fn release_reservation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<StockReservation>> {
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
+    Ok(Json(db.release_reservation(
+        &id,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?))
+}
+
+async fn list_transfers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Vec<StockTransfer>>> {
+    let db = state.db()?;
+    let _user = authorize(&db, &headers)?;
+    Ok(Json(db.list_transfers()?))
+}
+
+async fn create_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<(StatusCode, Json<StockTransfer>)> {
+    let request: TransferRequest = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
+    let transfer = db.create_transfer(
+        &request.product_id,
+        &request.to_branch_id,
+        request.quantity,
+        request.expected_revision,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?;
+    Ok((StatusCode::CREATED, Json(transfer)))
+}
+
+async fn complete_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> AppResult<Json<StockTransfer>> {
+    let request: TransferCompleteRequest = decode_body(&body)?;
+    let mut db = state.db()?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
+    Ok(Json(db.complete_transfer(
+        &id,
+        request.expected_revision,
+        operation_key.as_deref(),
+        &body,
+        &user.id,
+    )?))
 }
 
 async fn list_sales(
@@ -666,7 +865,7 @@ async fn create_sale(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let sale = db.create_sale_with_options_and_raw_body(
         request.lines,
         request.options,
@@ -775,14 +974,14 @@ async fn list_users(
         let (users, total) = db.list_users_page(query.limit(), query.offset())?;
         let users = users
             .into_iter()
-            .map(user_response)
+            .map(|user| user_response(&db, user))
             .collect::<AppResult<Vec<_>>>()?;
         return pagination_response(page_from_parts(users, total, &query));
     }
     let users = db
         .list_users()?
         .into_iter()
-        .map(user_response)
+        .map(|user| user_response(&db, user))
         .collect::<AppResult<Vec<_>>>()?;
     pagination_response(paginate(users, &query))
 }
@@ -805,7 +1004,7 @@ async fn create_user(
     let mut db = state.db()?;
     authenticate_admin(&db, authorization(&headers))?;
     let created = db.create_user(&request.username, password_hash, &request.role)?;
-    Ok((StatusCode::CREATED, Json(user_response(created)?)))
+    Ok((StatusCode::CREATED, Json(user_response(&db, created)?)))
 }
 
 async fn update_user(
@@ -834,7 +1033,7 @@ async fn update_user(
         request.active,
         password_hash,
     )?;
-    Ok(Json(user_response(updated)?))
+    Ok(Json(user_response(&db, updated)?))
 }
 
 async fn list_contacts_impl(
@@ -872,14 +1071,6 @@ async fn list_customers(
     list_contacts_impl(state, headers, query, ContactKind::Customer).await
 }
 
-async fn list_suppliers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<ContactQuery>,
-) -> AppResult<Response> {
-    list_contacts_impl(state, headers, query, ContactKind::Supplier).await
-}
-
 async fn get_contact_impl(
     state: AppState,
     headers: HeaderMap,
@@ -888,7 +1079,10 @@ async fn get_contact_impl(
 ) -> AppResult<Json<Contact>> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.get_contact(kind, &id)?.ok_or(AppError::NotFound)?))
+    Ok(Json(
+        db.get_contact(kind, &id, false)?
+            .ok_or(AppError::NotFound)?,
+    ))
 }
 
 async fn get_customer(
@@ -897,14 +1091,6 @@ async fn get_customer(
     Path(id): Path<String>,
 ) -> AppResult<Json<Contact>> {
     get_contact_impl(state, headers, id, ContactKind::Customer).await
-}
-
-async fn get_supplier(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> AppResult<Json<Contact>> {
-    get_contact_impl(state, headers, id, ContactKind::Supplier).await
 }
 
 async fn create_contact_impl(
@@ -917,7 +1103,7 @@ async fn create_contact_impl(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let contact = db.create_contact(kind, input, operation_key.as_deref(), &body, &user.id)?;
     Ok((StatusCode::CREATED, Json(contact)))
 }
@@ -928,14 +1114,6 @@ async fn create_customer(
     Json(body): Json<serde_json::Value>,
 ) -> AppResult<(StatusCode, Json<Contact>)> {
     create_contact_impl(state, headers, body, ContactKind::Customer).await
-}
-
-async fn create_supplier(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<serde_json::Value>,
-) -> AppResult<(StatusCode, Json<Contact>)> {
-    create_contact_impl(state, headers, body, ContactKind::Supplier).await
 }
 
 async fn update_contact_impl(
@@ -949,7 +1127,7 @@ async fn update_contact_impl(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let contact = db.update_contact(kind, &id, input, operation_key.as_deref(), &body, &user.id)?;
     Ok(Json(contact))
 }
@@ -961,15 +1139,6 @@ async fn update_customer(
     Json(body): Json<serde_json::Value>,
 ) -> AppResult<Json<Contact>> {
     update_contact_impl(state, headers, id, body, ContactKind::Customer).await
-}
-
-async fn update_supplier(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
-) -> AppResult<Json<Contact>> {
-    update_contact_impl(state, headers, id, body, ContactKind::Supplier).await
 }
 
 async fn delete_contact_impl(
@@ -985,7 +1154,7 @@ async fn delete_contact_impl(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let body = serde_json::json!({ "expected_revision": expected });
     db.deactivate_contact(
         kind,
@@ -1005,72 +1174,6 @@ async fn delete_customer(
     Query(query): Query<RevisionQuery>,
 ) -> AppResult<StatusCode> {
     delete_contact_impl(state, headers, id, query, ContactKind::Customer).await
-}
-
-async fn delete_supplier(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<RevisionQuery>,
-) -> AppResult<StatusCode> {
-    delete_contact_impl(state, headers, id, query, ContactKind::Supplier).await
-}
-
-async fn list_purchase_orders(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<PaginationQuery>,
-) -> AppResult<Response> {
-    let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
-    if query.requested() {
-        let (orders, total) = db.list_purchase_orders_page(query.limit(), query.offset())?;
-        return pagination_response(page_from_parts(orders, total, &query));
-    }
-    pagination_response(paginate(db.list_purchase_orders()?, &query))
-}
-
-async fn get_purchase_order(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> AppResult<Json<PurchaseOrder>> {
-    let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
-    Ok(Json(db.get_purchase_order(&id)?))
-}
-
-async fn create_purchase_order(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<serde_json::Value>,
-) -> AppResult<(StatusCode, Json<PurchaseOrder>)> {
-    let input: PurchaseOrderInput = decode_body(&body)?;
-    let mut db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
-    let order = db.create_purchase_order(input, operation_key.as_deref(), &body, &user.id)?;
-    Ok((StatusCode::CREATED, Json(order)))
-}
-
-async fn receive_purchase_order(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
-) -> AppResult<Json<PurchaseOrder>> {
-    let query: RevisionQuery = decode_body(&body)?;
-    let expected = query
-        .expected_revision
-        .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
-    let mut db = state.db()?;
-    let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
-    let order =
-        db.receive_purchase_order(&id, expected, operation_key.as_deref(), &body, &user.id)?;
-    Ok(Json(order))
 }
 
 async fn get_sale(
@@ -1093,7 +1196,7 @@ async fn cancel_sale(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin, Role::Manager])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let detail = db.cancel_sale(
         &id,
         input.expected_revision,
@@ -1123,7 +1226,7 @@ async fn update_settings(
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_role(&user, &[Role::Admin])?;
-    let operation_key = operation_key(&user, &headers)?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.update_settings(
         settings,
         operation_key.as_deref(),
@@ -1170,8 +1273,9 @@ async fn restore_backup(
 ) -> AppResult<Json<RestoreResult>> {
     let backup: Backup = decode_body(&body)?;
     let mut db = state.db()?;
-    let user = authenticate_admin(&db, authorization(&headers))?;
-    let operation_key = operation_key(&user, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_role(&user, &[Role::Admin])?;
+    let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.restore_backup(
         backup,
         operation_key.as_deref(),
@@ -1191,7 +1295,7 @@ async fn openapi() -> Json<serde_json::Value> {
     Json(document)
 }
 
-fn operation_key(user: &AuthUser, headers: &HeaderMap) -> AppResult<Option<String>> {
+fn operation_key(user: &AuthUser, headers: &HeaderMap, branch: &str) -> AppResult<Option<String>> {
     let Some(key) = headers.get("Idempotency-Key") else {
         return Ok(None);
     };
@@ -1206,13 +1310,48 @@ fn operation_key(user: &AuthUser, headers: &HeaderMap) -> AppResult<Option<Strin
             "Idempotency-Key debe tener entre 1 y 128 caracteres".into(),
         ));
     }
-    // La clave se guarda por usuario; método y ruta forman parte de la
-    // solicitud guardada para detectar también una operación diferente.
-    Ok(Some(format!("{}:{key}", user.id)))
+    // La clave se aísla por usuario y sucursal efectiva; método y ruta
+    // forman parte de la solicitud guardada para detectar reutilización.
+    Ok(Some(format!("{}:{branch}:{key}", user.id)))
 }
 
 fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUser> {
-    authenticate(db, authorization(headers))
+    let user = authenticate(db, authorization(headers))?;
+    let assigned = db.branch_ids_for_user(&user.id)?;
+    let requested = headers
+        .get("x-branch-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let branch = if let Some(requested) = requested {
+        requested.to_owned()
+    } else if let Some(assigned) = assigned.first() {
+        assigned.clone()
+    } else if user.role == Role::Admin {
+        db.list_branches()?
+            .into_iter()
+            .find(|branch| branch.active)
+            .map(|branch| branch.id)
+            .ok_or(AppError::Forbidden)?
+    } else {
+        return Err(AppError::Forbidden);
+    };
+    let branch_active = db
+        .conn()
+        .query_row(
+            "SELECT active FROM branches WHERE id=?1",
+            rusqlite::params![branch],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        == Some(1);
+    if !branch_active
+        || (user.role != Role::Admin && !assigned.iter().any(|candidate| candidate == &branch))
+    {
+        return Err(AppError::Forbidden);
+    }
+    db.set_active_branch(&branch);
+    Ok(user)
 }
 
 fn authorization(headers: &HeaderMap) -> Option<&str> {
@@ -1223,12 +1362,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     crate::auth::bearer_token(authorization(headers))
 }
 
-fn user_response(user: UserRecord) -> AppResult<UserResponse> {
+fn user_response(db: &crate::db::Database, user: UserRecord) -> AppResult<UserResponse> {
     Ok(UserResponse {
-        id: user.id,
+        id: user.id.clone(),
         username: user.username,
         role: parse_role(&user.role)?,
         active: user.active,
+        branch_ids: db.branch_ids_for_user(&user.id)?,
     })
 }
 
@@ -1359,15 +1499,15 @@ mod tests {
             role: Role::Admin,
         };
         let mut headers = HeaderMap::new();
-        assert_eq!(operation_key(&user, &headers).unwrap(), None);
+        assert_eq!(operation_key(&user, &headers, "main").unwrap(), None);
         headers.insert("Idempotency-Key", HeaderValue::from_static(" retry-key "));
         assert_eq!(
-            operation_key(&user, &headers).unwrap().as_deref(),
-            Some("user-1:retry-key")
+            operation_key(&user, &headers, "main").unwrap().as_deref(),
+            Some("user-1:main:retry-key")
         );
         let too_long = HeaderValue::from_str(&"x".repeat(129)).unwrap();
         headers.insert("Idempotency-Key", too_long);
-        assert!(operation_key(&user, &headers).is_err());
+        assert!(operation_key(&user, &headers, "main").is_err());
     }
 
     #[test]

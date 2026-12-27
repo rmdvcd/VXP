@@ -1,0 +1,186 @@
+<script lang="ts">
+  import { preventDefault } from 'svelte/legacy';
+  import { onMount } from 'svelte';
+  import {
+    completeTransfer, createReservation, createTransfer, getActiveBranch,
+    listBranches, listProducts, listReservations, listTransfers, releaseReservation
+  } from '#lib/api.ts';
+  import { canManageSales } from '#lib/authz.ts';
+  import { onBranchChange } from '#lib/branchEvents.ts';
+  import { canReleaseReservation } from '#lib/inventory.ts';
+  import { availableStock, errorMessage, formatDate } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
+  import type { Branch, Product, StockReservation, StockTransfer } from '#lib/types.ts';
+  import Feedback from '#lib/components/Feedback.svelte';
+  import Icon from '#lib/components/Icon.svelte';
+  import PageHeader from '#lib/components/PageHeader.svelte';
+
+  let products: Product[] = $state([]);
+  let branches: Branch[] = $state([]);
+  let reservations: StockReservation[] = $state([]);
+  let transfers: StockTransfer[] = $state([]);
+  let loading = $state(true);
+  let saving = $state(false);
+  let error = $state('');
+  let success = $state('');
+  let reservationProduct = $state('');
+  let reservationQuantity = $state(1);
+  let transferProduct = $state('');
+  let transferDestination = $state('');
+  let transferQuantity = $state(1);
+
+  let canWrite = $derived(canManageSales($user?.role));
+  let branch = $derived(getActiveBranch());
+
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
+
+  async function load(): Promise<void> {
+    loading = true;
+    error = '';
+    try {
+      const [productItems, branchResponse, reservationItems, transferItems] = await Promise.all([
+        listProducts(), listBranches(), listReservations(), listTransfers()
+      ]);
+      products = productItems;
+      branches = branchResponse.branches;
+      reservations = reservationItems;
+      transfers = transferItems;
+      if (!products.some((product) => product.id === reservationProduct)) reservationProduct = products[0]?.id || '';
+      if (!products.some((product) => product.id === transferProduct)) transferProduct = products[0]?.id || '';
+      if (!branches.some((item) => item.id === transferDestination)) {
+        transferDestination = branches.find((item) => item.id !== branch)?.id || '';
+      }
+    } catch (cause) { error = errorMessage(cause); }
+    finally { loading = false; }
+  }
+
+  function productName(id: string): string {
+    return products.find((product) => product.id === id)?.name || id;
+  }
+
+  function branchName(id: string): string {
+    return branches.find((branch) => branch.id === id)?.name || id;
+  }
+
+  async function reserve(): Promise<void> {
+    if (!canWrite || !reservationProduct) return;
+    const product = products.find((item) => item.id === reservationProduct);
+    if (!product) return;
+    saving = true;
+    error = '';
+    success = '';
+    try {
+      await createReservation(product.id, Number(reservationQuantity), product.revision);
+      success = 'Reserva creada.';
+      await load();
+    } catch (cause) { error = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  async function release(reservation: StockReservation): Promise<void> {
+    if (!canWrite || !canReleaseReservation(reservation)) return;
+    saving = true;
+    error = '';
+    try {
+      await releaseReservation(reservation.id);
+      success = 'Reserva liberada.';
+      await load();
+    } catch (cause) { error = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  async function transfer(): Promise<void> {
+    if (!canWrite || !transferProduct || !transferDestination) return;
+    const product = products.find((item) => item.id === transferProduct);
+    if (!product || transferDestination === branch) {
+      error = 'Selecciona una sucursal destino diferente.';
+      return;
+    }
+    saving = true;
+    error = '';
+    success = '';
+    try {
+      await createTransfer({
+        product_id: product.id,
+        to_branch_id: transferDestination,
+        quantity: Number(transferQuantity),
+        expected_revision: product.revision
+      });
+      success = 'Transferencia registrada.';
+      await load();
+    } catch (cause) { error = errorMessage(cause); }
+    finally { saving = false; }
+  }
+
+  async function complete(transfer: StockTransfer): Promise<void> {
+    if (!canWrite || transfer.status !== 'pending' || transfer.from_branch_id !== branch) return;
+    const product = products.find((item) => item.id === transfer.product_id);
+    if (!product) { error = 'No hay existencias locales del producto.'; return; }
+    saving = true;
+    error = '';
+    try {
+      await completeTransfer(transfer.id, product.revision);
+      success = 'Transferencia completada.';
+      await load();
+    } catch (cause) { error = errorMessage(cause); }
+    finally { saving = false; }
+  }
+</script>
+
+<svelte:head><title>Inventario · VXP</title></svelte:head>
+<PageHeader title="Inventario y transferencias" />
+<Feedback {error} {success} />
+
+<div class="dashboard-grid">
+  <section class="vxp-card">
+    <div class="section-header"><h2>Nueva reserva</h2><span class="badge badge-primary">{branch}</span></div>
+    <form class="form-grid" onsubmit={preventDefault(reserve)}>
+      <div class="field field-full"><label for="reservation-product">Producto</label><select id="reservation-product" bind:value={reservationProduct} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {availableStock(product)} disponibles</option>{/each}</select></div>
+      <div class="field"><label for="reservation-quantity">Cantidad</label><input id="reservation-quantity" type="number" min="1" step="1" bind:value={reservationQuantity} required /></div>
+      {#if canWrite}<div class="field field-full"><button class="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Guardando…' : 'Reservar existencias'}</button></div>{/if}
+    </form>
+  </section>
+
+  <section class="vxp-card">
+    <div class="section-header"><h2>Nueva transferencia</h2></div>
+    <form class="form-grid" onsubmit={preventDefault(transfer)}>
+      <div class="field field-full"><label for="transfer-product">Producto</label><select id="transfer-product" bind:value={transferProduct} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {availableStock(product)} disponibles</option>{/each}</select></div>
+      <div class="field"><label for="transfer-destination">Sucursal destino</label><select id="transfer-destination" bind:value={transferDestination} required><option value="">Selecciona</option>{#each branches.filter((item) => item.id !== branch) as item (item.id)}<option value={item.id}>{item.name}</option>{/each}</select></div>
+      <div class="field"><label for="transfer-quantity">Cantidad</label><input id="transfer-quantity" type="number" min="1" step="1" bind:value={transferQuantity} required /></div>
+      {#if canWrite}<div class="field field-full"><button class="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Guardando…' : 'Registrar transferencia'}</button></div>{/if}
+    </form>
+  </section>
+</div>
+
+<section class="vxp-card">
+  <div class="section-header"><h2>Reservas</h2><span class="badge badge-primary">{reservations.length}</span></div>
+  {#if loading}<p class="small">Cargando…</p>{:else if reservations.length}
+    <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Estado</th><th>Actualizada</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead><tbody>
+      {#each reservations as reservation (reservation.id)}<tr>
+        <td data-label="Producto">{productName(reservation.product_id)}</td>
+        <td data-label="Cantidad">{reservation.consumed_quantity || 0} / {reservation.quantity}</td>
+        <td data-label="Estado"><span class="badge {reservation.status === 'active' ? 'badge-success' : 'badge-warning'}">{reservation.status}</span></td>
+        <td data-label="Actualizada">{formatDate(reservation.updated_at)}</td>
+        {#if canWrite}<td data-label="Acciones">{#if canReleaseReservation(reservation)}<button class="button button-ghost button-small" type="button" disabled={saving} onclick={() => release(reservation)}>Liberar</button>{/if}</td>{/if}
+      </tr>{/each}
+    </tbody></table></div>
+  {:else}<p class="small">No hay reservas en esta sucursal.</p>{/if}
+</section>
+
+<section class="vxp-card">
+  <div class="section-header"><h2>Transferencias</h2><span class="badge badge-primary">{transfers.length}</span></div>
+  {#if transfers.length}
+    <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Ruta</th><th>Cantidad</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      {#each transfers as transfer (transfer.id)}<tr>
+        <td data-label="Producto">{productName(transfer.product_id)}<small>{formatDate(transfer.created_at)}</small></td>
+        <td data-label="Ruta">{branchName(transfer.from_branch_id)} → {branchName(transfer.to_branch_id)}</td>
+        <td data-label="Cantidad">{transfer.quantity}</td>
+        <td data-label="Estado"><span class="badge {transfer.status === 'pending' ? 'badge-warning' : 'badge-success'}">{transfer.status}</span></td>
+        <td data-label="Acciones">{#if canWrite && transfer.status === 'pending' && transfer.from_branch_id === branch}<button class="button button-secondary button-small" type="button" disabled={saving} onclick={() => complete(transfer)}>Completar</button>{/if}</td>
+      </tr>{/each}
+    </tbody></table></div>
+  {:else}<p class="small">No hay transferencias relacionadas con esta sucursal.</p>{/if}
+</section>

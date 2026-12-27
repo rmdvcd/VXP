@@ -5,21 +5,24 @@ vi.mock('$app/env', () => ({ browser: true }));
 import {
   cancelSale,
   createContact,
-  createPurchaseOrder,
   createUser,
   downloadBackup,
   downloadCsv,
   downloadJson,
   getAdvancedReport,
   getContact,
-  getPurchaseOrder,
   getSaleDetail,
   getSettings,
   listContacts,
-  listPurchaseOrders,
+  listBranches,
+  listReservations,
+  listTransfers,
+  createReservation,
+  releaseReservation,
+  createTransfer,
+  completeTransfer,
   listAuditEvents,
   listUsers,
-  receivePurchaseOrder,
   refreshAuthoritativeCache,
   restoreBackup,
   saveSession,
@@ -50,7 +53,7 @@ const detail: SaleDetail = {
 };
 const backup: Backup = {
   format_version: 1, created_at: sale.created_at, products: [product], sales: [detail],
-  customers: [], suppliers: [], purchase_orders: [], settings
+  customers: [], settings
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -96,15 +99,17 @@ describe('API client_extended', () => {
     const requests = [
       () => getSaleDetail('sale/1'),
       () => cancelSale('sale-1', { expected_revision: 1, reason: 'Prueba' }),
-      () => listContacts('customers'),
-      () => listContacts('suppliers', true),
+      () => listContacts('customers', true),
       () => getContact('customers', 'customer/1'),
       () => createContact('customers', { name: 'Cliente' }),
       () => updateContact('customers', 'customer-1', { name: 'Cliente', expected_revision: 1 }),
-      () => listPurchaseOrders(),
-      () => getPurchaseOrder('purchase/1'),
-      () => createPurchaseOrder({ supplier_id: 'supplier-1', lines: [{ product_id: product.id, quantity: 2, unit_price_cents: 500 }] }),
-      () => receivePurchaseOrder('purchase-1', 1),
+      () => listBranches(),
+      () => listReservations(),
+      () => createReservation(product.id, 1, 1),
+      () => releaseReservation('reservation-1'),
+      () => listTransfers(),
+      () => createTransfer({ product_id: product.id, to_branch_id: 'branch-2', quantity: 1, expected_revision: 1 }),
+      () => completeTransfer('transfer-1', 1),
       () => getSettings(),
       () => updateSettings(settings),
       () => getAdvancedReport(),

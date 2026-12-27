@@ -5,6 +5,8 @@ export interface User {
   username: string;
   role: Role;
   active: boolean;
+  /** Vacío en sesiones legacy; el servidor lo completa en las respuestas nuevas. */
+  branch_ids?: string[];
 }
 
 export interface UserUpdateInput {
@@ -31,12 +33,27 @@ export interface UserInput {
   role: Role;
 }
 
+export interface Branch {
+  id: string;
+  name: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface BranchListResponse {
+  branches: Branch[];
+  active_branch_id: string;
+}
+
 export interface Product {
   id: string;
+  /** Opcional solo para compatibilidad con cachés y fixtures legacy. */
+  branch_id?: string;
   sku: string;
   name: string;
   category: string | null;
   price_cents: number;
+  standard_cost_cents?: number;
   stock_on_hand: number;
   stock_reserved: number;
   low_stock_threshold: number;
@@ -50,6 +67,7 @@ export interface ProductInput {
   name: string;
   category?: string | null;
   price_cents: number;
+  standard_cost_cents?: number;
   stock_on_hand: number;
   low_stock_threshold: number;
   expected_revision?: number;
@@ -69,11 +87,14 @@ export interface SaleLineInput {
 
 export interface SaleLine extends SaleLineInput {
   id: string;
+  product_name?: string | null;
+  product_sku?: string | null;
   line_total_cents: number;
 }
 
 export interface Sale {
   id: string;
+  branch_id?: string;
   lines: SaleLine[];
   total_cents: number;
   revision: number;
@@ -86,12 +107,15 @@ export interface SaleOptions {
   notes?: string | null;
   discount_cents?: number;
   tax_cents?: number;
+  discount_basis_points?: number;
+  tax_basis_points?: number;
 }
 
 export interface SaleMetadata {
   sale_id: string;
   status: 'completed' | 'cancelled' | string;
   customer_id: string | null;
+  customer_name?: string | null;
   payment_method: string | null;
   notes: string | null;
   discount_cents: number;
@@ -128,6 +152,7 @@ export interface AuthResponse {
 
 export interface Contact {
   id: string;
+  branch_id?: string;
   name: string;
   email: string | null;
   phone: string | null;
@@ -141,37 +166,6 @@ export interface ContactInput {
   email?: string | null;
   phone?: string | null;
   expected_revision?: number;
-}
-
-export interface PurchaseOrderLineInput {
-  product_id: string;
-  quantity: number;
-  unit_price_cents: number;
-}
-
-export interface PurchaseOrderLine extends PurchaseOrderLineInput {
-  id: string;
-  received_quantity: number;
-  line_total_cents: number;
-}
-
-export interface PurchaseOrderInput {
-  supplier_id: string;
-  notes?: string | null;
-  lines: PurchaseOrderLineInput[];
-}
-
-export interface PurchaseOrder {
-  id: string;
-  supplier_id: string;
-  status: 'pending' | 'received' | string;
-  notes: string | null;
-  total_cents: number;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-  received_at: string | null;
-  lines: PurchaseOrderLine[];
 }
 
 export interface Settings {
@@ -218,16 +212,55 @@ export interface Tombstone {
   entity_id: string;
 }
 
+export interface StockReservation {
+  id: string;
+  product_id: string;
+  branch_id?: string;
+  quantity: number;
+  consumed_quantity?: number;
+  status: 'active' | 'consumed' | 'released' | string;
+  sale_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StockTransfer {
+  id: string;
+  product_id: string;
+  from_branch_id: string;
+  to_branch_id: string;
+  quantity: number;
+  status: 'pending' | 'completed' | string;
+  created_at: string;
+  completed_at: string | null;
+}
+
 export interface SyncChanges {
   products: Product[];
   sales: Sale[];
   server_time_ms: number;
   customers?: Contact[];
-  suppliers?: Contact[];
-  purchase_orders?: PurchaseOrder[];
+  branches?: Branch[];
+  reservations?: StockReservation[];
+  transfers?: StockTransfer[];
+  reservation_consumptions?: Array<{
+    reservation_id: string;
+    sale_id: string;
+    quantity: number;
+  }>;
   sale_details?: SaleDetail[];
   settings?: Settings;
   tombstones?: Tombstone[];
+}
+
+export interface BackupUser {
+  id: string;
+  username: string;
+  password_hash: string;
+  role: string;
+  active: boolean;
+  created_at: string;
+  branch_ids?: string[];
 }
 
 export interface Backup {
@@ -236,9 +269,31 @@ export interface Backup {
   products: Product[];
   sales: SaleDetail[];
   customers: Contact[];
-  suppliers: Contact[];
-  purchase_orders: PurchaseOrder[];
   settings: Settings;
+  branches?: Branch[];
+  stock_movements?: Array<{
+    id: string;
+    product_id: string;
+    branch_id?: string;
+    quantity_delta: number;
+    reason: string;
+    created_at: string;
+  }>;
+  reservations?: StockReservation[];
+  transfers?: StockTransfer[];
+  reservation_consumptions?: Array<{
+    reservation_id: string;
+    sale_id: string;
+    quantity: number;
+  }>;
+  users?: BackupUser[];
+  audit_events?: AuditEvent[];
+  operation_receipts?: Array<{
+    operation_key: string;
+    request_body?: string | null;
+    response_body?: string | null;
+    created_at: string;
+  }>;
 }
 
 export interface RestoreResult {

@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::{AppError, AppResult};
 
-pub(crate) const SCHEMA_VERSION: u32 = 3;
+pub(crate) const SCHEMA_VERSION: u32 = 4;
 
 /// Añade el estado de usuario sin perder las sesiones ni los registros de una
 /// base de la versión 2. El valor por defecto marca activos los usuarios legacy.
@@ -17,6 +17,29 @@ pub(crate) fn ensure_user_active_column(conn: &Connection) -> AppResult<()> {
     if !columns.iter().any(|name| name == "active") {
         conn.execute(
             "ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get::<_, i64>(0),
+    )? != 0)
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> AppResult<()> {
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(|name| name == column) {
+        // Los nombres proceden únicamente del catálogo interno de migraciones.
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
             [],
         )?;
     }
@@ -61,7 +84,7 @@ pub(crate) fn ensure_integrity(conn: &Connection) -> AppResult<()> {
     ensure_foreign_keys(conn)
 }
 
-fn migrate_inner(conn: &mut Connection) -> AppResult<()> {
+fn migrate_v3_inner(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     // Primero los hijos y después los padres. Foreign keys está OFF fuera de
@@ -134,21 +157,6 @@ fn migrate_inner(conn: &mut Connection) -> AppResult<()> {
     )?;
     rebuild_table(
         &tx,
-        "purchase_order_items",
-        r#"(
-            id TEXT PRIMARY KEY,
-            order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
-            product_id TEXT NOT NULL REFERENCES products(id),
-            quantity INTEGER NOT NULL CHECK(quantity > 0),
-            unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
-            received_quantity INTEGER NOT NULL DEFAULT 0 CHECK(
-                received_quantity >= 0 AND received_quantity <= quantity
-            )
-        )"#,
-        "id,order_id,product_id,quantity,unit_price_cents,received_quantity",
-    )?;
-    rebuild_table(
-        &tx,
         "users",
         r#"(
             id TEXT PRIMARY KEY,
@@ -205,36 +213,6 @@ fn migrate_inner(conn: &mut Connection) -> AppResult<()> {
     )?;
     rebuild_table(
         &tx,
-        "suppliers",
-        r#"(
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            email TEXT,
-            phone TEXT,
-            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
-            revision INTEGER NOT NULL CHECK(revision >= 0),
-            updated_at INTEGER NOT NULL
-        )"#,
-        "id,name,email,phone,active,revision,updated_at",
-    )?;
-    rebuild_table(
-        &tx,
-        "purchase_orders",
-        r#"(
-            id TEXT PRIMARY KEY,
-            supplier_id TEXT NOT NULL REFERENCES suppliers(id),
-            status TEXT NOT NULL CHECK(status IN ('pending','received')),
-            notes TEXT,
-            total_cents INTEGER NOT NULL CHECK(total_cents >= 0),
-            revision INTEGER NOT NULL CHECK(revision >= 0),
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            received_at INTEGER
-        )"#,
-        "id,supplier_id,status,notes,total_cents,revision,created_at,updated_at,received_at",
-    )?;
-    rebuild_table(
-        &tx,
         "settings",
         r#"(
             id INTEGER PRIMARY KEY CHECK(id=1),
@@ -266,21 +244,180 @@ fn migrate_inner(conn: &mut Connection) -> AppResult<()> {
          CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
          CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);
          CREATE INDEX IF NOT EXISTS idx_customers_active ON customers(active);
-         CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(active);
-         CREATE INDEX IF NOT EXISTS idx_purchase_orders_created ON purchase_orders(created_at);
          CREATE INDEX IF NOT EXISTS idx_sale_metadata_status ON sale_metadata(status);
          CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at);",
     )?;
     ensure_integrity(&tx)?;
-    tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
+    tx.execute_batch("PRAGMA user_version=3;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn migrate_v4_inner(conn: &mut Connection) -> AppResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS branches (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+             created_at INTEGER NOT NULL
+         );
+         INSERT OR IGNORE INTO branches(id,name,active,created_at)
+         VALUES('main','Sucursal principal',1,0);",
+    )?;
+
+    for (table, column, definition) in [
+        ("products", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
+        (
+            "products",
+            "standard_cost_cents",
+            "INTEGER NOT NULL DEFAULT 0 CHECK(standard_cost_cents >= 0)",
+        ),
+        ("customers", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
+        ("sales", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
+        (
+            "stock_movements",
+            "branch_id",
+            "TEXT NOT NULL DEFAULT 'main'",
+        ),
+        ("sale_items", "product_name", "TEXT"),
+        ("sale_items", "product_sku", "TEXT"),
+        ("sale_metadata", "customer_name", "TEXT"),
+    ] {
+        ensure_column(&tx, table, column, definition)?;
+    }
+
+    // El esquema legacy imponía SKU único en toda la base. La versión 4 lo
+    // cambia a unicidad por sucursal sin perder los productos existentes.
+    let product_sql: String = tx.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='products'",
+        [],
+        |row| row.get(0),
+    )?;
+    if product_sql.contains("sku TEXT NOT NULL UNIQUE") {
+        rebuild_table(
+            &tx,
+            "products",
+            r#"(
+                id TEXT PRIMARY KEY,
+                branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
+                sku TEXT NOT NULL,
+                name TEXT NOT NULL,
+                category TEXT,
+                price_cents INTEGER NOT NULL CHECK(price_cents >= 0),
+                standard_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK(standard_cost_cents >= 0),
+                stock_on_hand INTEGER NOT NULL CHECK(stock_on_hand >= 0),
+                stock_reserved INTEGER NOT NULL DEFAULT 0 CHECK(stock_reserved >= 0),
+                low_stock_threshold INTEGER NOT NULL CHECK(low_stock_threshold >= 0),
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+                revision INTEGER NOT NULL CHECK(revision >= 0),
+                updated_at INTEGER NOT NULL,
+                UNIQUE(branch_id,sku)
+            )"#,
+            "id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at",
+        )?;
+    }
+
+    tx.execute_batch(
+        "UPDATE sale_items
+         SET product_name=COALESCE(product_name,(SELECT name FROM products WHERE products.id=sale_items.product_id)),
+             product_sku=COALESCE(product_sku,(SELECT sku FROM products WHERE products.id=sale_items.product_id));
+         UPDATE sale_metadata
+         SET customer_name=COALESCE(customer_name,(SELECT name FROM customers WHERE customers.id=sale_metadata.customer_id));
+         CREATE TABLE IF NOT EXISTS user_branch_assignments (
+             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+             PRIMARY KEY(user_id,branch_id)
+         );
+         CREATE TABLE IF NOT EXISTS stock_reservations (
+             id TEXT PRIMARY KEY,
+             product_id TEXT NOT NULL REFERENCES products(id),
+             branch_id TEXT NOT NULL REFERENCES branches(id),
+             quantity INTEGER NOT NULL CHECK(quantity > 0),
+             consumed_quantity INTEGER NOT NULL DEFAULT 0 CHECK(
+                 consumed_quantity >= 0 AND consumed_quantity <= quantity
+             ),
+             status TEXT NOT NULL CHECK(status IN ('active','consumed','released')),
+             sale_id TEXT REFERENCES sales(id),
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS reservation_sale_consumptions (
+             reservation_id TEXT NOT NULL REFERENCES stock_reservations(id) ON DELETE CASCADE,
+             sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+             quantity INTEGER NOT NULL CHECK(quantity > 0),
+             PRIMARY KEY(reservation_id,sale_id)
+         );
+         CREATE TABLE IF NOT EXISTS stock_transfers (
+             id TEXT PRIMARY KEY,
+             product_id TEXT NOT NULL REFERENCES products(id),
+             from_branch_id TEXT NOT NULL REFERENCES branches(id),
+             to_branch_id TEXT NOT NULL REFERENCES branches(id),
+             quantity INTEGER NOT NULL CHECK(quantity > 0),
+             status TEXT NOT NULL CHECK(status IN ('pending','completed')),
+             created_at INTEGER NOT NULL,
+             completed_at INTEGER,
+             CHECK(from_branch_id <> to_branch_id)
+         );
+         CREATE TABLE IF NOT EXISTS backup_history (
+             id TEXT PRIMARY KEY,
+             created_at INTEGER NOT NULL,
+             body TEXT NOT NULL
+         );
+         INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id)
+         SELECT u.id,'main' FROM users u
+         WHERE NOT EXISTS (
+             SELECT 1 FROM user_branch_assignments a WHERE a.user_id=u.id
+         );
+         DROP TABLE IF EXISTS purchase_order_items;
+         DROP TABLE IF EXISTS purchase_orders;
+         DROP TABLE IF EXISTS suppliers;
+         CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
+         CREATE INDEX IF NOT EXISTS idx_products_branch ON products(branch_id);
+         CREATE INDEX IF NOT EXISTS idx_products_branch_sku ON products(branch_id,sku);
+         CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
+         CREATE INDEX IF NOT EXISTS idx_sales_branch ON sales(branch_id);
+         CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(product_id);
+         CREATE INDEX IF NOT EXISTS idx_movements_branch ON stock_movements(branch_id);
+         CREATE INDEX IF NOT EXISTS idx_customers_active ON customers(active);
+         CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch_id);
+         CREATE INDEX IF NOT EXISTS idx_sale_metadata_status ON sale_metadata(status);
+         CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at);
+         CREATE INDEX IF NOT EXISTS idx_reservations_product ON stock_reservations(product_id);
+         CREATE INDEX IF NOT EXISTS idx_reservations_branch ON stock_reservations(branch_id);
+         CREATE INDEX IF NOT EXISTS idx_transfers_product ON stock_transfers(product_id);
+         CREATE INDEX IF NOT EXISTS idx_reservation_consumptions_sale ON reservation_sale_consumptions(sale_id);",
+    )?;
+    ensure_column(
+        &tx,
+        "stock_reservations",
+        "consumed_quantity",
+        "INTEGER NOT NULL DEFAULT 0 CHECK(consumed_quantity >= 0 AND consumed_quantity <= quantity)",
+    )?;
+    ensure_integrity(&tx)?;
+    tx.execute_batch("PRAGMA user_version=4;")?;
     tx.commit()?;
     Ok(())
 }
 
 pub(crate) fn migrate(conn: &mut Connection) -> AppResult<()> {
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(AppError::Internal(format!(
+            "La versión de esquema {version} es posterior a la soportada"
+        )));
+    }
     // SQLite no permite cambiar foreign_keys dentro de una transacción.
     conn.execute_batch("PRAGMA foreign_keys=OFF;")?;
-    let result = migrate_inner(conn);
+    let result = (|| -> AppResult<()> {
+        if version < 3 {
+            migrate_v3_inner(conn)?;
+        }
+        // Es aditiva e idempotente; se ejecuta también si una instalación
+        // anterior ya tenía marcada una versión posterior.
+        migrate_v4_inner(conn)?;
+        Ok(())
+    })();
     let restore = conn.execute_batch("PRAGMA foreign_keys=ON;");
     match (result, restore) {
         (Ok(()), Ok(())) => Ok(()),

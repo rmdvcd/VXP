@@ -7,6 +7,7 @@
   import { availableStock, errorMessage, formatDate, formatDay, formatMoney } from '#lib/format.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
   import type { AdvancedReport, Product, Sale, Summary } from '#lib/types.ts';
+  import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import Feedback from '#lib/components/Feedback.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
@@ -24,7 +25,10 @@
 
   function isoDay(date: Date): string { return date.toISOString().slice(0, 10); }
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
 
   async function load(): Promise<void> {
     loading = true;

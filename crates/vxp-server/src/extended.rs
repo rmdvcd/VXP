@@ -7,9 +7,9 @@ use serde_json::Value;
 use uuid::Uuid;
 use vxp_core::{
     extra::{
-        AdvancedReport, AuditEvent, Backup, Contact, ContactInput, PurchaseOrder,
-        PurchaseOrderInput, PurchaseOrderLine, ReportDay, ReportProduct, SaleDetail, SaleMetadata,
-        Settings, Tombstone,
+        AdvancedReport, AuditEvent, Backup, BackupUser, Branch, Contact, ContactInput,
+        OperationReceipt, ReportDay, ReportProduct, ReservationConsumption, SaleDetail,
+        SaleMetadata, Settings, StockMovement, StockReservation, StockTransfer, Tombstone,
     },
     model::{CoreError, Product, Sale},
 };
@@ -17,8 +17,8 @@ use vxp_core::{
 use crate::{
     db::{
         get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
-        operation_receipt, page_bound, page_total, raw_operation_request, request_value,
-        store_operation_receipt, Database,
+        operation_receipt, page_bound, page_total, raw_operation_request, store_operation_receipt,
+        Database,
     },
     error::{AppError, AppResult},
     migrations::ensure_integrity,
@@ -27,21 +27,18 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContactKind {
     Customer,
-    Supplier,
 }
 
 impl ContactKind {
     fn table(self) -> &'static str {
         match self {
             Self::Customer => "customers",
-            Self::Supplier => "suppliers",
         }
     }
 
     fn entity(self) -> &'static str {
         match self {
             Self::Customer => "customer",
-            Self::Supplier => "supplier",
         }
     }
 }
@@ -51,8 +48,10 @@ pub struct ExtendedSyncChanges {
     pub products: Vec<Product>,
     pub sales: Vec<Sale>,
     pub customers: Vec<Contact>,
-    pub suppliers: Vec<Contact>,
-    pub purchase_orders: Vec<PurchaseOrder>,
+    pub branches: Vec<Branch>,
+    pub reservations: Vec<StockReservation>,
+    pub transfers: Vec<StockTransfer>,
+    pub reservation_consumptions: Vec<ReservationConsumption>,
     pub sale_details: Vec<SaleDetail>,
     pub settings: Settings,
     pub tombstones: Vec<Tombstone>,
@@ -112,7 +111,7 @@ pub(crate) fn record_audit_conn(
 
 /// Ejecuta una mutación y su recibo en una única transacción inmediata.
 /// El JSON original se guarda para detectar reutilización con otro cuerpo.
-fn write_operation<T, F>(
+pub(crate) fn write_operation<T, F>(
     db: &mut Database,
     method: &str,
     path: &str,
@@ -137,10 +136,6 @@ where
     Ok(value)
 }
 
-fn typed_body<T: Serialize>(value: &T) -> AppResult<Value> {
-    request_value(value)
-}
-
 /// Migraciones aditivas: no cambian las tablas ni los recibos existentes.
 pub fn initialize(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
@@ -152,34 +147,6 @@ pub fn initialize(conn: &Connection) -> AppResult<()> {
              active INTEGER NOT NULL DEFAULT 1,
              revision INTEGER NOT NULL,
              updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS suppliers (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             email TEXT,
-             phone TEXT,
-             active INTEGER NOT NULL DEFAULT 1,
-             revision INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS purchase_orders (
-             id TEXT PRIMARY KEY,
-             supplier_id TEXT NOT NULL REFERENCES suppliers(id),
-             status TEXT NOT NULL,
-             notes TEXT,
-             total_cents INTEGER NOT NULL,
-             revision INTEGER NOT NULL,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             received_at INTEGER
-         );
-         CREATE TABLE IF NOT EXISTS purchase_order_items (
-             id TEXT PRIMARY KEY,
-             order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
-             product_id TEXT NOT NULL REFERENCES products(id),
-             quantity INTEGER NOT NULL,
-             unit_price_cents INTEGER NOT NULL,
-             received_quantity INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS sale_metadata (
              sale_id TEXT PRIMARY KEY REFERENCES sales(id) ON DELETE CASCADE,
@@ -210,8 +177,6 @@ pub fn initialize(conn: &Connection) -> AppResult<()> {
              created_at INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS idx_customers_active ON customers(active);
-         CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(active);
-         CREATE INDEX IF NOT EXISTS idx_purchase_orders_created ON purchase_orders(created_at);
          CREATE INDEX IF NOT EXISTS idx_sale_metadata_status ON sale_metadata(status);
          CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at);",
     )?;
@@ -226,12 +191,13 @@ pub fn initialize(conn: &Connection) -> AppResult<()> {
 fn contact_from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
     Ok(Contact {
         id: row.get(0)?,
-        name: row.get(1)?,
-        email: row.get(2)?,
-        phone: row.get(3)?,
-        active: row.get::<_, i64>(4)? != 0,
-        revision: row.get::<_, i64>(5)? as u64,
-        updated_at: timestamp(row.get(6)?),
+        branch_id: row.get(1)?,
+        name: row.get(2)?,
+        email: row.get(3)?,
+        phone: row.get(4)?,
+        active: row.get::<_, i64>(5)? != 0,
+        revision: row.get::<_, i64>(6)? as u64,
+        updated_at: timestamp(row.get(7)?),
     })
 }
 
@@ -243,12 +209,12 @@ fn get_contact_conn(
 ) -> AppResult<Option<Contact>> {
     let sql = if include_inactive {
         format!(
-            "SELECT id,name,email,phone,active,revision,updated_at FROM {} WHERE id=?1",
+            "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {} WHERE id=?1",
             kind.table()
         )
     } else {
         format!(
-            "SELECT id,name,email,phone,active,revision,updated_at FROM {} WHERE id=?1 AND active=1",
+            "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {} WHERE id=?1 AND active=1",
             kind.table()
         )
     };
@@ -257,26 +223,37 @@ fn get_contact_conn(
         .map_err(AppError::from)
 }
 
+fn ensure_contact_branch(contact: &Contact, branch: &str) -> AppResult<()> {
+    if contact.branch_id == branch {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
 impl Database {
     pub fn list_contacts(
         &self,
         kind: ContactKind,
         include_inactive: bool,
     ) -> AppResult<Vec<Contact>> {
+        let branch = self.active_branch();
         let sql = if include_inactive {
             format!(
-                "SELECT id,name,email,phone,active,revision,updated_at FROM {} ORDER BY name COLLATE NOCASE",
+                "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {}
+                 WHERE branch_id=?1 ORDER BY name COLLATE NOCASE",
                 kind.table()
             )
         } else {
             format!(
-                "SELECT id,name,email,phone,active,revision,updated_at FROM {} WHERE active=1 ORDER BY name COLLATE NOCASE",
+                "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {}
+                 WHERE branch_id=?1 AND active=1 ORDER BY name COLLATE NOCASE",
                 kind.table()
             )
         };
         let mut statement = self.conn().prepare(&sql)?;
         let contacts = statement
-            .query_map([], contact_from_row)?
+            .query_map([branch], contact_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(contacts)
     }
@@ -289,41 +266,52 @@ impl Database {
         offset: usize,
     ) -> AppResult<(Vec<Contact>, usize)> {
         let table = kind.table();
+        let branch = self.active_branch();
         let total = if include_inactive {
-            self.conn()
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get::<_, i64>(0)
-                })?
+            self.conn().query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE branch_id=?1"),
+                params![branch],
+                |row| row.get::<_, i64>(0),
+            )?
         } else {
             self.conn().query_row(
-                &format!("SELECT COUNT(*) FROM {table} WHERE active=1"),
-                [],
+                &format!("SELECT COUNT(*) FROM {table} WHERE branch_id=?1 AND active=1"),
+                params![branch],
                 |row| row.get::<_, i64>(0),
             )?
         };
         let sql = if include_inactive {
             format!(
-                "SELECT id,name,email,phone,active,revision,updated_at FROM {table}
-                 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
+                "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {table}
+                 WHERE branch_id=?3 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
             )
         } else {
             format!(
-                "SELECT id,name,email,phone,active,revision,updated_at FROM {table}
-                 WHERE active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
+                "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM {table}
+                 WHERE branch_id=?3 AND active=1 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2"
             )
         };
         let mut statement = self.conn().prepare(&sql)?;
         let contacts = statement
             .query_map(
-                params![page_bound(limit), page_bound(offset)],
+                params![page_bound(limit), page_bound(offset), branch],
                 contact_from_row,
             )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((contacts, page_total(total)))
     }
 
-    pub fn get_contact(&self, kind: ContactKind, id: &str) -> AppResult<Option<Contact>> {
-        get_contact_conn(self.conn(), kind, id, false)
+    pub fn get_contact(
+        &self,
+        kind: ContactKind,
+        id: &str,
+        include_inactive: bool,
+    ) -> AppResult<Option<Contact>> {
+        let contact = get_contact_conn(self.conn(), kind, id, include_inactive)?;
+        if let Some(contact) = &contact {
+            ensure_contact_branch(contact, &self.active_branch())?;
+        }
+        Ok(contact)
     }
 
     pub fn create_contact(
@@ -334,25 +322,29 @@ impl Database {
         raw_body: &Value,
         actor_id: &str,
     ) -> AppResult<Contact> {
+        let branch = self.active_branch();
         let path = format!("/api/{}", kind.table());
         write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
+            let now = Utc::now();
             let contact = Contact {
                 id: Uuid::new_v4().to_string(),
+                branch_id: branch.clone(),
                 name: clean_name(&input.name, "El nombre")?,
                 email: clean_optional(input.email),
                 phone: clean_optional(input.phone),
                 active: true,
                 revision: 1,
-                updated_at: Utc::now(),
+                updated_at: now,
             };
             tx.execute(
                 &format!(
-                    "INSERT INTO {}(id,name,email,phone,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,1,1,?5)",
+                    "INSERT INTO {} (id,branch_id,name,email,phone,active,revision,updated_at)
+                     VALUES(?1,?2,?3,?4,?5,1,1,?6)",
                     kind.table()
                 ),
                 params![
                     contact.id,
+                    contact.branch_id,
                     contact.name,
                     contact.email,
                     contact.phone,
@@ -376,9 +368,11 @@ impl Database {
         let expected = input
             .expected_revision
             .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
+        let branch = self.active_branch();
         let path = format!("/api/{}/{id}", kind.table());
         write_operation(self, "PUT", &path, raw_body, operation_key, move |tx| {
             let mut contact = get_contact_conn(tx, kind, id, false)?.ok_or(AppError::NotFound)?;
+            ensure_contact_branch(&contact, &branch)?;
             if contact.revision != expected {
                 return Err(AppError::from(CoreError::RevisionConflict {
                     expected,
@@ -393,7 +387,7 @@ impl Database {
             tx.execute(
                 &format!(
                     "UPDATE {} SET name=?2,email=?3,phone=?4,revision=?5,updated_at=?6
-                         WHERE id=?1 AND revision=?7",
+                     WHERE id=?1 AND branch_id=?7 AND revision=?8",
                     kind.table()
                 ),
                 params![
@@ -403,6 +397,7 @@ impl Database {
                     contact.phone,
                     contact.revision,
                     contact.updated_at.timestamp_millis(),
+                    branch,
                     expected
                 ],
             )?;
@@ -420,9 +415,11 @@ impl Database {
         raw_body: &Value,
         actor_id: &str,
     ) -> AppResult<Contact> {
+        let branch = self.active_branch();
         let path = format!("/api/{}/{id}", kind.table());
         write_operation(self, "DELETE", &path, raw_body, operation_key, move |tx| {
             let mut contact = get_contact_conn(tx, kind, id, true)?.ok_or(AppError::NotFound)?;
+            ensure_contact_branch(&contact, &branch)?;
             if !contact.active {
                 return Err(AppError::Conflict("El contacto ya está inactivo".into()));
             }
@@ -438,13 +435,14 @@ impl Database {
             tx.execute(
                 &format!(
                     "UPDATE {} SET active=0,revision=?2,updated_at=?3
-                         WHERE id=?1 AND revision=?4",
+                     WHERE id=?1 AND branch_id=?4 AND revision=?5",
                     kind.table()
                 ),
                 params![
                     contact.id,
                     contact.revision,
                     contact.updated_at.timestamp_millis(),
+                    branch,
                     expected_revision
                 ],
             )?;
@@ -454,318 +452,20 @@ impl Database {
     }
 }
 
-fn purchase_line_from_row(row: &Row<'_>) -> rusqlite::Result<PurchaseOrderLine> {
-    let quantity: i64 = row.get(3)?;
-    let unit_price: i64 = row.get(4)?;
-    Ok(PurchaseOrderLine {
-        id: row.get(0)?,
-        product_id: row.get(1)?,
-        quantity,
-        unit_price_cents: unit_price,
-        received_quantity: row.get(5)?,
-        line_total_cents: quantity.checked_mul(unit_price).unwrap_or(0),
-    })
-}
-
-fn purchase_order_from_row(row: &Row<'_>) -> rusqlite::Result<PurchaseOrder> {
-    Ok(PurchaseOrder {
-        id: row.get(0)?,
-        supplier_id: row.get(1)?,
-        status: row.get(2)?,
-        notes: row.get(3)?,
-        total_cents: row.get(4)?,
-        revision: row.get::<_, i64>(5)? as u64,
-        created_at: timestamp(row.get(6)?),
-        updated_at: timestamp(row.get(7)?),
-        received_at: row.get::<_, Option<i64>>(8)?.map(timestamp),
-        lines: Vec::new(),
-    })
-}
-
-fn get_purchase_order_conn(conn: &Connection, id: &str) -> AppResult<Option<PurchaseOrder>> {
-    let mut order = conn
-        .query_row(
-            "SELECT id,supplier_id,status,notes,total_cents,revision,created_at,updated_at,received_at
-             FROM purchase_orders WHERE id=?1",
-            params![id],
-            purchase_order_from_row,
-        )
-        .optional()
-        .map_err(AppError::from)?;
-    if let Some(order) = order.as_mut() {
-        let mut statement = conn.prepare(
-            "SELECT id,product_id,order_id,quantity,unit_price_cents,received_quantity
-             FROM purchase_order_items WHERE order_id=?1 ORDER BY rowid",
-        )?;
-        order.lines = statement
-            .query_map(params![id], purchase_line_from_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-    }
-    Ok(order)
-}
-
-impl Database {
-    pub fn list_purchase_orders(&self) -> AppResult<Vec<PurchaseOrder>> {
-        let ids = {
-            let mut statement = self
-                .conn()
-                .prepare("SELECT id FROM purchase_orders ORDER BY created_at DESC")?;
-            let ids = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            ids
-        };
-        ids.iter()
-            .map(|id| get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound))
-            .collect()
-    }
-
-    pub fn list_purchase_orders_page(
-        &self,
-        limit: usize,
-        offset: usize,
-    ) -> AppResult<(Vec<PurchaseOrder>, usize)> {
-        let total = self
-            .conn()
-            .query_row("SELECT COUNT(*) FROM purchase_orders", [], |row| {
-                row.get::<_, i64>(0)
-            })?;
-        let ids = {
-            let mut statement = self.conn().prepare(
-                "SELECT id FROM purchase_orders ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
-            )?;
-            let x = statement
-                .query_map(params![page_bound(limit), page_bound(offset)], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            x
-        };
-        let orders = ids
-            .iter()
-            .map(|id| get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound))
-            .collect::<AppResult<Vec<_>>>()?;
-        Ok((orders, page_total(total)))
-    }
-
-    pub fn get_purchase_order(&self, id: &str) -> AppResult<PurchaseOrder> {
-        get_purchase_order_conn(self.conn(), id)?.ok_or(AppError::NotFound)
-    }
-
-    pub fn create_purchase_order(
-        &mut self,
-        input: PurchaseOrderInput,
-        operation_key: Option<&str>,
-        raw_body: &Value,
-        actor_id: &str,
-    ) -> AppResult<PurchaseOrder> {
-        let raw_body = if raw_body.is_null() {
-            typed_body(&input)?
-        } else {
-            raw_body.clone()
-        };
-        write_operation(
-            self,
-            "POST",
-            "/api/purchase-orders",
-            &raw_body,
-            operation_key,
-            move |tx| {
-                if input.lines.is_empty() {
-                    return Err(AppError::Validation("La orden necesita líneas".into()));
-                }
-                let supplier_active: Option<i64> = tx
-                    .query_row(
-                        "SELECT active FROM suppliers WHERE id=?1",
-                        params![input.supplier_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if supplier_active != Some(1) {
-                    return Err(AppError::Validation(
-                        "El proveedor no existe o está inactivo".into(),
-                    ));
-                }
-                let order_id = Uuid::new_v4().to_string();
-                let now = Utc::now();
-                let mut total_cents = 0i64;
-                let mut lines = Vec::new();
-                for line in &input.lines {
-                    if line.product_id.trim().is_empty()
-                        || line.quantity <= 0
-                        || line.unit_price_cents < 0
-                    {
-                        return Err(AppError::Validation(
-                            "Cantidad, producto o precio no válidos".into(),
-                        ));
-                    }
-                    let active: Option<i64> = tx
-                        .query_row(
-                            "SELECT active FROM products WHERE id=?1",
-                            params![line.product_id],
-                            |row| row.get(0),
-                        )
-                        .optional()?;
-                    if active != Some(1) {
-                        return Err(AppError::Validation(
-                            "El producto no existe o está inactivo".into(),
-                        ));
-                    }
-                    let line_total = line
-                        .quantity
-                        .checked_mul(line.unit_price_cents)
-                        .ok_or(CoreError::Overflow)?;
-                    total_cents = total_cents
-                        .checked_add(line_total)
-                        .ok_or(CoreError::Overflow)?;
-                    lines.push(PurchaseOrderLine {
-                        id: Uuid::new_v4().to_string(),
-                        product_id: line.product_id.clone(),
-                        quantity: line.quantity,
-                        unit_price_cents: line.unit_price_cents,
-                        received_quantity: 0,
-                        line_total_cents: line_total,
-                    });
-                }
-                let order = PurchaseOrder {
-                    id: order_id,
-                    supplier_id: input.supplier_id,
-                    status: "pending".into(),
-                    notes: clean_optional(input.notes),
-                    total_cents,
-                    revision: 1,
-                    created_at: now,
-                    updated_at: now,
-                    received_at: None,
-                    lines: lines.clone(),
-                };
-                tx.execute(
-                    "INSERT INTO purchase_orders
-                     (id,supplier_id,status,notes,total_cents,revision,created_at,updated_at,received_at)
-                     VALUES(?1,?2,?3,?4,?5,1,?6,?7,NULL)",
-                    params![
-                        order.id,
-                        order.supplier_id,
-                        order.status,
-                        order.notes,
-                        order.total_cents,
-                        order.created_at.timestamp_millis(),
-                        order.updated_at.timestamp_millis()
-                    ],
-                )?;
-                for line in &lines {
-                    tx.execute(
-                        "INSERT INTO purchase_order_items
-                         (id,order_id,product_id,quantity,unit_price_cents,received_quantity)
-                         VALUES(?1,?2,?3,?4,?5,0)",
-                        params![
-                            line.id,
-                            order.id,
-                            line.product_id,
-                            line.quantity,
-                            line.unit_price_cents
-                        ],
-                    )?;
-                }
-                record_audit_conn(tx, actor_id, "create", "purchase_order", &order.id)?;
-                Ok(order)
-            },
-        )
-    }
-
-    pub fn receive_purchase_order(
-        &mut self,
-        id: &str,
-        expected_revision: u64,
-        operation_key: Option<&str>,
-        raw_body: &Value,
-        actor_id: &str,
-    ) -> AppResult<PurchaseOrder> {
-        let path = format!("/api/purchase-orders/{id}/receive");
-        write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
-            let mut order = get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)?;
-            if order.revision != expected_revision {
-                return Err(AppError::from(CoreError::RevisionConflict {
-                    expected: expected_revision,
-                    actual: order.revision,
-                }));
-            }
-            if order.status != "pending" {
-                return Err(AppError::Conflict("La orden ya fue recibida".into()));
-            }
-            let now = Utc::now();
-            for line in &order.lines {
-                let mut product =
-                    get_product_any_conn(tx, &line.product_id)?.ok_or(AppError::NotFound)?;
-                if !product.active {
-                    return Err(AppError::Validation(
-                        "No se puede recibir un producto inactivo".into(),
-                    ));
-                }
-                product.apply_stock_delta(line.quantity)?;
-                tx.execute(
-                    "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
-                    params![
-                        product.id,
-                        product.stock_on_hand,
-                        product.revision,
-                        product.updated_at.timestamp_millis()
-                    ],
-                )?;
-                tx.execute(
-                    "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
-                         VALUES(?1,?2,?3,?4,?5)",
-                    params![
-                        Uuid::new_v4().to_string(),
-                        product.id,
-                        line.quantity,
-                        format!("Recepción de compra {id}"),
-                        now.timestamp_millis()
-                    ],
-                )?;
-                tx.execute(
-                    "UPDATE purchase_order_items SET received_quantity=quantity WHERE id=?1",
-                    params![line.id],
-                )?;
-            }
-            order.status = "received".into();
-            order.revision = order.revision.checked_add(1).ok_or(CoreError::Overflow)?;
-            order.updated_at = now;
-            order.received_at = Some(now);
-            tx.execute(
-                "UPDATE purchase_orders SET status=?2,revision=?3,updated_at=?4,received_at=?5
-                     WHERE id=?1 AND revision=?6",
-                params![
-                    order.id,
-                    order.status,
-                    order.revision,
-                    order.updated_at.timestamp_millis(),
-                    order
-                        .received_at
-                        .as_ref()
-                        .map(|value| value.timestamp_millis()),
-                    expected_revision
-                ],
-            )?;
-            record_audit_conn(tx, actor_id, "receive", "purchase_order", id)?;
-            get_purchase_order_conn(tx, id)?.ok_or(AppError::NotFound)
-        })
-    }
-}
-
 fn sale_metadata_from_row(row: &Row<'_>) -> rusqlite::Result<SaleMetadata> {
     Ok(SaleMetadata {
         sale_id: row.get(0)?,
         status: row.get(1)?,
         customer_id: row.get(2)?,
-        payment_method: row.get(3)?,
-        notes: row.get(4)?,
-        discount_cents: row.get(5)?,
-        tax_cents: row.get(6)?,
-        revision: row.get::<_, i64>(7)? as u64,
-        updated_at: timestamp(row.get(8)?),
-        cancelled_at: row.get::<_, Option<i64>>(9)?.map(timestamp),
-        cancellation_reason: row.get(10)?,
+        customer_name: row.get(3)?,
+        payment_method: row.get(4)?,
+        notes: row.get(5)?,
+        discount_cents: row.get(6)?,
+        tax_cents: row.get(7)?,
+        revision: row.get::<_, i64>(8)? as u64,
+        updated_at: timestamp(row.get(9)?),
+        cancelled_at: row.get::<_, Option<i64>>(10)?.map(timestamp),
+        cancellation_reason: row.get(11)?,
     })
 }
 
@@ -774,6 +474,7 @@ fn default_sale_metadata(sale_id: &str) -> SaleMetadata {
         sale_id: sale_id.to_owned(),
         status: "completed".into(),
         customer_id: None,
+        customer_name: None,
         payment_method: None,
         notes: None,
         discount_cents: 0,
@@ -788,7 +489,7 @@ fn default_sale_metadata(sale_id: &str) -> SaleMetadata {
 fn get_sale_metadata_conn(conn: &Connection, sale_id: &str) -> AppResult<SaleMetadata> {
     Ok(conn
         .query_row(
-            "SELECT sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,
+            "SELECT sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,
              revision,updated_at,cancelled_at,cancellation_reason FROM sale_metadata WHERE sale_id=?1",
             params![sale_id],
             sale_metadata_from_row,
@@ -799,18 +500,24 @@ fn get_sale_metadata_conn(conn: &Connection, sale_id: &str) -> AppResult<SaleMet
 
 impl Database {
     pub fn get_sale_detail(&self, id: &str) -> AppResult<SaleDetail> {
+        let sale = get_sale_conn(self.conn(), id).map_err(|error| match error {
+            AppError::Database(rusqlite::Error::QueryReturnedNoRows) => AppError::NotFound,
+            other => other,
+        })?;
+        if sale.branch_id != self.active_branch() {
+            return Err(AppError::Forbidden);
+        }
         Ok(SaleDetail {
-            sale: get_sale_conn(self.conn(), id).map_err(|error| match error {
-                AppError::Database(rusqlite::Error::QueryReturnedNoRows) => AppError::NotFound,
-                other => other,
-            })?,
             metadata: get_sale_metadata_conn(self.conn(), id)?,
+            sale,
         })
     }
 
     pub fn list_sale_details(&self) -> AppResult<Vec<SaleDetail>> {
+        let branch = self.active_branch();
         list_sales_conn(self.conn())?
             .into_iter()
+            .filter(|sale| sale.branch_id == branch)
             .map(|sale| {
                 Ok(SaleDetail {
                     metadata: get_sale_metadata_conn(self.conn(), &sale.id)?,
@@ -830,12 +537,16 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<SaleDetail> {
         let reason = clean_name(reason, "El motivo de cancelación")?;
+        let branch = self.active_branch();
         let path = format!("/api/sales/{id}/cancel");
         write_operation(self, "POST", &path, raw_body, operation_key, move |tx| {
             let sale = get_sale_conn(tx, id).map_err(|error| match error {
                 AppError::Database(rusqlite::Error::QueryReturnedNoRows) => AppError::NotFound,
                 other => other,
             })?;
+            if sale.branch_id != branch {
+                return Err(AppError::Forbidden);
+            }
             let mut metadata = get_sale_metadata_conn(tx, id)?;
             if metadata.status == "cancelled" {
                 return Err(AppError::Conflict("La venta ya está cancelada".into()));
@@ -857,22 +568,28 @@ impl Database {
             for (product_id, quantity) in quantities {
                 let mut product =
                     get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
+                if product.branch_id != branch {
+                    return Err(AppError::Forbidden);
+                }
+                crate::inventory::restore_reservations_for_sale(tx, &mut product, id)?;
                 product.apply_stock_delta(quantity)?;
                 tx.execute(
-                    "UPDATE products SET stock_on_hand=?2,revision=?3,updated_at=?4 WHERE id=?1",
+                    "UPDATE products SET stock_on_hand=?2,stock_reserved=?3,revision=?4,updated_at=?5 WHERE id=?1",
                     params![
                         product.id,
                         product.stock_on_hand,
+                        product.stock_reserved,
                         product.revision,
                         product.updated_at.timestamp_millis()
                     ],
                 )?;
                 tx.execute(
-                    "INSERT INTO stock_movements(id,product_id,quantity_delta,reason,created_at)
-                         VALUES(?1,?2,?3,?4,?5)",
+                    "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
                     params![
                         Uuid::new_v4().to_string(),
                         product.id,
+                        product.branch_id,
                         quantity,
                         format!("Cancelación de venta {id}"),
                         now.timestamp_millis()
@@ -887,25 +604,32 @@ impl Database {
             metadata.updated_at = now;
             metadata.cancelled_at = Some(now);
             metadata.cancellation_reason = Some(reason);
-            // Las ventas anteriores a sale_metadata no tienen fila propia.
-            // El upsert crea esa fila sin perder datos de ventas nuevas.
             tx.execute(
-                    "INSERT INTO sale_metadata
-                     (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
-                     VALUES(?1,'cancelled',NULL,NULL,NULL,0,0,?2,?3,?4,?5)
-                     ON CONFLICT(sale_id) DO UPDATE SET
-                     status='cancelled',revision=excluded.revision,updated_at=excluded.updated_at,
-                     cancelled_at=excluded.cancelled_at,cancellation_reason=excluded.cancellation_reason
-                     WHERE sale_metadata.revision=?6",
-                    params![
-                        id,
-                        metadata.revision,
-                        metadata.updated_at.timestamp_millis(),
-                        metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
-                        metadata.cancellation_reason,
-                        expected_revision
-                    ],
-                )?;
+                "INSERT INTO sale_metadata
+                 (sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
+                 VALUES(?1,'cancelled',?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+                 ON CONFLICT(sale_id) DO UPDATE SET
+                 status='cancelled',customer_id=excluded.customer_id,customer_name=excluded.customer_name,
+                 payment_method=excluded.payment_method,notes=excluded.notes,
+                 discount_cents=excluded.discount_cents,tax_cents=excluded.tax_cents,
+                 revision=excluded.revision,updated_at=excluded.updated_at,
+                 cancelled_at=excluded.cancelled_at,cancellation_reason=excluded.cancellation_reason
+                 WHERE sale_metadata.revision=?12",
+                params![
+                    id,
+                    metadata.customer_id,
+                    metadata.customer_name,
+                    metadata.payment_method,
+                    metadata.notes,
+                    metadata.discount_cents,
+                    metadata.tax_cents,
+                    metadata.revision,
+                    metadata.updated_at.timestamp_millis(),
+                    metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
+                    metadata.cancellation_reason,
+                    expected_revision
+                ],
+            )?;
             record_audit_conn(tx, actor_id, "cancel", "sale", id)?;
             Ok(SaleDetail { sale, metadata })
         })
@@ -1023,9 +747,9 @@ impl Database {
                 .checked_add(detail.sale.total_cents)
                 .ok_or(CoreError::Overflow)?;
             for line in detail.sale.lines {
-                let product = get_product_any_conn(self.conn(), &line.product_id)?;
-                let name = product
-                    .map(|product| product.name)
+                let name = line
+                    .product_name
+                    .clone()
                     .unwrap_or_else(|| line.product_id.clone());
                 let entry = products
                     .entry(line.product_id.clone())
@@ -1097,17 +821,23 @@ impl Database {
     }
 
     pub fn sync_changes_extended(&self, since_ms: i64) -> AppResult<ExtendedSyncChanges> {
+        let branch = self.active_branch();
         let products = list_all_products_conn(self.conn())?
             .into_iter()
-            .filter(|product| product.updated_at.timestamp_millis() > since_ms)
+            .filter(|product| {
+                product.branch_id == branch && product.updated_at.timestamp_millis() > since_ms
+            })
             .collect();
-        let sale_details = self.list_sale_details()?;
-        let sales = sale_details
-            .iter()
+        let sale_details = self
+            .list_sale_details()?
+            .into_iter()
             .filter(|detail| {
                 detail.sale.created_at.timestamp_millis() > since_ms
                     || detail.metadata.updated_at.timestamp_millis() > since_ms
             })
+            .collect::<Vec<_>>();
+        let sales = sale_details
+            .iter()
             .map(|detail| detail.sale.clone())
             .collect();
         let customers = self
@@ -1115,56 +845,38 @@ impl Database {
             .into_iter()
             .filter(|contact| contact.updated_at.timestamp_millis() > since_ms)
             .collect();
-        let suppliers = self
-            .list_contacts(ContactKind::Supplier, true)?
-            .into_iter()
-            .filter(|contact| contact.updated_at.timestamp_millis() > since_ms)
-            .collect();
-        let purchase_orders = self
-            .list_purchase_orders()?
-            .into_iter()
-            .filter(|order| order.updated_at.timestamp_millis() > since_ms)
-            .collect();
-        let sale_details = sale_details
-            .into_iter()
-            .filter(|detail| {
-                detail.sale.created_at.timestamp_millis() > since_ms
-                    || detail.metadata.updated_at.timestamp_millis() > since_ms
-            })
-            .collect();
         let mut tombstones = Vec::new();
         for product in list_all_products_conn(self.conn())?
             .into_iter()
-            .filter(|product| !product.active && product.updated_at.timestamp_millis() > since_ms)
+            .filter(|product| {
+                product.branch_id == branch
+                    && !product.active
+                    && product.updated_at.timestamp_millis() > since_ms
+            })
         {
             tombstones.push(Tombstone {
                 entity_type: "product".into(),
                 entity_id: product.id,
             });
         }
-        for (kind, entity) in [
-            (ContactKind::Customer, "customer"),
-            (ContactKind::Supplier, "supplier"),
-        ] {
-            for contact in self
-                .list_contacts(kind, true)?
-                .into_iter()
-                .filter(|contact| {
-                    !contact.active && contact.updated_at.timestamp_millis() > since_ms
-                })
-            {
-                tombstones.push(Tombstone {
-                    entity_type: entity.into(),
-                    entity_id: contact.id,
-                });
-            }
+        for contact in self
+            .list_contacts(ContactKind::Customer, true)?
+            .into_iter()
+            .filter(|contact| !contact.active && contact.updated_at.timestamp_millis() > since_ms)
+        {
+            tombstones.push(Tombstone {
+                entity_type: "customer".into(),
+                entity_id: contact.id,
+            });
         }
         Ok(ExtendedSyncChanges {
             products,
             sales,
             customers,
-            suppliers,
-            purchase_orders,
+            branches: self.list_branches()?,
+            reservations: self.list_reservations()?,
+            transfers: self.list_transfers()?,
+            reservation_consumptions: self.list_reservation_consumptions()?,
             sale_details,
             settings: self.get_settings()?,
             tombstones,
@@ -1179,11 +891,14 @@ impl Database {
         raw_body: &Value,
         actor_id: &str,
     ) -> AppResult<RestoreResult> {
-        if backup.format_version != 1 {
+        if backup.format_version != 1 && backup.format_version != 2 {
             return Err(AppError::Validation(
                 "La versión del respaldo no es compatible".into(),
             ));
         }
+        let previous_json = serde_json::to_string(&backup_all(self.conn())?).map_err(|error| {
+            AppError::Internal(format!("No se pudo preparar el respaldo previo: {error}"))
+        })?;
         write_operation(
             self,
             "POST",
@@ -1191,65 +906,72 @@ impl Database {
             raw_body,
             operation_key,
             move |tx| {
-                // Los usuarios, sesiones y recibos se conservan deliberadamente.
+                tx.execute(
+                    "INSERT INTO backup_history(id,created_at,body) VALUES(?1,?2,?3)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        Utc::now().timestamp_millis(),
+                        previous_json
+                    ],
+                )?;
+                // Las sesiones de los demás usuarios se invalidan si el
+                // respaldo incluye usuarios; la sesión del actor se conserva.
+                if !backup.users.is_empty() {
+                    tx.execute("DELETE FROM sessions WHERE user_id<>?1", params![actor_id])?;
+                    tx.execute("DELETE FROM users WHERE id<>?1", params![actor_id])?;
+                }
                 tx.execute_batch(
-                    "DELETE FROM purchase_order_items;
-                     DELETE FROM purchase_orders;
+                    "DELETE FROM reservation_sale_consumptions;
+                     DELETE FROM stock_reservations;
+                     DELETE FROM stock_transfers;
+                     DELETE FROM stock_movements;
                      DELETE FROM sale_metadata;
                      DELETE FROM sale_items;
-                     DELETE FROM stock_movements;
                      DELETE FROM sales;
                      DELETE FROM products;
                      DELETE FROM customers;
-                     DELETE FROM suppliers;",
+                     DELETE FROM user_branch_assignments;
+                     DELETE FROM branches;",
                 )?;
+
+                for branch in &backup.branches {
+                    tx.execute(
+                        "INSERT INTO branches(id,name,active,created_at) VALUES(?1,?2,?3,?4)
+                         ON CONFLICT(id) DO UPDATE SET name=excluded.name,active=excluded.active",
+                        params![
+                            branch.id,
+                            branch.name,
+                            if branch.active { 1 } else { 0 },
+                            branch.created_at.timestamp_millis()
+                        ],
+                    )?;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO branches(id,name,active,created_at) VALUES('main','Sucursal principal',1,0)",
+                    [],
+                )?;
+
                 for product in &backup.products {
                     tx.execute(
                         "INSERT INTO products
-                         (id,sku,name,category,price_cents,stock_on_hand,stock_reserved,
-                          low_stock_threshold,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                         (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                         params![
-                            product.id,
-                            product.sku,
-                            product.name,
-                            product.category,
-                            product.price_cents,
-                            product.stock_on_hand,
-                            product.stock_reserved,
-                            product.low_stock_threshold,
-                            if product.active { 1 } else { 0 },
-                            product.revision,
-                            product.updated_at.timestamp_millis()
+                            product.id, product.branch_id, product.sku, product.name,
+                            product.category, product.price_cents, product.standard_cost_cents,
+                            product.stock_on_hand, product.stock_reserved,
+                            product.low_stock_threshold, if product.active { 1 } else { 0 },
+                            product.revision, product.updated_at.timestamp_millis()
                         ],
                     )?;
                 }
                 for contact in &backup.customers {
                     tx.execute(
-                        "INSERT INTO customers(id,name,email,phone,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                        "INSERT INTO customers(id,branch_id,name,email,phone,active,revision,updated_at)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                         params![
-                            contact.id,
-                            contact.name,
-                            contact.email,
-                            contact.phone,
-                            if contact.active { 1 } else { 0 },
-                            contact.revision,
-                            contact.updated_at.timestamp_millis()
-                        ],
-                    )?;
-                }
-                for contact in &backup.suppliers {
-                    tx.execute(
-                        "INSERT INTO suppliers(id,name,email,phone,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                        params![
-                            contact.id,
-                            contact.name,
-                            contact.email,
-                            contact.phone,
-                            if contact.active { 1 } else { 0 },
-                            contact.revision,
+                            contact.id, contact.branch_id, contact.name, contact.email,
+                            contact.phone, if contact.active { 1 } else { 0 }, contact.revision,
                             contact.updated_at.timestamp_millis()
                         ],
                     )?;
@@ -1257,98 +979,157 @@ impl Database {
                 for detail in &backup.sales {
                     let sale = &detail.sale;
                     tx.execute(
-                        "INSERT INTO sales(id,total_cents,revision,created_at) VALUES(?1,?2,?3,?4)",
-                        params![
-                            sale.id,
-                            sale.total_cents,
-                            sale.revision,
-                            sale.created_at.timestamp_millis()
-                        ],
+                        "INSERT INTO sales(id,branch_id,total_cents,revision,created_at) VALUES(?1,?2,?3,?4,?5)",
+                        params![sale.id, sale.branch_id, sale.total_cents, sale.revision, sale.created_at.timestamp_millis()],
                     )?;
                     for line in &sale.lines {
                         tx.execute(
                             "INSERT INTO sale_items
-                             (id,sale_id,product_id,quantity,unit_price_cents,line_total_cents)
-                             VALUES(?1,?2,?3,?4,?5,?6)",
-                            params![
-                                line.id,
-                                sale.id,
-                                line.product_id,
-                                line.quantity,
-                                line.unit_price_cents,
-                                line.line_total_cents
-                            ],
+                             (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                            params![line.id, sale.id, line.product_id, line.product_name, line.product_sku,
+                                line.quantity, line.unit_price_cents, line.line_total_cents],
                         )?;
                     }
                     let metadata = &detail.metadata;
                     tx.execute(
                         "INSERT INTO sale_metadata
-                         (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,
-                          revision,updated_at,cancelled_at,cancellation_reason)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                         (sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                        params![sale.id, metadata.status, metadata.customer_id, metadata.customer_name,
+                            metadata.payment_method, metadata.notes, metadata.discount_cents, metadata.tax_cents,
+                            metadata.revision, metadata.updated_at.timestamp_millis(),
+                            metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
+                            metadata.cancellation_reason],
+                    )?;
+                }
+                for movement in &backup.stock_movements {
+                    tx.execute(
+                        "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
+                         VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![movement.id, movement.product_id, movement.branch_id,
+                            movement.quantity_delta, movement.reason, movement.created_at.timestamp_millis()],
+                    )?;
+                }
+                for reservation in &backup.reservations {
+                    tx.execute(
+                        "INSERT INTO stock_reservations(id,product_id,branch_id,quantity,consumed_quantity,status,sale_id,created_at,updated_at)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                        params![reservation.id, reservation.product_id, reservation.branch_id,
+                            reservation.quantity, reservation.consumed_quantity, reservation.status,
+                            reservation.sale_id, reservation.created_at.timestamp_millis(), reservation.updated_at.timestamp_millis()],
+                    )?;
+                }
+                for consumption in &backup.reservation_consumptions {
+                    tx.execute(
+                        "INSERT INTO reservation_sale_consumptions(reservation_id,sale_id,quantity)
+                         VALUES(?1,?2,?3)",
                         params![
-                            sale.id,
-                            metadata.status,
-                            metadata.customer_id,
-                            metadata.payment_method,
-                            metadata.notes,
-                            metadata.discount_cents,
-                            metadata.tax_cents,
-                            metadata.revision,
-                            metadata.updated_at.timestamp_millis(),
-                            metadata
-                                .cancelled_at
-                                .as_ref()
-                                .map(|value| value.timestamp_millis()),
-                            metadata.cancellation_reason
+                            consumption.reservation_id,
+                            consumption.sale_id,
+                            consumption.quantity
                         ],
                     )?;
                 }
-                for order in &backup.purchase_orders {
-                    tx.execute(
-                        "INSERT INTO purchase_orders
-                         (id,supplier_id,status,notes,total_cents,revision,created_at,updated_at,received_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                        params![
-                            order.id,
-                            order.supplier_id,
-                            order.status,
-                            order.notes,
-                            order.total_cents,
-                            order.revision,
-                            order.created_at.timestamp_millis(),
-                            order.updated_at.timestamp_millis(),
-                            order.received_at.as_ref().map(|value| value.timestamp_millis())
-                        ],
+                // Compatibilidad con respaldo sin el detalle de consumos.
+                // El detalle por venta es autoritativo; si el total agregado
+                // tiene un residuo identifiable por sale_id, lo convertimos en
+                // una fila legacy sin duplicar las otras ventas.
+                for reservation in &backup.reservations {
+                    let detailed_total: i64 = tx.query_row(
+                        "SELECT COALESCE(SUM(quantity),0) FROM reservation_sale_consumptions
+                         WHERE reservation_id=?1",
+                        params![reservation.id],
+                        |row| row.get(0),
                     )?;
-                    for line in &order.lines {
-                        tx.execute(
-                            "INSERT INTO purchase_order_items
-                             (id,order_id,product_id,quantity,unit_price_cents,received_quantity)
-                             VALUES(?1,?2,?3,?4,?5,?6)",
-                            params![
-                                line.id,
-                                order.id,
-                                line.product_id,
-                                line.quantity,
-                                line.unit_price_cents,
-                                line.received_quantity
-                            ],
-                        )?;
+                    let legacy_quantity = reservation
+                        .consumed_quantity
+                        .checked_sub(detailed_total)
+                        .ok_or(CoreError::Overflow)?;
+                    if legacy_quantity < 0 {
+                        return Err(AppError::Conflict(
+                            "El consumo de reserva es inconsistente".into(),
+                        ));
                     }
+                    if legacy_quantity > 0 {
+                        if let Some(sale_id) = &reservation.sale_id {
+                            tx.execute(
+                                "INSERT INTO reservation_sale_consumptions(reservation_id,sale_id,quantity)
+                                 VALUES(?1,?2,?3)
+                                 ON CONFLICT(reservation_id,sale_id) DO UPDATE SET
+                                   quantity=reservation_sale_consumptions.quantity+excluded.quantity",
+                                params![reservation.id, sale_id, legacy_quantity],
+                            )?;
+                        }
+                        // Sin sale_id no hay una atribución legacy segura;
+                        // conservamos el total sin inventar una referencia.
+                    }
+                }
+                for transfer in &backup.transfers {
+                    tx.execute(
+                        "INSERT INTO stock_transfers(id,product_id,from_branch_id,to_branch_id,quantity,status,created_at,completed_at)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![transfer.id, transfer.product_id, transfer.from_branch_id,
+                            transfer.to_branch_id, transfer.quantity, transfer.status,
+                            transfer.created_at.timestamp_millis(),
+                            transfer.completed_at.as_ref().map(|value| value.timestamp_millis())],
+                    )?;
+                }
+
+                if !backup.users.is_empty() {
+                    for user in &backup.users {
+                        tx.execute(
+                            "INSERT INTO users(id,username,password_hash,role,active,created_at)
+                             VALUES(?1,?2,?3,?4,?5,?6)
+                             ON CONFLICT(id) DO UPDATE SET username=excluded.username,password_hash=excluded.password_hash,
+                             role=excluded.role,active=excluded.active,created_at=excluded.created_at",
+                            params![user.id, user.username, user.password_hash, user.role,
+                                if user.active { 1 } else { 0 }, user.created_at.timestamp_millis()],
+                        )?;
+                        tx.execute(
+                            "DELETE FROM user_branch_assignments WHERE user_id=?1",
+                            params![user.id],
+                        )?;
+                        for branch_id in &user.branch_ids {
+                            tx.execute(
+                                "INSERT INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
+                                params![user.id, branch_id],
+                            )?;
+                        }
+                    }
+                }
+                // Una restauración legacy o un usuario omitido reciben la
+                // sucursal principal solo si no tienen asignaciones propias.
+                tx.execute(
+                    "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id)
+                     SELECT u.id,'main' FROM users u
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM user_branch_assignments a WHERE a.user_id=u.id
+                     )",
+                    [],
+                )?;
+                for event in &backup.audit_events {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO audit_events(id,actor_id,action,entity_type,entity_id,created_at)
+                         VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![event.id, event.actor_id, event.action, event.entity_type,
+                            event.entity_id, event.created_at.timestamp_millis()],
+                    )?;
+                }
+                for receipt in &backup.operation_receipts {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO operation_receipts(operation_key,request_body,response_body,created_at)
+                         VALUES(?1,?2,?3,?4)",
+                        params![receipt.operation_key, receipt.request_body,
+                            receipt.response_body, receipt.created_at.timestamp_millis()],
+                    )?;
                 }
                 tx.execute(
                     "INSERT OR REPLACE INTO settings(id,currency,locale,time_zone,utc_offset_minutes)
                      VALUES(1,?1,?2,?3,?4)",
-                    params![
-                        backup.settings.currency,
-                        backup.settings.locale,
-                        backup.settings.time_zone,
-                        backup.settings.utc_offset_minutes
-                    ],
+                    params![backup.settings.currency, backup.settings.locale,
+                        backup.settings.time_zone, backup.settings.utc_offset_minutes],
                 )?;
-                // Validar antes del commit: cualquier referencia o página
-                // dañada revierte toda la restauración.
                 ensure_integrity(tx)?;
                 record_audit_conn(tx, actor_id, "restore", "backup", "1")?;
                 Ok(RestoreResult { restored: true })
@@ -1357,16 +1138,200 @@ impl Database {
     }
 
     pub fn backup(&self) -> AppResult<Backup> {
-        ensure_integrity(self.conn())?;
-        Ok(Backup {
-            format_version: 1,
-            created_at: Utc::now(),
-            products: list_all_products_conn(self.conn())?,
-            sales: self.list_sale_details()?,
-            customers: self.list_contacts(ContactKind::Customer, true)?,
-            suppliers: self.list_contacts(ContactKind::Supplier, true)?,
-            purchase_orders: self.list_purchase_orders()?,
-            settings: self.get_settings()?,
-        })
+        backup_all(self.conn())
     }
+}
+
+fn all_sale_details(conn: &Connection) -> AppResult<Vec<SaleDetail>> {
+    list_sales_conn(conn)?
+        .into_iter()
+        .map(|sale| {
+            Ok(SaleDetail {
+                metadata: get_sale_metadata_conn(conn, &sale.id)?,
+                sale,
+            })
+        })
+        .collect()
+}
+
+fn all_customers(conn: &Connection) -> AppResult<Vec<Contact>> {
+    let mut statement = conn.prepare(
+        "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM customers ORDER BY name COLLATE NOCASE",
+    )?;
+    let customers = statement
+        .query_map([], contact_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(customers)
+}
+
+fn backup_all(conn: &Connection) -> AppResult<Backup> {
+    ensure_integrity(conn)?;
+    let mut statement =
+        conn.prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
+    let branches = statement
+        .query_map([], |row| {
+            Ok(Branch {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                active: row.get::<_, i64>(2)? != 0,
+                created_at: timestamp(row.get(3)?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT id,product_id,branch_id,quantity_delta,reason,created_at FROM stock_movements ORDER BY created_at,id",
+    )?;
+    let stock_movements = statement
+        .query_map([], |row| {
+            Ok(StockMovement {
+                id: row.get(0)?,
+                product_id: row.get(1)?,
+                branch_id: row.get(2)?,
+                quantity_delta: row.get(3)?,
+                reason: row.get(4)?,
+                created_at: timestamp(row.get(5)?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT id,product_id,branch_id,quantity,consumed_quantity,status,sale_id,created_at,updated_at
+         FROM stock_reservations ORDER BY created_at,id",
+    )?;
+    let reservations = statement
+        .query_map([], |row| {
+            Ok(StockReservation {
+                id: row.get(0)?,
+                product_id: row.get(1)?,
+                branch_id: row.get(2)?,
+                quantity: row.get(3)?,
+                consumed_quantity: row.get(4)?,
+                status: row.get(5)?,
+                sale_id: row.get(6)?,
+                created_at: timestamp(row.get(7)?),
+                updated_at: timestamp(row.get(8)?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT id,product_id,from_branch_id,to_branch_id,quantity,status,created_at,completed_at
+         FROM stock_transfers ORDER BY created_at,id",
+    )?;
+    let transfers = statement
+        .query_map([], |row| {
+            Ok(StockTransfer {
+                id: row.get(0)?,
+                product_id: row.get(1)?,
+                from_branch_id: row.get(2)?,
+                to_branch_id: row.get(3)?,
+                quantity: row.get(4)?,
+                status: row.get(5)?,
+                created_at: timestamp(row.get(6)?),
+                completed_at: row.get::<_, Option<i64>>(7)?.map(timestamp),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT reservation_id,sale_id,quantity FROM reservation_sale_consumptions
+         ORDER BY reservation_id,sale_id",
+    )?;
+    let reservation_consumptions = statement
+        .query_map([], |row| {
+            Ok(ReservationConsumption {
+                reservation_id: row.get(0)?,
+                sale_id: row.get(1)?,
+                quantity: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT id,username,password_hash,role,active,created_at FROM users ORDER BY created_at,id",
+    )?;
+    let mut users = statement
+        .query_map([], |row| {
+            Ok(BackupUser {
+                id: row.get(0)?,
+                username: row.get(1)?,
+                password_hash: row.get(2)?,
+                role: row.get(3)?,
+                active: row.get::<_, i64>(4)? != 0,
+                created_at: timestamp(row.get(5)?),
+                branch_ids: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for user in &mut users {
+        let mut statement = conn.prepare(
+            "SELECT branch_id FROM user_branch_assignments WHERE user_id=?1 ORDER BY branch_id",
+        )?;
+        user.branch_ids = statement
+            .query_map([&user.id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+    }
+
+    let mut statement = conn.prepare(
+        "SELECT id,actor_id,action,entity_type,entity_id,created_at FROM audit_events ORDER BY created_at,id",
+    )?;
+    let audit_events = statement
+        .query_map([], |row| {
+            Ok(AuditEvent {
+                id: row.get(0)?,
+                actor_id: row.get(1)?,
+                action: row.get(2)?,
+                entity_type: row.get(3)?,
+                entity_id: row.get(4)?,
+                created_at: timestamp(row.get(5)?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT operation_key,request_body,response_body,created_at FROM operation_receipts ORDER BY created_at,operation_key",
+    )?;
+    let operation_receipts = statement
+        .query_map([], |row| {
+            Ok(OperationReceipt {
+                operation_key: row.get(0)?,
+                request_body: row.get(1)?,
+                response_body: row.get(2)?,
+                created_at: timestamp(row.get(3)?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let settings = conn
+        .query_row(
+            "SELECT currency,locale,time_zone,utc_offset_minutes FROM settings WHERE id=1",
+            [],
+            |row| {
+                Ok(Settings {
+                    currency: row.get(0)?,
+                    locale: row.get(1)?,
+                    time_zone: row.get(2)?,
+                    utc_offset_minutes: row.get(3)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default();
+    Ok(Backup {
+        format_version: 2,
+        created_at: Utc::now(),
+        products: list_all_products_conn(conn)?,
+        sales: all_sale_details(conn)?,
+        customers: all_customers(conn)?,
+        settings,
+        branches,
+        stock_movements,
+        reservations,
+        transfers,
+        reservation_consumptions,
+        users,
+        audit_events,
+        operation_receipts,
+    })
 }

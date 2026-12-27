@@ -7,8 +7,9 @@
 // Cargar una API limpia (demo Node o servidor Rust/SQLite):
 //   VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 //
-// La restauración reemplaza productos, ventas, contactos, compras y ajustes;
-// los usuarios y sesiones existentes se conservan. Usa --replace solamente en una demo.
+// La restauración reemplaza productos, ventas, contactos, sucursales y ajustes;
+// los usuarios y sesiones existentes se conservan según el formato del respaldo.
+// Usa --replace solamente en una demo.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -140,7 +141,7 @@ async function createMissingUsers(users) {
 async function assertCanRestore(replace) {
   if (replace) return;
   const current = await call('GET', '/api/backup');
-  const hasCommercialData = ['products', 'sales', 'customers', 'suppliers', 'purchase_orders']
+  const hasCommercialData = ['products', 'sales', 'customers', 'branches', 'reservations', 'transfers']
     .some((key) => Array.isArray(current[key]) && current[key].length > 0);
   if (hasCommercialData) {
     throw new Error('La API ya contiene datos comerciales. Usa --replace únicamente si quieres reemplazarlos.');
@@ -205,18 +206,18 @@ async function main() {
   report.created = { users: await createMissingUsers(allUsers) };
   await call('POST', '/api/backup/restore', backup, { key: `seed-backup-${crypto.randomUUID()}` });
 
-  const [finalProducts, finalSales, finalUsers, finalOrders, advanced, summary] = await Promise.all([
+  const [finalProducts, finalSales, finalUsers, finalBranches, advanced, summary] = await Promise.all([
     call('GET', '/api/products'),
     call('GET', '/api/sales'),
     call('GET', '/api/users'),
-    call('GET', '/api/purchase-orders'),
+    call('GET', '/api/branches'),
     call('GET', `/api/reports/advanced?from=${Date.parse(stats.from)}&to=${Date.parse(stats.to) + 1}`),
     call('GET', '/api/reports/summary')
   ]);
   const expectedActiveProducts = backup.products.filter((product) => product.active).length;
   const expectedCompletedSales = backup.sales.filter((detail) => detail.metadata.status !== 'cancelled').length;
   if (finalSales.length !== backup.sales.length || finalProducts.length !== expectedActiveProducts ||
-      finalOrders.length !== backup.purchase_orders.length || advanced.sales_count !== expectedCompletedSales) {
+      !Array.isArray(finalBranches.branches) || advanced.sales_count !== expectedCompletedSales) {
     throw new Error('La verificación del seed no coincide con el respaldo generado');
   }
   for (const secondary of generated.secondaryUsers) {
@@ -227,13 +228,13 @@ async function main() {
   report.applied = true;
   report.users = publicUsers(finalUsers);
   report.created.sales = backup.sales.length;
-  report.created.purchaseOrders = backup.purchase_orders.length;
+  report.created.branches = finalBranches.branches.length;
   report.totals = {
     users: finalUsers.length,
     productsActive: finalProducts.length,
     sales: finalSales.length,
     completedSales: advanced.sales_count,
-    purchaseOrders: finalOrders.length,
+    branches: finalBranches.branches.length,
     summary
   };
   console.log(JSON.stringify(report, null, 2));

@@ -3,7 +3,7 @@
   "info": {
     "title": "VXP API",
     "version": "0.1.0",
-    "description": "API REST del servidor VXP: contactos, productos, stock, ventas, compras, reportes, configuración, respaldo y sincronización local."
+    "description": "API REST del servidor VXP: sucursales, contactos, productos, stock, reservas, transferencias, ventas, reportes, configuración, respaldo y sincronización local."
   },
   "servers": [
     {
@@ -111,7 +111,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Usuario actual"
+            "description": "Usuario actual, incluida su lista de sucursales asignadas."
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -238,7 +238,18 @@
             }
           }
         ]
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/products/{id}": {
       "get": {
@@ -377,7 +388,18 @@
             "description": "Conflicto de revisión"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/products/{id}/stock": {
       "post": {
@@ -434,7 +456,18 @@
             "description": "Conflicto de revisión"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/sales": {
       "get": {
@@ -548,7 +581,18 @@
             }
           }
         ]
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/reports/summary": {
       "get": {
@@ -566,7 +610,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/reports/low-stock": {
       "get": {
@@ -584,7 +639,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/export/products.csv": {
       "get": {
@@ -602,7 +668,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/export/sales.csv": {
       "get": {
@@ -620,7 +697,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/export/products.json": {
       "get": {
@@ -648,7 +736,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/export/sales.json": {
       "get": {
@@ -676,7 +775,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/sync/changes": {
       "get": {
@@ -714,7 +824,18 @@
             "description": "No autenticado o sesión inválida"
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/users": {
       "get": {
@@ -950,7 +1071,18 @@
             }
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/customers/{id}": {
       "get": {
@@ -1066,230 +1198,18 @@
             }
           }
         ]
-      }
-    },
-    "/api/suppliers": {
-      "get": {
-        "summary": "Lista contactos",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Contactos; arrays compatibles. Con limit/offset se aplica paginación.",
-            "headers": {
-              "X-Total-Count": {
-                "description": "Total de registros que coinciden con el listado.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "X-Limit": {
-                "description": "Límite efectivo aplicado cuando se solicita paginación.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 100
-                }
-              },
-              "X-Offset": {
-                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          }
-        },
-        "parameters": [
-          {
-            "name": "include_inactive",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "description": "Número de registros que se omiten. Por defecto 0.",
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            }
-          }
-        ]
       },
-      "post": {
-        "summary": "Crea un contacto",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Contacto creado"
-          },
-          "400": {
-            "description": "Solicitud no válida"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "403": {
-            "description": "Rol insuficiente"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContactInput"
-              }
-            }
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
           }
         }
-      }
-    },
-    "/api/suppliers/{id}": {
-      "get": {
-        "summary": "Obtiene un contacto",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Contacto"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "404": {
-            "description": "No encontrado"
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      },
-      "put": {
-        "summary": "Actualiza un contacto con revisión optimista",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Contacto actualizado"
-          },
-          "400": {
-            "description": "Solicitud JSON o datos no válidos"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "403": {
-            "description": "Rol insuficiente"
-          },
-          "409": {
-            "description": "Conflicto de revisión"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContactInput"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      },
-      "delete": {
-        "summary": "Archiva un contacto",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Contacto archivado"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "403": {
-            "description": "Rol insuficiente"
-          },
-          "409": {
-            "description": "Conflicto de revisión"
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "expected_revision",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ]
-      }
+      ]
     },
     "/api/sales/{id}": {
       "get": {
@@ -1320,7 +1240,18 @@
             }
           }
         ]
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/sales/{id}/cancel": {
       "post": {
@@ -1367,184 +1298,18 @@
             }
           }
         ]
-      }
-    },
-    "/api/purchase-orders": {
-      "get": {
-        "summary": "Lista órdenes de compra",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Órdenes; arrays compatibles. Con limit/offset se aplica paginación.",
-            "headers": {
-              "X-Total-Count": {
-                "description": "Total de registros que coinciden con el listado.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "X-Limit": {
-                "description": "Límite efectivo aplicado cuando se solicita paginación.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 100
-                }
-              },
-              "X-Offset": {
-                "description": "Desplazamiento efectivo aplicado cuando se solicita paginación.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          }
-        },
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Tamaño máximo de la página. Por defecto 50; máximo 100. Sin limit ni offset se conserva la respuesta completa compatible.",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "description": "Número de registros que se omiten. Por defecto 0.",
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            }
-          }
-        ]
       },
-      "post": {
-        "summary": "Crea una orden de compra",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Orden creada"
-          },
-          "400": {
-            "description": "Solicitud no válida"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "403": {
-            "description": "Rol insuficiente"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderInput"
-              }
-            }
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
           }
         }
-      }
-    },
-    "/api/purchase-orders/{id}": {
-      "get": {
-        "summary": "Obtiene una orden de compra",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Orden"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "404": {
-            "description": "No encontrada"
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/api/purchase-orders/{id}/receive": {
-      "post": {
-        "summary": "Registra la recepción completa y aumenta existencias",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Orden recibida"
-          },
-          "400": {
-            "description": "Solicitud no válida"
-          },
-          "401": {
-            "description": "No autenticado o sesión inválida"
-          },
-          "403": {
-            "description": "Rol insuficiente"
-          },
-          "409": {
-            "description": "Conflicto de revisión"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevisionInput"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
+      ]
     },
     "/api/settings": {
       "get": {
@@ -1594,7 +1359,18 @@
             }
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/reports/advanced": {
       "get": {
@@ -1630,7 +1406,18 @@
             }
           }
         ]
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/audit": {
       "get": {
@@ -1706,7 +1493,18 @@
             }
           }
         }
-      }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/users/{id}": {
       "put": {
@@ -1764,6 +1562,410 @@
           }
         }
       }
+    },
+    "/api/branches": {
+      "get": {
+        "summary": "Lista sucursales disponibles para el usuario",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucursales y sucursal activa"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Sucursal no autorizada"
+          }
+        }
+      },
+      "post": {
+        "summary": "Crea una sucursal; requiere administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Sucursal creada"
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          },
+          "409": {
+            "description": "Conflicto de nombre o operación"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/users/{id}/branches": {
+      "put": {
+        "summary": "Asigna sucursales a un usuario; requiere administrador",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchAssignmentsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Asignaciones actualizadas"
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/products/{id}/reservations": {
+      "post": {
+        "summary": "Crea una reserva de stock",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Reserva creada"
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          },
+          "404": {
+            "description": "Producto no encontrado"
+          },
+          "409": {
+            "description": "Conflicto de revisión o reserva"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/reservations": {
+      "get": {
+        "summary": "Lista reservas de la sucursal activa",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reservas"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Sucursal no autorizada"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/reservations/{id}": {
+      "delete": {
+        "summary": "Libera una reserva sin consumo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reserva liberada"
+          },
+          "400": {
+            "description": "Solicitud no válida"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          },
+          "404": {
+            "description": "Reserva no encontrada"
+          },
+          "409": {
+            "description": "La reserva ya fue consumida o liberada"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/stock/transfers": {
+      "get": {
+        "summary": "Lista transferencias relacionadas con la sucursal activa",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transferencias"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Sucursal no autorizada"
+          }
+        }
+      },
+      "post": {
+        "summary": "Registra una transferencia entre sucursales",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Transferencia registrada"
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          },
+          "409": {
+            "description": "Conflicto de revisión o transferencia"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/stock/transfers/{id}/complete": {
+      "post": {
+        "summary": "Completa una transferencia y actualiza origen y destino",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferCompleteInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Transferencia completada"
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado o sesión inválida"
+          },
+          "403": {
+            "description": "Rol o sucursal no autorizada"
+          },
+          "404": {
+            "description": "Transferencia no encontrada"
+          },
+          "409": {
+            "description": "Conflicto de revisión o transferencia"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "parameters": [
+        {
+          "name": "X-Branch-Id",
+          "in": "header",
+          "required": false,
+          "description": "Sucursal efectiva; el servidor verifica la asignación del usuario.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     }
   },
   "components": {
@@ -1831,6 +2033,11 @@
               "integer",
               "null"
             ]
+          },
+          "standard_cost_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
           }
         }
       },
@@ -1906,6 +2113,18 @@
           "tax_cents": {
             "type": "integer",
             "minimum": 0
+          },
+          "discount_basis_points": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
+          },
+          "tax_basis_points": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
           }
         }
       },
@@ -1968,49 +2187,6 @@
           }
         }
       },
-      "PurchaseOrderInput": {
-        "type": "object",
-        "required": [
-          "supplier_id",
-          "lines"
-        ],
-        "properties": {
-          "supplier_id": {
-            "type": "string"
-          },
-          "notes": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lines": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": [
-                "product_id",
-                "quantity",
-                "unit_price_cents"
-              ],
-              "properties": {
-                "product_id": {
-                  "type": "string"
-                },
-                "quantity": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "unit_price_cents": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          }
-        }
-      },
       "CancelSaleInput": {
         "type": "object",
         "required": [
@@ -2066,20 +2242,21 @@
       },
       "BackupInput": {
         "type": "object",
-        "description": "Respaldo JSON generado por /api/backup; formato versión 1.",
+        "description": "Respaldo JSON versionado; los campos nuevos son opcionales para aceptar archivos legacy.",
         "required": [
           "format_version",
           "products",
           "sales",
           "customers",
-          "suppliers",
-          "purchase_orders",
           "settings"
         ],
         "properties": {
           "format_version": {
             "type": "integer",
-            "const": 1
+            "enum": [
+              1,
+              2
+            ]
           },
           "created_at": {
             "type": "string",
@@ -2103,20 +2280,63 @@
               "type": "object"
             }
           },
-          "suppliers": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "purchase_orders": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
           "settings": {
             "$ref": "#/components/schemas/SettingsInput"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "stock_movements": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "reservation_consumptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReservationConsumption"
+            }
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "audit_events": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
+          },
+          "operation_receipts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Colección opcional del formato versión 2."
           }
         }
       },
@@ -2126,7 +2346,8 @@
           "id",
           "username",
           "role",
-          "active"
+          "active",
+          "branch_ids"
         ],
         "properties": {
           "id": {
@@ -2146,6 +2367,13 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "branch_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sucursales asignadas al usuario."
           }
         }
       },
@@ -2175,6 +2403,253 @@
             "description": "Nueva contraseña; al cambiarla se cierran las sesiones del usuario."
           }
         }
+      },
+      "BranchInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "BranchAssignmentsInput": {
+        "type": "object",
+        "required": [
+          "branch_ids"
+        ],
+        "properties": {
+          "branch_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Branch": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "active",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BranchListResponse": {
+        "type": "object",
+        "required": [
+          "branches",
+          "active_branch_id"
+        ],
+        "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "active_branch_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ReservationInput": {
+        "type": "object",
+        "required": [
+          "quantity"
+        ],
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expected_revision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "TransferInput": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "to_branch_id",
+          "quantity",
+          "expected_revision"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "to_branch_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expected_revision": {
+            "type": "integer"
+          }
+        }
+      },
+      "TransferCompleteInput": {
+        "type": "object",
+        "required": [
+          "expected_revision"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "integer"
+          }
+        }
+      },
+      "StockReservation": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity",
+          "consumed_quantity",
+          "status",
+          "sale_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "consumed_quantity": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "consumed",
+              "released"
+            ]
+          },
+          "sale_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "StockTransfer": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "from_branch_id",
+          "to_branch_id",
+          "quantity",
+          "status",
+          "created_at",
+          "completed_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "from_branch_id": {
+            "type": "string"
+          },
+          "to_branch_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ReservationConsumption": {
+        "type": "object",
+        "required": [
+          "reservation_id",
+          "sale_id",
+          "quantity"
+        ],
+        "properties": {
+          "reservation_id": {
+            "type": "string"
+          },
+          "sale_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "EmptyInput": {
+        "type": "object",
+        "additionalProperties": false
       }
     }
   }

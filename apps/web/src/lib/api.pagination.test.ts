@@ -6,7 +6,8 @@ import {
   getStoredUser,
   listContacts,
   listProductsPage,
-  listPurchaseOrders,
+  listReservations,
+  listTransfers,
   listSalesPage,
   listUsers,
   saveSession,
@@ -62,12 +63,14 @@ describe('API pagination and user management', () => {
   it('agrega paginación sin perder filtros de contactos ni parámetros de otros listados', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse([])));
     await listContacts('customers', true, { limit: 25, offset: 50 });
-    await listPurchaseOrders({ limit: 10 });
+    await listReservations();
+    await listTransfers();
     await listUsers({ offset: 50 });
     await listSalesPage({ limit: 50, offset: 0 });
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       '/api/customers?include_inactive=true&limit=25&offset=50',
-      '/api/purchase-orders?limit=10',
+      '/api/reservations',
+      '/api/stock/transfers',
       '/api/users?offset=50',
       '/api/sales?limit=50&offset=0'
     ]);
