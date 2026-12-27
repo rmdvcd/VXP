@@ -99,7 +99,7 @@ jobs:
           status=$?
           cat /tmp/vxp-cargo-audit.log
           if [ "$status" -ne 0 ]; then
-            node -e 'const fs=require("fs"); const text=fs.readFileSync("/tmp/vxp-cargo-audit.log","utf8").replace(/%/g,"%25").replace(/\r/g,"%0D").replace(/\n/g,"%0A"); console.log("::error::"+text)'
+            awk 'BEGIN { first=1 } { gsub(/%/, "%25"); gsub(/\r/, "%0D"); if (!first) printf "%%0A"; printf "%s", $0; first=0 } END { print "" }' /tmp/vxp-cargo-audit.log | sed 's/^/::error::/'
           fi
           exit "$status"
       - name: Check formatting
