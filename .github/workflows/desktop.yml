@@ -38,7 +38,17 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check Rust workspace
-        run: cargo check --workspace --locked
+        shell: bash
+        run: |
+          set +e
+          export CARGO_TERM_COLOR=never
+          cargo check --workspace --locked > /tmp/vxp-cargo-check.log 2>&1
+          status=$?
+          cat /tmp/vxp-cargo-check.log
+          if [ "$status" -ne 0 ]; then
+            sed -n '/^error/,$p' /tmp/vxp-cargo-check.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::error::/'
+          fi
+          exit "$status"
       - name: Clippy Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test Rust workspace and desktop integration
