@@ -99,11 +99,12 @@ jobs:
           status=$?
           cat /tmp/vxp-cargo-audit.log
           if [ "$status" -ne 0 ]; then
-            if grep -q '^Crate:' /tmp/vxp-cargo-audit.log; then
-              sed -n '/^Crate:/,$p' /tmp/vxp-cargo-audit.log
-            else
-              cat /tmp/vxp-cargo-audit.log
-            fi | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::error::/'
+            python3 - <<'PY'
+from pathlib import Path
+text = Path('/tmp/vxp-cargo-audit.log').read_text()
+text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+print('::error::' + text)
+PY
           fi
           exit "$status"
       - name: Check formatting

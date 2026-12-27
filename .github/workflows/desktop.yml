@@ -44,11 +44,16 @@ jobs:
         run: |
           set +e
           export CARGO_TERM_COLOR=never
-          cargo clippy --workspace --all-targets --locked -- -D warnings > /tmp/vxp-cargo-clippy.log 2>&1
+          cargo clippy --workspace --all-targets --locked --message-format short -- -D warnings > /tmp/vxp-cargo-clippy.log 2>&1
           status=$?
           cat /tmp/vxp-cargo-clippy.log
           if [ "$status" -ne 0 ]; then
-            sed -n '/^error/,$p' /tmp/vxp-cargo-clippy.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::error::/'
+            python3 - <<'PY'
+from pathlib import Path
+text = Path('/tmp/vxp-cargo-clippy.log').read_text()
+text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+print('::error::' + text)
+PY
           fi
           exit "$status"
       - name: Test Rust workspace and desktop integration

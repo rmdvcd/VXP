@@ -10,7 +10,7 @@ pub(crate) const SCHEMA_VERSION: u32 = 4;
 /// Añade el estado de usuario sin perder las sesiones ni los registros de una
 /// base de la versión 2. El valor por defecto marca activos los usuarios legacy.
 pub(crate) fn ensure_user_active_column(conn: &Connection) -> AppResult<()> {
-    let statement = conn.prepare("PRAGMA table_info(users)")?;
+    let mut statement = conn.prepare("PRAGMA table_info(users)")?;
     let columns = statement
         .query_map([], |row| row.get::<_, String>(1))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -32,7 +32,7 @@ fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
 }
 
 fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> AppResult<()> {
-    let statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let columns = statement
         .query_map([], |row| row.get::<_, String>(1))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -59,7 +59,7 @@ fn rebuild_table(tx: &Transaction, table: &str, definition: &str, columns: &str)
 }
 
 fn ensure_foreign_keys(conn: &Connection) -> AppResult<()> {
-    let statement = conn.prepare("PRAGMA foreign_key_check")?;
+    let mut statement = conn.prepare("PRAGMA foreign_key_check")?;
     let violations = statement
         .query_map([], |_| Ok(()))?
         .collect::<Result<Vec<_>, _>>()?;
