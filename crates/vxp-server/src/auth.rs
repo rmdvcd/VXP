@@ -176,9 +176,7 @@ pub fn verify_password(password: &str, encoded: &str) -> bool {
     let Ok(argon2) = argon2() else {
         return false;
     };
-    argon2
-        .verify_password(password.as_bytes(), &hash)
-        .is_ok()
+    argon2.verify_password(password.as_bytes(), &hash).is_ok()
 }
 
 pub fn random_token() -> String {
@@ -295,7 +293,10 @@ mod tests {
         assert!(verify_password("una-clave-segura-de-prueba", &encoded));
         assert!(!verify_password("incorrecta", &encoded));
         assert!(hash_password("corta").is_err());
-        assert!(verify_password("dummy-password-for-vxp", DUMMY_PASSWORD_HASH));
+        assert!(verify_password(
+            "dummy-password-for-vxp",
+            DUMMY_PASSWORD_HASH
+        ));
         assert!(!verify_password("otra-clave", DUMMY_PASSWORD_HASH));
     }
 

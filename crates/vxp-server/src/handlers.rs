@@ -99,7 +99,9 @@ impl PaginationQuery {
     }
 
     fn limit(&self) -> usize {
-        self.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
+        self.limit
+            .unwrap_or(DEFAULT_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE)
     }
 
     fn offset(&self) -> usize {
@@ -125,7 +127,11 @@ fn paginate<T>(items: Vec<T>, query: &PaginationQuery) -> Page<T> {
     }
     let page = page_from_parts(Vec::new(), total, query);
     Page {
-        items: items.into_iter().skip(page.offset).take(page.limit).collect(),
+        items: items
+            .into_iter()
+            .skip(page.offset)
+            .take(page.limit)
+            .collect(),
         ..page
     }
 }
@@ -147,11 +153,13 @@ fn pagination_response<T: Serialize>(page: Page<T>) -> AppResult<Response> {
     if requested {
         headers.insert(
             HeaderName::from_static("x-limit"),
-            HeaderValue::from_str(&limit.to_string()).unwrap_or_else(|_| HeaderValue::from_static("50")),
+            HeaderValue::from_str(&limit.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("50")),
         );
         headers.insert(
             HeaderName::from_static("x-offset"),
-            HeaderValue::from_str(&offset.to_string()).unwrap_or_else(|_| HeaderValue::from_static("0")),
+            HeaderValue::from_str(&offset.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
         );
     }
     Ok(response)
@@ -266,8 +274,8 @@ struct RevisionQuery {
 struct ContactQuery {
     #[serde(default)]
     include_inactive: bool,
-    #[serde(flatten)]
-    pagination: PaginationQuery,
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,8 +287,8 @@ struct AdvancedReportQuery {
 #[derive(Debug, Deserialize)]
 struct ProductQuery {
     search: Option<String>,
-    #[serde(flatten)]
-    pagination: PaginationQuery,
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -498,13 +506,9 @@ async fn login(
         return Err(AppError::Unauthorized);
     };
     if !user.active || !valid {
-        if let Some(retry_after) = register_auth_failure(
-            &state,
-            &key,
-            &user.id,
-            &normalized,
-            "login",
-        )? {
+        if let Some(retry_after) =
+            register_auth_failure(&state, &key, &user.id, &normalized, "login")?
+        {
             return Err(AppError::TooManyRequests { retry_after });
         }
         return Err(AppError::Unauthorized);
@@ -610,9 +614,13 @@ async fn list_products(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    if query.pagination.requested() && search.is_none() {
-        let (products, total) = db.list_products_page(query.pagination.limit(), query.pagination.offset())?;
-        return pagination_response(page_from_parts(products, total, &query.pagination));
+    let pagination = PaginationQuery {
+        limit: query.limit,
+        offset: query.offset,
+    };
+    if pagination.requested() && search.is_none() {
+        let (products, total) = db.list_products_page(pagination.limit(), pagination.offset())?;
+        return pagination_response(page_from_parts(products, total, &pagination));
     }
     let mut products = db.list_products()?;
     if let Some(search) = search {
@@ -629,7 +637,7 @@ async fn list_products(
         });
     }
     // La búsqueda Unicode se filtra como antes; solo después se aplica la página.
-    pagination_response(paginate(products, &query.pagination))
+    pagination_response(paginate(products, &pagination))
 }
 
 async fn get_product(
@@ -1001,10 +1009,7 @@ async fn update_user(
     };
     let password_hash = if let Some(password) = request.password.clone() {
         validate_password(&password)?;
-        Some(
-            offload_blocking(move || hash_password(&password))
-                .await?,
-        )
+        Some(offload_blocking(move || hash_password(&password)).await?)
     } else {
         None
     };
@@ -1029,18 +1034,22 @@ async fn list_contacts_impl(
 ) -> AppResult<Response> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    if query.pagination.requested() {
+    let pagination = PaginationQuery {
+        limit: query.limit,
+        offset: query.offset,
+    };
+    if pagination.requested() {
         let (contacts, total) = db.list_contacts_page(
             kind,
             query.include_inactive,
-            query.pagination.limit(),
-            query.pagination.offset(),
+            pagination.limit(),
+            pagination.offset(),
         )?;
-        return pagination_response(page_from_parts(contacts, total, &query.pagination));
+        return pagination_response(page_from_parts(contacts, total, &pagination));
     }
     pagination_response(paginate(
         db.list_contacts(kind, query.include_inactive)?,
-        &query.pagination,
+        &pagination,
     ))
 }
 
