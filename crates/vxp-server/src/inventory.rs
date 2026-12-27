@@ -142,9 +142,10 @@ pub(crate) fn consume_reservations_for_sale(
              ORDER BY created_at,id"
         );
         let mut statement = tx.prepare(&sql)?;
-        statement
+        let reservations = statement
             .query_map(params![product.branch_id, product.id], reservation_from_row)?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        reservations
     };
     let mut needed = quantity;
     for reservation in reservations {
@@ -236,11 +237,12 @@ pub(crate) fn restore_reservations_for_sale(
              WHERE c.sale_id=?1 AND r.branch_id=?2 AND r.product_id=?3
              ORDER BY c.reservation_id",
         )?;
-        statement
+        let related = statement
             .query_map(params![sale_id, product.branch_id, product.id], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        related
     };
     let mut restorations = BTreeMap::<String, i64>::new();
     for (reservation_id, quantity) in related {
@@ -262,11 +264,12 @@ pub(crate) fn restore_reservations_for_sale(
              WHERE r.sale_id=?1 AND r.branch_id=?2 AND r.product_id=?3
                AND r.consumed_quantity>0",
         )?;
-        statement
+        let legacy = statement
             .query_map(params![sale_id, product.branch_id, product.id], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        legacy
     };
     for (reservation_id, consumed_quantity) in legacy {
         let detailed_total = detailed_consumption_total(tx, &reservation_id)?;

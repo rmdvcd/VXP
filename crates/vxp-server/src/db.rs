@@ -1365,12 +1365,13 @@ impl Database {
             let mut statement = self.conn.prepare(
                 "SELECT id FROM sales WHERE branch_id=?3 ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
             )?;
-            statement
+            let ids = statement
                 .query_map(
                     params![page_bound(limit), page_bound(offset), branch],
                     |row| row.get::<_, String>(0),
                 )?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids
         };
         let sales = ids
             .iter()
