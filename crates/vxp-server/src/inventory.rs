@@ -491,9 +491,10 @@ impl Database {
              WHERE branch_id=?1 ORDER BY created_at,id"
         );
         let mut statement = self.conn().prepare(&sql)?;
-        Ok(statement
+        let reservations = statement
             .query_map([self.active_branch()], reservation_from_row)?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(reservations)
     }
 
     pub fn create_transfer(
@@ -591,7 +592,7 @@ impl Database {
              JOIN stock_reservations r ON r.id=c.reservation_id
              WHERE r.branch_id=?1 ORDER BY c.reservation_id,c.sale_id",
         )?;
-        Ok(statement
+        let consumptions = statement
             .query_map([branch], |row| {
                 Ok(ReservationConsumption {
                     reservation_id: row.get(0)?,
@@ -599,7 +600,8 @@ impl Database {
                     quantity: row.get(2)?,
                 })
             })?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(consumptions)
     }
 
     pub fn list_transfers(&self) -> AppResult<Vec<StockTransfer>> {
@@ -609,9 +611,10 @@ impl Database {
         );
         let branch = self.active_branch();
         let mut statement = self.conn().prepare(&sql)?;
-        Ok(statement
+        let transfers = statement
             .query_map([branch], transfer_from_row)?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(transfers)
     }
 
     pub fn complete_transfer(

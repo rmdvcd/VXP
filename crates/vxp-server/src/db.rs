@@ -38,16 +38,17 @@ impl Database {
         let mut statement = self.conn.prepare(
             "SELECT branch_id FROM user_branch_assignments WHERE user_id=?1 ORDER BY branch_id",
         )?;
-        Ok(statement
+        let branch_ids = statement
             .query_map([user_id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?)
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(branch_ids)
     }
 
     pub fn list_branches(&self) -> AppResult<Vec<vxp_core::extra::Branch>> {
         let mut statement = self
             .conn
             .prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
-        Ok(statement
+        let branches = statement
             .query_map([], |row| {
                 Ok(vxp_core::extra::Branch {
                     id: row.get(0)?,
@@ -56,7 +57,8 @@ impl Database {
                     created_at: timestamp_from_db(row.get(3)?),
                 })
             })?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(branches)
     }
 
     pub fn create_branch(&mut self, name: &str) -> AppResult<vxp_core::extra::Branch> {

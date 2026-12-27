@@ -1158,9 +1158,10 @@ fn all_customers(conn: &Connection) -> AppResult<Vec<Contact>> {
     let mut statement = conn.prepare(
         "SELECT id,branch_id,name,email,phone,active,revision,updated_at FROM customers ORDER BY name COLLATE NOCASE",
     )?;
-    Ok(statement
+    let customers = statement
         .query_map([], contact_from_row)?
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(customers)
 }
 
 fn backup_all(conn: &Connection) -> AppResult<Backup> {
