@@ -53,10 +53,7 @@ const RESERVATION_COLUMNS: &str =
 const TRANSFER_COLUMNS: &str =
     "id,product_id,from_branch_id,to_branch_id,quantity,status,created_at,completed_at";
 
-fn get_reservation_conn(
-    conn: &Connection,
-    id: &str,
-) -> AppResult<Option<StockReservation>> {
+fn get_reservation_conn(conn: &Connection, id: &str) -> AppResult<Option<StockReservation>> {
     let sql = format!("SELECT {RESERVATION_COLUMNS} FROM stock_reservations WHERE id=?1");
     Ok(conn
         .query_row(&sql, params![id], reservation_from_row)
@@ -72,9 +69,11 @@ fn get_transfer_conn(conn: &Connection, id: &str) -> AppResult<Option<StockTrans
 
 fn ensure_actor_branch_access(tx: &Transaction, actor_id: &str, branch_id: &str) -> AppResult<()> {
     let role: Option<String> = tx
-        .query_row("SELECT role FROM users WHERE id=?1 AND active=1", params![actor_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT role FROM users WHERE id=?1 AND active=1",
+            params![actor_id],
+            |row| row.get(0),
+        )
         .optional()?;
     if role.as_deref() == Some("admin") {
         return Ok(());
@@ -131,7 +130,9 @@ pub(crate) fn consume_reservations_for_sale(
     sale_id: &str,
 ) -> AppResult<()> {
     if quantity <= 0 {
-        return Err(AppError::Validation("La cantidad debe ser mayor que cero".into()));
+        return Err(AppError::Validation(
+            "La cantidad debe ser mayor que cero".into(),
+        ));
     }
     let reservations = {
         let sql = format!(
@@ -185,8 +186,7 @@ pub(crate) fn consume_reservations_for_sale(
         // Una reserva parcialmente consumida vuelve a estar disponible para
         // otras ventas. La tabla de consumos conserva la trazabilidad de cada
         // venta para poder revertirla sin mezclar cantidades.
-        let sale_id_value = legacy_sale_id
-            .or_else(|| fully_consumed.then(|| sale_id.to_owned()));
+        let sale_id_value = legacy_sale_id.or_else(|| fully_consumed.then(|| sale_id.to_owned()));
         let now = Utc::now().timestamp_millis();
         let updated = tx.execute(
             "UPDATE stock_reservations
@@ -217,9 +217,7 @@ pub(crate) fn consume_reservations_for_sale(
             .stock_reserved
             .checked_sub(take)
             .ok_or(CoreError::InsufficientStock)?;
-        needed = needed
-            .checked_sub(take)
-            .ok_or(CoreError::Overflow)?;
+        needed = needed.checked_sub(take).ok_or(CoreError::Overflow)?;
     }
     Ok(())
 }
@@ -272,9 +270,9 @@ pub(crate) fn restore_reservations_for_sale(
     };
     for (reservation_id, consumed_quantity) in legacy {
         let detailed_total = detailed_consumption_total(tx, &reservation_id)?;
-        let legacy_quantity = consumed_quantity.checked_sub(detailed_total).ok_or_else(|| {
-            AppError::Conflict("El consumo de reserva es inconsistente".into())
-        })?;
+        let legacy_quantity = consumed_quantity
+            .checked_sub(detailed_total)
+            .ok_or_else(|| AppError::Conflict("El consumo de reserva es inconsistente".into()))?;
         if legacy_quantity < 0 {
             return Err(AppError::Conflict(
                 "El consumo de reserva es inconsistente".into(),
@@ -282,7 +280,9 @@ pub(crate) fn restore_reservations_for_sale(
         }
         if legacy_quantity > 0 {
             let total = restorations.entry(reservation_id).or_insert(0);
-            *total = total.checked_add(legacy_quantity).ok_or(CoreError::Overflow)?;
+            *total = total
+                .checked_add(legacy_quantity)
+                .ok_or(CoreError::Overflow)?;
         }
     }
 
@@ -292,8 +292,7 @@ pub(crate) fn restore_reservations_for_sale(
                 "El consumo de reserva no es válido".into(),
             ));
         }
-        let reservation = get_reservation_conn(tx, &reservation_id)?
-            .ok_or(AppError::NotFound)?;
+        let reservation = get_reservation_conn(tx, &reservation_id)?.ok_or(AppError::NotFound)?;
         if reservation.branch_id != product.branch_id || reservation.product_id != product.id {
             return Err(AppError::Forbidden);
         }
@@ -309,15 +308,16 @@ pub(crate) fn restore_reservations_for_sale(
             |row| row.get(0),
         )?;
         let detailed_total = detailed_consumption_total(tx, &reservation.id)?;
-        let consumed = reservation.consumed_quantity.checked_sub(quantity).ok_or_else(|| {
-            AppError::Conflict("El consumo de reserva es inconsistente".into())
-        })?;
-        let remaining_detailed = detailed_total.checked_sub(related_quantity).ok_or_else(|| {
-            AppError::Conflict("El consumo de reserva es inconsistente".into())
-        })?;
-        let remaining_legacy = consumed.checked_sub(remaining_detailed).ok_or_else(|| {
-            AppError::Conflict("El consumo de reserva es inconsistente".into())
-        })?;
+        let consumed = reservation
+            .consumed_quantity
+            .checked_sub(quantity)
+            .ok_or_else(|| AppError::Conflict("El consumo de reserva es inconsistente".into()))?;
+        let remaining_detailed = detailed_total
+            .checked_sub(related_quantity)
+            .ok_or_else(|| AppError::Conflict("El consumo de reserva es inconsistente".into()))?;
+        let remaining_legacy = consumed
+            .checked_sub(remaining_detailed)
+            .ok_or_else(|| AppError::Conflict("El consumo de reserva es inconsistente".into()))?;
         if remaining_detailed < 0 || remaining_legacy < 0 {
             return Err(AppError::Conflict(
                 "El consumo de reserva es inconsistente".into(),
@@ -373,7 +373,9 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<StockReservation> {
         if quantity <= 0 {
-            return Err(AppError::Validation("La cantidad debe ser mayor que cero".into()));
+            return Err(AppError::Validation(
+                "La cantidad debe ser mayor que cero".into(),
+            ));
         }
         let branch = self.active_branch();
         let product_id = product_id.to_owned();
@@ -384,8 +386,8 @@ impl Database {
             raw_body,
             operation_key,
             move |tx| {
-                let mut product = get_product_any_conn(tx, &product_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut product =
+                    get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
                 if product.branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
@@ -444,8 +446,8 @@ impl Database {
             raw_body,
             operation_key,
             move |tx| {
-                let mut reservation = get_reservation_conn(tx, &reservation_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut reservation =
+                    get_reservation_conn(tx, &reservation_id)?.ok_or(AppError::NotFound)?;
                 if reservation.branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
@@ -457,8 +459,8 @@ impl Database {
                         "La reserva ya no está disponible para liberar".into(),
                     ));
                 }
-                let mut product = get_product_any_conn(tx, &reservation.product_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut product =
+                    get_product_any_conn(tx, &reservation.product_id)?.ok_or(AppError::NotFound)?;
                 if product.branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
@@ -505,10 +507,14 @@ impl Database {
         actor_id: &str,
     ) -> AppResult<StockTransfer> {
         if quantity <= 0 {
-            return Err(AppError::Validation("La cantidad debe ser mayor que cero".into()));
+            return Err(AppError::Validation(
+                "La cantidad debe ser mayor que cero".into(),
+            ));
         }
         if to_branch_id.trim().is_empty() {
-            return Err(AppError::Validation("La sucursal destino es obligatoria".into()));
+            return Err(AppError::Validation(
+                "La sucursal destino es obligatoria".into(),
+            ));
         }
         let branch = self.active_branch();
         let product_id = product_id.to_owned();
@@ -536,8 +542,8 @@ impl Database {
                 if destination_active != Some(1) {
                     return Err(AppError::Validation("La sucursal destino no existe".into()));
                 }
-                let mut product = get_product_any_conn(tx, &product_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut product =
+                    get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
                 if product.branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
@@ -625,17 +631,19 @@ impl Database {
             raw_body,
             operation_key,
             move |tx| {
-                let mut transfer = get_transfer_conn(tx, &transfer_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut transfer =
+                    get_transfer_conn(tx, &transfer_id)?.ok_or(AppError::NotFound)?;
                 if transfer.from_branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
                 ensure_actor_branch_access(tx, actor_id, &transfer.to_branch_id)?;
                 if transfer.status != "pending" {
-                    return Err(AppError::Conflict("La transferencia ya fue completada".into()));
+                    return Err(AppError::Conflict(
+                        "La transferencia ya fue completada".into(),
+                    ));
                 }
-                let mut source = get_product_any_conn(tx, &transfer.product_id)?
-                    .ok_or(AppError::NotFound)?;
+                let mut source =
+                    get_product_any_conn(tx, &transfer.product_id)?.ok_or(AppError::NotFound)?;
                 if source.branch_id != transfer.from_branch_id {
                     return Err(AppError::Forbidden);
                 }
@@ -671,10 +679,14 @@ impl Database {
                     }
                 };
                 if destination.branch_id != transfer.to_branch_id || destination.id == source.id {
-                    return Err(AppError::Conflict("El producto destino no es válido".into()));
+                    return Err(AppError::Conflict(
+                        "El producto destino no es válido".into(),
+                    ));
                 }
                 if !destination.active {
-                    return Err(AppError::Validation("El producto destino está inactivo".into()));
+                    return Err(AppError::Validation(
+                        "El producto destino está inactivo".into(),
+                    ));
                 }
                 source.apply_stock_delta(-transfer.quantity)?;
                 destination.apply_stock_delta(transfer.quantity)?;
@@ -704,7 +716,10 @@ impl Database {
                 }
                 update_product_stock(tx, &source)?;
                 let now = Utc::now();
-                for (product, delta) in [(&source, -transfer.quantity), (&destination, transfer.quantity)] {
+                for (product, delta) in [
+                    (&source, -transfer.quantity),
+                    (&destination, transfer.quantity),
+                ] {
                     tx.execute(
                         "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
                          VALUES(?1,?2,?3,?4,?5,?6)",

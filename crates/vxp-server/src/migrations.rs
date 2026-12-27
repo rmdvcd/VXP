@@ -31,12 +31,7 @@ fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
     )? != 0)
 }
 
-fn ensure_column(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> AppResult<()> {
+fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> AppResult<()> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let columns = statement
         .query_map([], |row| row.get::<_, String>(1))?
@@ -51,12 +46,7 @@ fn ensure_column(
     Ok(())
 }
 
-fn rebuild_table(
-    tx: &Transaction,
-    table: &str,
-    definition: &str,
-    columns: &str,
-) -> AppResult<()> {
+fn rebuild_table(tx: &Transaction, table: &str, definition: &str, columns: &str) -> AppResult<()> {
     let temporary = format!("{table}__vxp_v2");
     tx.execute_batch(&format!(
         "DROP TABLE IF EXISTS {temporary};
@@ -278,10 +268,18 @@ fn migrate_v4_inner(conn: &mut Connection) -> AppResult<()> {
 
     for (table, column, definition) in [
         ("products", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
-        ("products", "standard_cost_cents", "INTEGER NOT NULL DEFAULT 0 CHECK(standard_cost_cents >= 0)"),
+        (
+            "products",
+            "standard_cost_cents",
+            "INTEGER NOT NULL DEFAULT 0 CHECK(standard_cost_cents >= 0)",
+        ),
         ("customers", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
         ("sales", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
-        ("stock_movements", "branch_id", "TEXT NOT NULL DEFAULT 'main'"),
+        (
+            "stock_movements",
+            "branch_id",
+            "TEXT NOT NULL DEFAULT 'main'",
+        ),
         ("sale_items", "product_name", "TEXT"),
         ("sale_items", "product_sku", "TEXT"),
         ("sale_metadata", "customer_name", "TEXT"),

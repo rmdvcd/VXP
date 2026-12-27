@@ -8,8 +8,8 @@ use uuid::Uuid;
 use vxp_core::{
     extra::{
         AdvancedReport, AuditEvent, Backup, BackupUser, Branch, Contact, ContactInput,
-        OperationReceipt, ReportDay, ReportProduct, ReservationConsumption, SaleDetail, SaleMetadata,
-        Settings, StockMovement, StockReservation, StockTransfer, Tombstone,
+        OperationReceipt, ReportDay, ReportProduct, ReservationConsumption, SaleDetail,
+        SaleMetadata, Settings, StockMovement, StockReservation, StockTransfer, Tombstone,
     },
     model::{CoreError, Product, Sale},
 };
@@ -301,7 +301,12 @@ impl Database {
         Ok((contacts, page_total(total)))
     }
 
-    pub fn get_contact(&self, kind: ContactKind, id: &str, include_inactive: bool) -> AppResult<Option<Contact>> {
+    pub fn get_contact(
+        &self,
+        kind: ContactKind,
+        id: &str,
+        include_inactive: bool,
+    ) -> AppResult<Option<Contact>> {
         let contact = get_contact_conn(self.conn(), kind, id, include_inactive)?;
         if let Some(contact) = &contact {
             ensure_contact_branch(contact, &self.active_branch())?;
@@ -820,8 +825,7 @@ impl Database {
         let products = list_all_products_conn(self.conn())?
             .into_iter()
             .filter(|product| {
-                product.branch_id == branch
-                    && product.updated_at.timestamp_millis() > since_ms
+                product.branch_id == branch && product.updated_at.timestamp_millis() > since_ms
             })
             .collect();
         let sale_details = self
@@ -858,9 +862,7 @@ impl Database {
         for contact in self
             .list_contacts(ContactKind::Customer, true)?
             .into_iter()
-            .filter(|contact| {
-                !contact.active && contact.updated_at.timestamp_millis() > since_ms
-            })
+            .filter(|contact| !contact.active && contact.updated_at.timestamp_millis() > since_ms)
         {
             tombstones.push(Tombstone {
                 entity_type: "customer".into(),
@@ -906,7 +908,11 @@ impl Database {
             move |tx| {
                 tx.execute(
                     "INSERT INTO backup_history(id,created_at,body) VALUES(?1,?2,?3)",
-                    params![Uuid::new_v4().to_string(), Utc::now().timestamp_millis(), previous_json],
+                    params![
+                        Uuid::new_v4().to_string(),
+                        Utc::now().timestamp_millis(),
+                        previous_json
+                    ],
                 )?;
                 // Las sesiones de los demás usuarios se invalidan si el
                 // respaldo incluye usuarios; la sesión del actor se conserva.
@@ -932,7 +938,12 @@ impl Database {
                     tx.execute(
                         "INSERT INTO branches(id,name,active,created_at) VALUES(?1,?2,?3,?4)
                          ON CONFLICT(id) DO UPDATE SET name=excluded.name,active=excluded.active",
-                        params![branch.id, branch.name, if branch.active { 1 } else { 0 }, branch.created_at.timestamp_millis()],
+                        params![
+                            branch.id,
+                            branch.name,
+                            if branch.active { 1 } else { 0 },
+                            branch.created_at.timestamp_millis()
+                        ],
                     )?;
                 }
                 tx.execute(
@@ -1013,7 +1024,11 @@ impl Database {
                     tx.execute(
                         "INSERT INTO reservation_sale_consumptions(reservation_id,sale_id,quantity)
                          VALUES(?1,?2,?3)",
-                        params![consumption.reservation_id, consumption.sale_id, consumption.quantity],
+                        params![
+                            consumption.reservation_id,
+                            consumption.sale_id,
+                            consumption.quantity
+                        ],
                     )?;
                 }
                 // Compatibilidad con respaldo sin el detalle de consumos.
@@ -1150,9 +1165,8 @@ fn all_customers(conn: &Connection) -> AppResult<Vec<Contact>> {
 
 fn backup_all(conn: &Connection) -> AppResult<Backup> {
     ensure_integrity(conn)?;
-    let mut statement = conn.prepare(
-        "SELECT id,name,active,created_at FROM branches ORDER BY created_at,id",
-    )?;
+    let mut statement =
+        conn.prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
     let branches = statement
         .query_map([], |row| {
             Ok(Branch {

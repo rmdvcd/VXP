@@ -373,8 +373,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/products/{id}/reservations", post(create_reservation))
         .route("/api/reservations", get(list_reservations))
         .route("/api/reservations/{id}", delete(release_reservation))
-        .route("/api/stock/transfers", get(list_transfers).post(create_transfer))
-        .route("/api/stock/transfers/{id}/complete", post(complete_transfer))
+        .route(
+            "/api/stock/transfers",
+            get(list_transfers).post(create_transfer),
+        )
+        .route(
+            "/api/stock/transfers/{id}/complete",
+            post(complete_transfer),
+        )
         .route("/api/sales", get(list_sales).post(create_sale))
         .route("/api/sales/{id}", get(get_sale))
         .route("/api/sales/{id}/cancel", post(cancel_sale))
@@ -536,7 +542,9 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
 async fn me(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<UserResponse>> {
     let db = state.db()?;
     let auth = authenticate(&db, authorization(&headers))?;
-    let user = db.find_user_by_id(&auth.id)?.ok_or(AppError::Unauthorized)?;
+    let user = db
+        .find_user_by_id(&auth.id)?
+        .ok_or(AppError::Unauthorized)?;
     Ok(Json(user_response(&db, user)?))
 }
 
@@ -548,7 +556,9 @@ async fn list_branches(
     let user = authenticate(&db, authorization(&headers))?;
     let assigned = db.branch_ids_for_user(&user.id)?;
     let mut branches = db.list_branches()?;
-    branches.retain(|branch| branch.active && (user.role == Role::Admin || assigned.contains(&branch.id)));
+    branches.retain(|branch| {
+        branch.active && (user.role == Role::Admin || assigned.contains(&branch.id))
+    });
     let requested = headers
         .get("x-branch-id")
         .and_then(|value| value.to_str().ok())
@@ -1069,7 +1079,10 @@ async fn get_contact_impl(
 ) -> AppResult<Json<Contact>> {
     let db = state.db()?;
     let _user = authorize(&db, &headers)?;
-    Ok(Json(db.get_contact(kind, &id, false)?.ok_or(AppError::NotFound)?))
+    Ok(Json(
+        db.get_contact(kind, &id, false)?
+            .ok_or(AppError::NotFound)?,
+    ))
 }
 
 async fn get_customer(
@@ -1332,7 +1345,9 @@ fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUse
         )
         .optional()?
         == Some(1);
-    if !branch_active || (user.role != Role::Admin && !assigned.iter().any(|candidate| candidate == &branch)) {
+    if !branch_active
+        || (user.role != Role::Admin && !assigned.iter().any(|candidate| candidate == &branch))
+    {
         return Err(AppError::Forbidden);
     }
     db.set_active_branch(&branch);

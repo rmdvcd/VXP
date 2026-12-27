@@ -44,9 +44,9 @@ impl Database {
     }
 
     pub fn list_branches(&self) -> AppResult<Vec<vxp_core::extra::Branch>> {
-        let mut statement = self.conn.prepare(
-            "SELECT id,name,active,created_at FROM branches ORDER BY created_at,id",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
         Ok(statement
             .query_map([], |row| {
                 Ok(vxp_core::extra::Branch {
@@ -94,13 +94,18 @@ impl Database {
         }
         for branch_id in branch_ids {
             let exists: Option<i64> = tx
-                .query_row("SELECT 1 FROM branches WHERE id=?1", [branch_id], |row| row.get(0))
+                .query_row("SELECT 1 FROM branches WHERE id=?1", [branch_id], |row| {
+                    row.get(0)
+                })
                 .optional()?;
             if exists.is_none() {
                 return Err(AppError::Validation("La sucursal no existe".into()));
             }
         }
-        tx.execute("DELETE FROM user_branch_assignments WHERE user_id=?1", params![user_id])?;
+        tx.execute(
+            "DELETE FROM user_branch_assignments WHERE user_id=?1",
+            params![user_id],
+        )?;
         for branch_id in branch_ids {
             tx.execute(
                 "INSERT INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
@@ -626,27 +631,32 @@ impl Database {
     }
 
     pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT id, username, password_hash, role, active FROM users ORDER BY username")?;
+        let mut statement = self.conn.prepare(
+            "SELECT id, username, password_hash, role, active FROM users ORDER BY username",
+        )?;
         let users = statement
             .query_map([], user_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(users)
     }
 
-    pub fn list_users_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<UserRecord>, usize)> {
-        let total = self.conn.query_row(
-            "SELECT COUNT(*) FROM users",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
+    pub fn list_users_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<UserRecord>, usize)> {
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))?;
         let mut statement = self.conn.prepare(
             "SELECT id, username, password_hash, role, active FROM users
              ORDER BY username LIMIT ?1 OFFSET ?2",
         )?;
         let users = statement
-            .query_map(params![page_bound(limit), page_bound(offset)], user_from_row)?
+            .query_map(
+                params![page_bound(limit), page_bound(offset)],
+                user_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((users, page_total(total)))
     }
@@ -675,7 +685,10 @@ impl Database {
         }
         let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         let new_role = role.unwrap_or(&target.role).to_owned();
-        if !matches!(new_role.as_str(), "admin" | "manager" | "operator" | "reader") {
+        if !matches!(
+            new_role.as_str(),
+            "admin" | "manager" | "operator" | "reader"
+        ) {
             return Err(AppError::Validation("Rol no válido".into()));
         }
         let new_active = active.unwrap_or(target.active);
@@ -724,7 +737,11 @@ impl Database {
             .collect())
     }
 
-    pub fn list_products_page(&self, limit: usize, offset: usize) -> AppResult<(Vec<Product>, usize)> {
+    pub fn list_products_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<Product>, usize)> {
         let branch = self.active_branch();
         let total = self.conn.query_row(
             "SELECT COUNT(*) FROM products WHERE active=1 AND branch_id=?1",
@@ -737,7 +754,10 @@ impl Database {
              WHERE active=1 AND branch_id=?3 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
         )?;
         let products = statement
-            .query_map(params![page_bound(limit), page_bound(offset), branch], product_from_row)?
+            .query_map(
+                params![page_bound(limit), page_bound(offset), branch],
+                product_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((products, page_total(total)))
     }
@@ -1183,8 +1203,8 @@ impl Database {
         let mut subtotal_cents = 0i64;
         for line in &mut sale.lines {
             if !products.contains_key(&line.product_id) {
-                let product = get_product_any_conn(&tx, &line.product_id)?
-                    .ok_or(AppError::NotFound)?;
+                let product =
+                    get_product_any_conn(&tx, &line.product_id)?.ok_or(AppError::NotFound)?;
                 if product.branch_id != active_branch {
                     return Err(AppError::Forbidden);
                 }
@@ -1255,12 +1275,7 @@ impl Database {
         for (product_id, quantity) in quantities {
             let product = products.get(&product_id).ok_or(AppError::NotFound)?;
             let mut product = product.clone();
-            crate::inventory::consume_reservations_for_sale(
-                &tx,
-                &mut product,
-                quantity,
-                &sale.id,
-            )?;
+            crate::inventory::consume_reservations_for_sale(&tx, &mut product, quantity, &sale.id)?;
             if quantity > product.available_stock() {
                 return Err(AppError::Validation(format!(
                     "Existentes insuficientes para {}",
@@ -1349,9 +1364,10 @@ impl Database {
                 "SELECT id FROM sales WHERE branch_id=?3 ORDER BY created_at DESC LIMIT ?1 OFFSET ?2",
             )?;
             statement
-                .query_map(params![page_bound(limit), page_bound(offset), branch], |row| {
-                    row.get::<_, String>(0)
-                })?
+                .query_map(
+                    params![page_bound(limit), page_bound(offset), branch],
+                    |row| row.get::<_, String>(0),
+                )?
                 .collect::<Result<Vec<_>, _>>()?
         };
         let sales = ids
@@ -1362,11 +1378,11 @@ impl Database {
     }
 
     pub fn summary(&self) -> AppResult<Summary> {
-        let products: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM products WHERE active=1 AND branch_id=?1", params![self.active_branch()], |row| {
-                    row.get(0)
-                })?;
+        let products: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM products WHERE active=1 AND branch_id=?1",
+            params![self.active_branch()],
+            |row| row.get(0),
+        )?;
         let low_stock: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM products
              WHERE active=1 AND branch_id=?1 AND (stock_on_hand-stock_reserved) <= low_stock_threshold",
@@ -1403,9 +1419,10 @@ impl Database {
                  AND s.branch_id=?3
                  AND COALESCE(m.status,'completed') <> 'cancelled'",
             )?;
-            let rows = statement.query_map(params![start_of_today, end_of_today, self.active_branch()], |row| {
-                row.get::<_, i64>(0)
-            })?;
+            let rows = statement.query_map(
+                params![start_of_today, end_of_today, self.active_branch()],
+                |row| row.get::<_, i64>(0),
+            )?;
             for total in rows {
                 sales_today = sales_today.checked_add(1).ok_or(CoreError::Overflow)?;
                 revenue_today_cents = revenue_today_cents
@@ -1415,11 +1432,12 @@ impl Database {
         }
         let mut inventory_value_cents = 0i64;
         {
-            let mut statement = self
-                .conn
-                .prepare("SELECT price_cents, stock_on_hand FROM products WHERE active=1 AND branch_id=?1")?;
-            let rows = statement
-                .query_map(params![self.active_branch()], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+            let mut statement = self.conn.prepare(
+                "SELECT price_cents, stock_on_hand FROM products WHERE active=1 AND branch_id=?1",
+            )?;
+            let rows = statement.query_map(params![self.active_branch()], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })?;
             for value in rows {
                 let (price, stock) = value?;
                 let line_value = price.checked_mul(stock).ok_or(CoreError::Overflow)?;
@@ -1670,9 +1688,11 @@ mod tests {
         db.initialize().unwrap();
         assert_eq!(
             db.conn()
-                .query_row("SELECT name FROM products WHERE id='legacy-product'", [], |row| {
-                    row.get::<_, String>(0)
-                })
+                .query_row(
+                    "SELECT name FROM products WHERE id='legacy-product'",
+                    [],
+                    |row| { row.get::<_, String>(0) }
+                )
                 .unwrap(),
             "Producto heredado"
         );
@@ -1702,16 +1722,27 @@ mod tests {
         assert!(!deactivated.active);
         assert_eq!(
             db.conn()
-                .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get::<_, i64>(0))
+                .query_row("SELECT COUNT(*) FROM sessions", [], |row| row
+                    .get::<_, i64>(0))
                 .unwrap(),
             0
         );
         assert!(db
-            .update_user(&first.id, &second.id, None, Some(true), Some("new-hash".into()))
+            .update_user(
+                &first.id,
+                &second.id,
+                None,
+                Some(true),
+                Some("new-hash".into())
+            )
             .is_ok());
         assert!(db
             .conn()
-            .query_row("SELECT 1 FROM sessions WHERE token_hash=?1", params![crate::auth::hash_token(&token)], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM sessions WHERE token_hash=?1",
+                params![crate::auth::hash_token(&token)],
+                |_| Ok(())
+            )
             .is_err());
 
         // Con otro administrador activo se permite la auto-degradación de rol.
