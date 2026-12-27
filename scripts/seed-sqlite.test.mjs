@@ -29,11 +29,77 @@ test('importa un Backup a SQLite y conserva historial y secundarias', async () =
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users WHERE username LIKE \'secundaria-%\'').get().count, 2);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users WHERE active = 1').get().count, 6);
     assert.ok(db.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'active'));
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM branches').get().count, 2);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM user_branch_assignments').get().count, 6);
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_reservations'").get());
     assert.ok(db.prepare('SELECT password_hash FROM users WHERE username = \'admin\'').get().password_hash.startsWith('$argon2id$'));
     const dates = db.prepare('SELECT created_at FROM sales').all().map((row) => row.created_at);
     assert.ok(dates.every((date) => date >= Date.parse('2026-11-18T00:00:00.000Z') && date <= Date.parse('2026-12-18T12:00:00.000Z')));
     assert.equal(db.prepare('SELECT currency FROM settings WHERE id = 1').get().currency, 'PEN');
+  } finally {
+    db?.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('no duplica el fallback legacy cuando ya hay consumos detallados', async () => {
+  const directory = await temporaryDirectory();
+  const output = path.join(directory, 'demo.db');
+  const { backup } = buildSeedBackup({ now: new Date('2026-12-18T12:00:00.000Z'), days: 2, secondaryCount: 0 });
+  const product = backup.products[0];
+  const sales = backup.sales.filter((detail) => detail.sale.branch_id === product.branch_id);
+  assert.ok(sales.length >= 2);
+  const [legacySale, detailedSale] = sales;
+  const reservation = {
+    id: 'reservation-mixed', product_id: product.id, branch_id: product.branch_id,
+    quantity: 5, consumed_quantity: 2, status: 'active', sale_id: legacySale.sale.id,
+    created_at: backup.created_at, updated_at: backup.created_at
+  };
+  backup.reservations = [reservation];
+  backup.reservation_consumptions = [{
+    reservation_id: reservation.id, sale_id: detailedSale.sale.id, quantity: 2
+  }];
+  let db;
+  try {
+    await createSqliteSeed({ backup, output, secondaryCount: 0 });
+    db = new DatabaseSync(output);
+    const rows = db.prepare('SELECT reservation_id,sale_id,quantity FROM reservation_sale_consumptions').all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].sale_id, detailedSale.sale.id);
+    assert.equal(rows[0].quantity, 2);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally {
+    db?.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('importa el residuo legacy sin duplicar el detalle de otra venta', async () => {
+  const directory = await temporaryDirectory();
+  const output = path.join(directory, 'demo.db');
+  const { backup } = buildSeedBackup({ now: new Date('2026-12-18T12:00:00.000Z'), days: 2, secondaryCount: 0 });
+  const product = backup.products[0];
+  const sales = backup.sales.filter((detail) => detail.sale.branch_id === product.branch_id);
+  const [legacySale, detailedSale] = sales;
+  const reservation = {
+    id: 'reservation-mixed-residual', product_id: product.id, branch_id: product.branch_id,
+    quantity: 7, consumed_quantity: 5, status: 'active', sale_id: legacySale.sale.id,
+    created_at: backup.created_at, updated_at: backup.created_at
+  };
+  backup.reservations = [reservation];
+  backup.reservation_consumptions = [{
+    reservation_id: reservation.id, sale_id: detailedSale.sale.id, quantity: 2
+  }];
+  let db;
+  try {
+    await createSqliteSeed({ backup, output, secondaryCount: 0 });
+    db = new DatabaseSync(output);
+    const rows = db.prepare('SELECT reservation_id,sale_id,quantity FROM reservation_sale_consumptions ORDER BY sale_id').all();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.find((row) => row.sale_id === legacySale.sale.id).quantity, 3);
+    assert.deepEqual(rows.find((row) => row.sale_id === detailedSale.sale.id).quantity, 2);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally {
     db?.close();
     await fs.rm(directory, { recursive: true, force: true });

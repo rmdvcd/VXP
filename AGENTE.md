@@ -6,6 +6,39 @@
 >
 > No ejecutes commits, push, merges o cierres de PR salvo solicitud expresa del usuario.
 
+## Actualización de esta pasada — 2026-12-18
+
+> Registro del trabajo offline por sucursal y de reservas/restauración en la rama
+> `arena/cb0f835a-vxp`, con base `bc4b5b824068801183a473130b54fbac897069fb`.
+> Este bloque no sustituye las evidencias históricas ni certifica las superficies no ejecutadas.
+
+La pasada ajustó la caché, la cola y los refrescos para capturar la sucursal de cada
+operación; `syncInFlight` y los IDs de respuesta se aíslan por sucursal. También
+cubrió agregación y filtrado de reservas, consumos y restauración, incluidos ventas
+legacy mixtas y el residuo legacy. La regla de transferencias pendientes se conservó
+sin cambios. Se añadió regresión para dos sincronizaciones paralelas (`main` y
+`branch-b`) sin compartir colas, cabeceras `X-Branch-Id` ni remapeos de IDs.
+
+Entorno de esta pasada: sandbox Linux, Node.js y npm del repositorio; no se ejecutó
+Cargo/Rust. Resultados observados en el árbol de trabajo previo al commit de esta
+actualización:
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Pruebas web completas | `OK` | `npm test -- --run` desde `apps/web`: 9 archivos, 70/70 pruebas. |
+| Regresiones dirigidas | `OK` | `npm test -- --run src/lib/api.client.test.ts src/lib/offline.inventory.test.ts`: 2 archivos, 26/26 pruebas. |
+| Svelte y TypeScript | `OK` | `npm run check` desde `apps/web`: 0 errores y 0 advertencias. |
+| Build web | `OK` | `npm run build` desde `apps/web`: build completado; aviso `adapter_fallback_overwrites` sobre `index.html`. |
+| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 9/9; no valida el servidor Rust. |
+| Sintaxis Node y contrato OpenAPI | `OK` | `node --check scripts/dev-api.mjs`, `node --check scripts/seed-sqlite.mjs` y `node scripts/check-api-contract.mjs`: 36 rutas Rust y 36 paths OpenAPI. |
+| API demo HTTP | `OK` (solo demo Node) | Smoke contra `scripts/dev-api.mjs` en `0.0.0.0:8787`: restore mixto con residuo y detalle, cancelaciones y transferencia entre sucursales; `ok:true`, final `onHand=20`, `reserved=7`, `consumed=0`, transferencia origen/destino `8/2`. No valida Rust. |
+| Integridad del diff | `OK` | `git diff --check`: sin errores. |
+
+**Pendientes explícitos:** Cargo/rustc/rustfmt/clippy y las pruebas Rust del workspace;
+migraciones reales y backup/restore Rust; E2E/Playwright y revisión visual/accesibilidad;
+Desktop/EXE Windows y sus secundarias. Estas validaciones no se dan por superadas por las
+pruebas web, Node, la API demo ni por evidencia histórica de otra PC.
+
 ## 1. Reglas de trabajo
 
 1. Trabaja desde la raíz del repositorio y en la rama activa; no cambies de rama.

@@ -21,9 +21,11 @@ test('genera dos años de historial con cinco secundarias', () => {
   assert.ok(stats.sales > 1000, `se generaron solo ${stats.sales} ventas`);
   assert.equal(stats.skippedSales, 0);
   assert.ok(stats.cancelledSales > 0);
-  assert.equal(backup.format_version, 1);
+  assert.equal(backup.format_version, 2);
   assert.equal(backup.sales.length, stats.sales);
-  assert.equal(backup.purchase_orders.length, stats.purchaseOrders);
+  assert.equal(backup.branches.length, 2);
+  assert.equal(backup.reservations.length, 0);
+  assert.equal(backup.transfers.length, 0);
 });
 
 test('todas las fechas quedan dentro del rango y hay actividad reciente', () => {
@@ -51,8 +53,11 @@ test('mantiene referencias, totales y existencias válidas', () => {
   const { backup } = generate();
   const productIds = new Set(backup.products.map((product) => product.id));
   const customerIds = new Set(backup.customers.map((contact) => contact.id));
-  const supplierIds = new Set(backup.suppliers.map((contact) => contact.id));
+  const branchIds = new Set(backup.branches.map((branch) => branch.id));
   assert.ok(backup.products.every((product) => product.stock_on_hand >= 0));
+  assert.ok(backup.products.every((product) => branchIds.has(product.branch_id)));
+  assert.ok(backup.customers.every((customer) => branchIds.has(customer.branch_id)));
+  assert.ok(backup.sales.every((detail) => branchIds.has(detail.sale.branch_id)));
   for (const detail of backup.sales) {
     const { sale, metadata } = detail;
     assert.ok(sale.lines.length > 0);
@@ -65,15 +70,7 @@ test('mantiene referencias, totales y existencias válidas', () => {
     assert.equal(sale.total_cents, Math.max(0, subtotal + metadata.tax_cents - metadata.discount_cents));
     if (metadata.customer_id) assert.ok(customerIds.has(metadata.customer_id));
   }
-  for (const order of backup.purchase_orders) {
-    assert.ok(supplierIds.has(order.supplier_id));
-    assert.equal(order.total_cents, order.lines.reduce((sum, line) => sum + line.line_total_cents, 0));
-    for (const line of order.lines) {
-      assert.ok(productIds.has(line.product_id));
-      assert.equal(line.line_total_cents, line.quantity * line.unit_price_cents);
-      assert.ok(line.received_quantity >= 0 && line.received_quantity <= line.quantity);
-    }
-  }
+
 });
 
 test('la generación es determinista para una fecha y semilla iguales', () => {

@@ -13,6 +13,7 @@
   import Modal from './Modal.svelte';
   import PageHeader from './PageHeader.svelte';
   import PageState from './PageState.svelte';
+  import { onBranchChange } from '#lib/branchEvents.ts';
 
   interface Props {
     kind: ContactKind;
@@ -29,15 +30,18 @@
   let saving = $state(false);
   let form: ContactInput = $state(emptyForm());
 
-  let title = $derived(kind === 'customers' ? 'Clientes' : 'Proveedores');
-  let singular = $derived(kind === 'customers' ? 'cliente' : 'proveedor');
+  let title = 'Clientes';
+  let singular = 'cliente';
   let canWrite = $derived(canManageCatalog($user?.role));
 
   function emptyForm(): ContactInput {
     return { name: '', email: '', phone: '' };
   }
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
 
   async function load(): Promise<void> {
     loading = true;
@@ -77,7 +81,7 @@
       if (editing) await updateContact(kind, editing.id, input);
       else await createContact(kind, input);
       showForm = false;
-      success = `${singular === 'cliente' ? 'Cliente' : 'Proveedor'} guardado.`;
+      success = 'Cliente guardado.';
       await load();
     } catch (cause) { error = errorMessage(cause); }
     finally { saving = false; }
@@ -106,7 +110,7 @@
   <span class="badge badge-primary">{contacts.length} registros</span>
 </div>
 
-<PageState {loading} {error} empty={contacts.length === 0} title={`Sin ${kind === 'customers' ? 'clientes' : 'proveedores'}`} onRetry={load}>
+<PageState {loading} {error} empty={contacts.length === 0} title="Sin clientes" onRetry={load}>
   <section class="vxp-card">
     <div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Contacto</th><th>Actualizado</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead>

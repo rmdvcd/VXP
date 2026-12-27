@@ -6,6 +6,7 @@
   import { canAccessPath, roleLabel } from '#lib/authz.ts';
   import { pendingOfflineCount } from '#lib/api.ts';
   import ConnectionStatus from './ConnectionStatus.svelte';
+  import BranchSelector from './BranchSelector.svelte';
   import Icon from './Icon.svelte';
   interface Props {
     children?: import('svelte').Snippet;
@@ -17,9 +18,8 @@
     { href: '/', label: 'Panel', icon: 'dashboard' },
     { href: '/productos', label: 'Productos', icon: 'box' },
     { href: '/ventas', label: 'Ventas', icon: 'cart' },
+    { href: '/inventario', label: 'Inventario', icon: 'arrow' },
     { href: '/clientes', label: 'Clientes', icon: 'users' },
-    { href: '/proveedores', label: 'Proveedores', icon: 'truck' },
-    { href: '/compras', label: 'Compras', icon: 'shopping-bag' },
     { href: '/reportes', label: 'Reportes', icon: 'chart' },
     { href: '/usuarios', label: 'Usuarios', icon: 'shield' },
     { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
@@ -60,6 +60,7 @@
       </button>
       <div class="topbar-title"><strong>{visibleLinks.find((link) => link.href === currentPath)?.label || 'VXP'}</strong></div>
       <div class="topbar-actions">
+        <BranchSelector />
         <ConnectionStatus />
         <button class="icon-button" type="button" aria-label={$theme === 'dark' ? 'Tema claro' : 'Tema oscuro'} onclick={toggleTheme}><Icon name={$theme === 'dark' ? 'sun' : 'moon'} /></button>
         {#if $user}

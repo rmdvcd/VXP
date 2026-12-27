@@ -9,6 +9,7 @@
   import { user } from '#lib/session.ts';
   import type { Contact, Product, Sale, SaleDetail, SaleLineInput } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
+  import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
@@ -44,7 +45,10 @@
     return { product_id: '', quantity: 1, unit_price_cents: 0 };
   }
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    return onBranchChange(() => { void load(); });
+  });
 
   async function load(): Promise<void> {
     loading = true;

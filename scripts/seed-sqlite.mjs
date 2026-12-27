@@ -18,124 +18,152 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Hash Argon2id de la contraseña demo pública; no es una credencial de producción.
 const DEMO_ARGON2_HASH = '$argon2id$v=19$m=4096,t=3,p=1$CHUGgfma4hKetDXWWoa4Rw$YsHbssc5P/a4oD6BN/24xZR5kUDsUbAvWEtS1ruTHGc';
 
-// Se deja user_version en 0: al abrir la demo, el servidor aplica la
-// migración versionada y convierte estas tablas al esquema STRICT actual.
+// El archivo de demostración ya usa el esquema v4. No se crean tablas legacy:
+// el servidor puede abrirlo directamente y las migraciones posteriores son
+// aditivas e idempotentes.
 const schema = `
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
+PRAGMA user_version = 4;
+CREATE TABLE branches (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  created_at INTEGER NOT NULL
+) STRICT;
 CREATE TABLE users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('admin','manager','operator','reader')),
   created_at INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
-);
+) STRICT;
 CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL
-);
+) STRICT;
+CREATE TABLE user_branch_assignments (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id,branch_id)
+) STRICT;
 CREATE TABLE products (
   id TEXT PRIMARY KEY,
-  sku TEXT NOT NULL UNIQUE,
+  branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
+  sku TEXT NOT NULL,
   name TEXT NOT NULL,
   category TEXT,
-  price_cents INTEGER NOT NULL,
-  stock_on_hand INTEGER NOT NULL,
-  stock_reserved INTEGER NOT NULL DEFAULT 0,
-  low_stock_threshold INTEGER NOT NULL,
-  active INTEGER NOT NULL DEFAULT 1,
-  revision INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
+  price_cents INTEGER NOT NULL CHECK(price_cents >= 0),
+  standard_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK(standard_cost_cents >= 0),
+  stock_on_hand INTEGER NOT NULL CHECK(stock_on_hand >= 0),
+  stock_reserved INTEGER NOT NULL DEFAULT 0 CHECK(stock_reserved >= 0),
+  low_stock_threshold INTEGER NOT NULL CHECK(low_stock_threshold >= 0),
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  updated_at INTEGER NOT NULL,
+  UNIQUE(branch_id,sku)
+) STRICT;
 CREATE TABLE stock_movements (
   id TEXT PRIMARY KEY,
   product_id TEXT NOT NULL REFERENCES products(id),
+  branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
   quantity_delta INTEGER NOT NULL,
   reason TEXT NOT NULL,
   created_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE TABLE sales (
   id TEXT PRIMARY KEY,
-  total_cents INTEGER NOT NULL,
-  revision INTEGER NOT NULL,
+  branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
+  total_cents INTEGER NOT NULL CHECK(total_cents >= 0),
+  revision INTEGER NOT NULL CHECK(revision >= 0),
   created_at INTEGER NOT NULL
-);
+) STRICT;
 CREATE TABLE sale_items (
   id TEXT PRIMARY KEY,
   sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
   product_id TEXT NOT NULL REFERENCES products(id),
-  quantity INTEGER NOT NULL,
-  unit_price_cents INTEGER NOT NULL,
-  line_total_cents INTEGER NOT NULL
-);
-CREATE TABLE operation_receipts (
-  operation_key TEXT PRIMARY KEY,
-  request_body TEXT,
-  response_body TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_products_active ON products(active);
-CREATE INDEX idx_sales_created ON sales(created_at);
-CREATE INDEX idx_movements_product ON stock_movements(product_id);
+  product_name TEXT,
+  product_sku TEXT,
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
+  line_total_cents INTEGER NOT NULL CHECK(
+    line_total_cents >= 0 AND line_total_cents = quantity * unit_price_cents
+  )
+) STRICT;
 CREATE TABLE customers (
   id TEXT PRIMARY KEY,
+  branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
   name TEXT NOT NULL,
   email TEXT,
   phone TEXT,
-  active INTEGER NOT NULL DEFAULT 1,
-  revision INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  revision INTEGER NOT NULL CHECK(revision >= 0),
   updated_at INTEGER NOT NULL
-);
-CREATE TABLE suppliers (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  email TEXT,
-  phone TEXT,
-  active INTEGER NOT NULL DEFAULT 1,
-  revision INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE purchase_orders (
-  id TEXT PRIMARY KEY,
-  supplier_id TEXT NOT NULL REFERENCES suppliers(id),
-  status TEXT NOT NULL,
-  notes TEXT,
-  total_cents INTEGER NOT NULL,
-  revision INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  received_at INTEGER
-);
-CREATE TABLE purchase_order_items (
-  id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
-  product_id TEXT NOT NULL REFERENCES products(id),
-  quantity INTEGER NOT NULL,
-  unit_price_cents INTEGER NOT NULL,
-  received_quantity INTEGER NOT NULL DEFAULT 0
-);
+) STRICT;
 CREATE TABLE sale_metadata (
   sale_id TEXT PRIMARY KEY REFERENCES sales(id) ON DELETE CASCADE,
-  status TEXT NOT NULL DEFAULT 'completed',
+  status TEXT NOT NULL DEFAULT 'completed' CHECK(status IN ('completed','cancelled')),
   customer_id TEXT,
+  customer_name TEXT,
   payment_method TEXT,
   notes TEXT,
-  discount_cents INTEGER NOT NULL DEFAULT 0,
-  tax_cents INTEGER NOT NULL DEFAULT 0,
-  revision INTEGER NOT NULL DEFAULT 1,
+  discount_cents INTEGER NOT NULL DEFAULT 0 CHECK(discount_cents >= 0),
+  tax_cents INTEGER NOT NULL DEFAULT 0 CHECK(tax_cents >= 0),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 0),
   updated_at INTEGER NOT NULL,
   cancelled_at INTEGER,
   cancellation_reason TEXT
-);
+) STRICT;
+CREATE TABLE stock_reservations (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  branch_id TEXT NOT NULL REFERENCES branches(id),
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  consumed_quantity INTEGER NOT NULL DEFAULT 0 CHECK(
+    consumed_quantity >= 0 AND consumed_quantity <= quantity
+  ),
+  status TEXT NOT NULL CHECK(status IN ('active','consumed','released')),
+  sale_id TEXT REFERENCES sales(id),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE reservation_sale_consumptions (
+  reservation_id TEXT NOT NULL REFERENCES stock_reservations(id) ON DELETE CASCADE,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  PRIMARY KEY(reservation_id,sale_id)
+) STRICT;
+CREATE TABLE stock_transfers (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  from_branch_id TEXT NOT NULL REFERENCES branches(id),
+  to_branch_id TEXT NOT NULL REFERENCES branches(id),
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  status TEXT NOT NULL CHECK(status IN ('pending','completed')),
+  created_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  CHECK(from_branch_id <> to_branch_id)
+) STRICT;
+CREATE TABLE backup_history (
+  id TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  body TEXT NOT NULL
+) STRICT;
+CREATE TABLE operation_receipts (
+  operation_key TEXT PRIMARY KEY,
+  request_body TEXT,
+  response_body TEXT,
+  created_at INTEGER NOT NULL
+) STRICT;
 CREATE TABLE settings (
   id INTEGER PRIMARY KEY CHECK(id=1),
   currency TEXT NOT NULL,
   locale TEXT NOT NULL,
   time_zone TEXT NOT NULL,
   utc_offset_minutes INTEGER NOT NULL DEFAULT 0
-);
+) STRICT;
 CREATE TABLE audit_events (
   id TEXT PRIMARY KEY,
   actor_id TEXT NOT NULL,
@@ -143,12 +171,22 @@ CREATE TABLE audit_events (
   entity_type TEXT NOT NULL,
   entity_id TEXT NOT NULL,
   created_at INTEGER NOT NULL
-);
+) STRICT;
+CREATE INDEX idx_products_active ON products(active);
+CREATE INDEX idx_products_branch ON products(branch_id);
+CREATE INDEX idx_products_branch_sku ON products(branch_id,sku);
+CREATE INDEX idx_sales_created ON sales(created_at);
+CREATE INDEX idx_sales_branch ON sales(branch_id);
+CREATE INDEX idx_movements_product ON stock_movements(product_id);
+CREATE INDEX idx_movements_branch ON stock_movements(branch_id);
 CREATE INDEX idx_customers_active ON customers(active);
-CREATE INDEX idx_suppliers_active ON suppliers(active);
-CREATE INDEX idx_purchase_orders_created ON purchase_orders(created_at);
+CREATE INDEX idx_customers_branch ON customers(branch_id);
 CREATE INDEX idx_sale_metadata_status ON sale_metadata(status);
 CREATE INDEX idx_audit_created ON audit_events(created_at);
+CREATE INDEX idx_reservations_product ON stock_reservations(product_id);
+CREATE INDEX idx_reservations_branch ON stock_reservations(branch_id);
+CREATE INDEX idx_transfers_product ON stock_transfers(product_id);
+CREATE INDEX idx_reservation_consumptions_sale ON reservation_sale_consumptions(sale_id);
 `;
 
 function milliseconds(value) {
@@ -162,80 +200,185 @@ function nullableDate(value) {
 }
 
 function boolean(value) {
-  return value ? 1 : 0;
+  return value === false || value === 0 ? 0 : 1;
+}
+
+function branchId(value) {
+  return typeof value === 'string' && value.trim() ? value : 'main';
 }
 
 function insertUsers(db, backup, secondaryCount, passwordHash) {
   const users = [
-    { id: 'user-seed-admin', username: 'admin', role: 'admin' },
-    { id: 'user-seed-gerente', username: 'gerente', role: 'manager' },
-    { id: 'user-seed-operador', username: 'operador', role: 'operator' },
-    { id: 'user-seed-lector', username: 'lector', role: 'reader' },
+    { id: 'user-seed-admin', username: 'admin', role: 'admin', branchIds: ['main'] },
+    { id: 'user-seed-gerente', username: 'gerente', role: 'manager', branchIds: ['main'] },
+    { id: 'user-seed-operador', username: 'operador', role: 'operator', branchIds: ['main'] },
+    { id: 'user-seed-lector', username: 'lector', role: 'reader', branchIds: ['main'] },
     ...makeSecondaryUsers(secondaryCount, DEMO_PASSWORD).map((user, index) => ({
       id: `user-seed-secundaria-${String(index + 1).padStart(2, '0')}`,
       username: user.username,
-      role: user.role
+      role: user.role,
+      branchIds: ['main']
     }))
   ];
   const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active) VALUES(?,?,?,?,?,1)');
   for (const user of users) {
     statement.run(user.id, user.username, passwordHash, user.role, milliseconds(backup.created_at));
   }
+  // Si se importa un respaldo con usuarios, se conservan sus credenciales y
+  // asignaciones sin duplicar las cuentas demo básicas.
+  const existing = new Set(users.map((user) => user.id));
+  for (const user of backup.users || []) {
+    if (existing.has(user.id)) continue;
+    db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active) VALUES(?,?,?,?,?,?)')
+      .run(user.id, user.username, user.password_hash, user.role, milliseconds(user.created_at), boolean(user.active));
+    users.push({ ...user, branchIds: user.branch_ids || ['main'] });
+    existing.add(user.id);
+  }
   return users;
 }
 
-function importBackup(db, backup) {
+function importBackup(db, backup, users) {
+  const branches = backup.branches?.length
+    ? backup.branches
+    : [{ id: 'main', name: 'Sucursal principal', active: true, created_at: backup.created_at }];
+  if (!branches.some((branch) => branch.id === 'main')) {
+    branches.unshift({ id: 'main', name: 'Sucursal principal', active: true, created_at: backup.created_at });
+  }
+  const branchIds = new Set(branches.map((branch) => branch.id));
+  const branchStatement = db.prepare('INSERT INTO branches(id,name,active,created_at) VALUES(?,?,?,?)');
+  for (const branch of branches) {
+    branchStatement.run(branch.id, branch.name, boolean(branch.active), milliseconds(branch.created_at));
+  }
+
+  const assignmentStatement = db.prepare('INSERT INTO user_branch_assignments(user_id,branch_id) VALUES(?,?)');
+  for (const user of users) {
+    const assigned = user.branchIds?.length ? user.branchIds : ['main'];
+    for (const id of assigned) {
+      if (!branchIds.has(id)) throw new Error(`Sucursal no válida para ${user.username}: ${id}`);
+      assignmentStatement.run(user.id, id);
+    }
+  }
+
+  const requireBranch = (value, label) => {
+    const id = branchId(value);
+    if (!branchIds.has(id)) throw new Error(`Sucursal no válida en ${label}: ${id}`);
+    return id;
+  };
+  const productIds = new Set(backup.products.map((product) => product.id));
   const productStatement = db.prepare(`INSERT INTO products
-    (id,sku,name,category,price_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+    (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   for (const product of backup.products) {
     productStatement.run(
-      product.id, product.sku, product.name, product.category ?? null, product.price_cents,
-      product.stock_on_hand, product.stock_reserved, product.low_stock_threshold,
+      product.id, requireBranch(product.branch_id, `producto ${product.id}`), product.sku, product.name,
+      product.category ?? null, product.price_cents, product.standard_cost_cents ?? 0,
+      product.stock_on_hand, product.stock_reserved ?? 0, product.low_stock_threshold,
       boolean(product.active), product.revision, milliseconds(product.updated_at)
     );
   }
 
-  const contactStatement = (table) => db.prepare(`INSERT INTO ${table}
-    (id,name,email,phone,active,revision,updated_at) VALUES(?,?,?,?,?,?,?)`);
-  for (const [table, contacts] of [['customers', backup.customers], ['suppliers', backup.suppliers]]) {
-    const statement = contactStatement(table);
-    for (const contact of contacts) {
-      statement.run(contact.id, contact.name, contact.email ?? null, contact.phone ?? null,
-        boolean(contact.active), contact.revision, milliseconds(contact.updated_at));
-    }
-  }
-
-  const saleStatement = db.prepare('INSERT INTO sales(id,total_cents,revision,created_at) VALUES(?,?,?,?)');
-  const saleItemStatement = db.prepare(`INSERT INTO sale_items
-    (id,sale_id,product_id,quantity,unit_price_cents,line_total_cents) VALUES(?,?,?,?,?,?)`);
-  const metadataStatement = db.prepare(`INSERT INTO sale_metadata
-    (sale_id,status,customer_id,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
-  for (const { sale, metadata } of backup.sales) {
-    saleStatement.run(sale.id, sale.total_cents, sale.revision, milliseconds(sale.created_at));
-    for (const line of sale.lines) {
-      saleItemStatement.run(line.id, sale.id, line.product_id, line.quantity, line.unit_price_cents, line.line_total_cents);
-    }
-    metadataStatement.run(
-      sale.id, metadata.status, metadata.customer_id ?? null, metadata.payment_method ?? null,
-      metadata.notes ?? null, metadata.discount_cents, metadata.tax_cents, metadata.revision,
-      milliseconds(metadata.updated_at), nullableDate(metadata.cancelled_at), metadata.cancellation_reason ?? null
+  const customerStatement = db.prepare(`INSERT INTO customers
+    (id,branch_id,name,email,phone,active,revision,updated_at) VALUES(?,?,?,?,?,?,?,?)`);
+  for (const customer of backup.customers || []) {
+    customerStatement.run(
+      customer.id, requireBranch(customer.branch_id, `cliente ${customer.id}`), customer.name,
+      customer.email ?? null, customer.phone ?? null, boolean(customer.active), customer.revision,
+      milliseconds(customer.updated_at)
     );
   }
 
-  const orderStatement = db.prepare(`INSERT INTO purchase_orders
-    (id,supplier_id,status,notes,total_cents,revision,created_at,updated_at,received_at)
-    VALUES(?,?,?,?,?,?,?,?,?)`);
-  const orderItemStatement = db.prepare(`INSERT INTO purchase_order_items
-    (id,order_id,product_id,quantity,unit_price_cents,received_quantity) VALUES(?,?,?,?,?,?)`);
-  for (const order of backup.purchase_orders) {
-    orderStatement.run(order.id, order.supplier_id, order.status, order.notes ?? null,
-      order.total_cents, order.revision, milliseconds(order.created_at), milliseconds(order.updated_at),
-      nullableDate(order.received_at));
-    for (const line of order.lines) {
-      orderItemStatement.run(line.id, order.id, line.product_id, line.quantity, line.unit_price_cents, line.received_quantity);
+  const saleStatement = db.prepare('INSERT INTO sales(id,branch_id,total_cents,revision,created_at) VALUES(?,?,?,?,?)');
+  const saleItemStatement = db.prepare(`INSERT INTO sale_items
+    (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
+    VALUES(?,?,?,?,?,?,?,?)`);
+  const metadataStatement = db.prepare(`INSERT INTO sale_metadata
+    (sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+  for (const { sale, metadata } of backup.sales) {
+    saleStatement.run(sale.id, requireBranch(sale.branch_id, `venta ${sale.id}`), sale.total_cents,
+      sale.revision, milliseconds(sale.created_at));
+    for (const line of sale.lines) {
+      if (!productIds.has(line.product_id)) throw new Error(`Línea huérfana en venta ${sale.id}`);
+      saleItemStatement.run(line.id, sale.id, line.product_id, line.product_name ?? null,
+        line.product_sku ?? null, line.quantity, line.unit_price_cents, line.line_total_cents);
     }
+    metadataStatement.run(
+      sale.id, metadata.status, metadata.customer_id ?? null, metadata.customer_name ?? null,
+      metadata.payment_method ?? null, metadata.notes ?? null, metadata.discount_cents ?? 0,
+      metadata.tax_cents ?? 0, metadata.revision, milliseconds(metadata.updated_at),
+      nullableDate(metadata.cancelled_at), metadata.cancellation_reason ?? null
+    );
+  }
+
+  const movementStatement = db.prepare(`INSERT INTO stock_movements
+    (id,product_id,branch_id,quantity_delta,reason,created_at) VALUES(?,?,?,?,?,?)`);
+  for (const movement of backup.stock_movements || []) {
+    movementStatement.run(movement.id, movement.product_id,
+      requireBranch(movement.branch_id, `movimiento ${movement.id}`), movement.quantity_delta,
+      movement.reason, milliseconds(movement.created_at));
+  }
+
+  const reservationStatement = db.prepare(`INSERT INTO stock_reservations
+    (id,product_id,branch_id,quantity,consumed_quantity,status,sale_id,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?)`);
+  for (const reservation of backup.reservations || []) {
+    reservationStatement.run(reservation.id, reservation.product_id,
+      requireBranch(reservation.branch_id, `reserva ${reservation.id}`), reservation.quantity,
+      reservation.consumed_quantity ?? 0, reservation.status, reservation.sale_id ?? null,
+      milliseconds(reservation.created_at), milliseconds(reservation.updated_at));
+  }
+  const consumptionStatement = db.prepare(`INSERT OR IGNORE INTO reservation_sale_consumptions
+    (reservation_id,sale_id,quantity) VALUES(?,?,?)`);
+  for (const consumption of backup.reservation_consumptions || []) {
+    consumptionStatement.run(consumption.reservation_id, consumption.sale_id, consumption.quantity);
+  }
+  // Los respaldos anteriores solo guardaban el último sale_id y el total
+  // agregado. El detalle por venta es autoritativo; si queda un residuo y
+  // sale_id identifica su venta, lo convertimos en una fila legacy sin
+  // duplicar las cantidades detalladas de otras ventas.
+  const consumptionTotalStatement = db.prepare(
+    'SELECT COALESCE(SUM(quantity),0) AS total FROM reservation_sale_consumptions WHERE reservation_id=?'
+  );
+  const legacyConsumptionStatement = db.prepare(`INSERT INTO reservation_sale_consumptions
+    (reservation_id,sale_id,quantity) VALUES(?,?,?)
+    ON CONFLICT(reservation_id,sale_id) DO UPDATE SET
+      quantity=reservation_sale_consumptions.quantity+excluded.quantity`);
+  for (const reservation of backup.reservations || []) {
+    const consumed = reservation.consumed_quantity ?? 0;
+    const detailedTotal = consumptionTotalStatement.get(reservation.id).total;
+    const legacyQuantity = consumed - detailedTotal;
+    if (!Number.isSafeInteger(consumed) || !Number.isSafeInteger(detailedTotal) ||
+        !Number.isSafeInteger(legacyQuantity) || legacyQuantity < 0) {
+      throw new Error(`Consumo de reserva inconsistente en ${reservation.id}`);
+    }
+    if (legacyQuantity > 0 && reservation.sale_id) {
+      legacyConsumptionStatement.run(reservation.id, reservation.sale_id, legacyQuantity);
+    }
+    // Sin sale_id no existe una atribución legacy segura; no inventamos una
+    // fila ni duplicamos el total cuando el detalle ya lo explica por completo.
+  }
+
+  const transferStatement = db.prepare(`INSERT INTO stock_transfers
+    (id,product_id,from_branch_id,to_branch_id,quantity,status,created_at,completed_at)
+    VALUES(?,?,?,?,?,?,?,?)`);
+  for (const transfer of backup.transfers || []) {
+    transferStatement.run(transfer.id, transfer.product_id,
+      requireBranch(transfer.from_branch_id, `transferencia ${transfer.id}`),
+      requireBranch(transfer.to_branch_id, `transferencia ${transfer.id}`), transfer.quantity,
+      transfer.status, milliseconds(transfer.created_at), nullableDate(transfer.completed_at));
+  }
+
+  const eventStatement = db.prepare(`INSERT OR IGNORE INTO audit_events
+    (id,actor_id,action,entity_type,entity_id,created_at) VALUES(?,?,?,?,?,?)`);
+  for (const event of backup.audit_events || []) {
+    eventStatement.run(event.id, event.actor_id, event.action, event.entity_type,
+      event.entity_id, milliseconds(event.created_at));
+  }
+  const receiptStatement = db.prepare(`INSERT OR IGNORE INTO operation_receipts
+    (operation_key,request_body,response_body,created_at) VALUES(?,?,?,?)`);
+  for (const receipt of backup.operation_receipts || []) {
+    receiptStatement.run(receipt.operation_key, receipt.request_body ?? null,
+      receipt.response_body ?? null, milliseconds(receipt.created_at));
   }
 
   db.prepare(`INSERT OR REPLACE INTO settings(id,currency,locale,time_zone,utc_offset_minutes)
@@ -248,8 +391,11 @@ function count(db, table) {
 }
 
 export async function createSqliteSeed({ backup, output, secondaryCount = DEFAULT_SECONDARY_COUNT, passwordHash = DEMO_ARGON2_HASH, replace = false }) {
-  if (!backup || backup.format_version !== 1 || !Array.isArray(backup.sales)) {
-    throw new Error('Se necesita un Backup VXP versión 1 válido');
+  if (!backup || ![1, 2].includes(backup.format_version) || !Array.isArray(backup.products) || !Array.isArray(backup.sales)) {
+    throw new Error('Se necesita un Backup VXP versión 1 o 2 válido');
+  }
+  if (!backup.settings || !Array.isArray(backup.customers || [])) {
+    throw new Error('El respaldo no contiene clientes o configuración válidos');
   }
   if (!Number.isSafeInteger(secondaryCount) || secondaryCount < 0 || secondaryCount > 50) {
     throw new Error('secondaryCount debe estar entre 0 y 50');
@@ -275,7 +421,7 @@ export async function createSqliteSeed({ backup, output, secondaryCount = DEFAUL
     db.exec('BEGIN IMMEDIATE');
     try {
       const users = insertUsers(db, backup, secondaryCount, passwordHash);
-      importBackup(db, backup);
+      importBackup(db, backup, users);
       db.exec('COMMIT');
       const foreignKeys = db.prepare('PRAGMA foreign_key_check').all();
       if (foreignKeys.length) throw new Error(`Foreign keys SQLite no válidas: ${JSON.stringify(foreignKeys)}`);
@@ -283,15 +429,16 @@ export async function createSqliteSeed({ backup, output, secondaryCount = DEFAUL
       if (integrity !== 'ok') throw new Error(`Integridad SQLite no válida: ${integrity}`);
       const totals = {
         users: count(db, 'users'),
+        branches: count(db, 'branches'),
         products: count(db, 'products'),
         sales: count(db, 'sales'),
         saleItems: count(db, 'sale_items'),
         customers: count(db, 'customers'),
-        suppliers: count(db, 'suppliers'),
-        purchaseOrders: count(db, 'purchase_orders')
+        reservations: count(db, 'stock_reservations'),
+        transfers: count(db, 'stock_transfers')
       };
       if (totals.users !== users.length || totals.products !== backup.products.length ||
-          totals.sales !== backup.sales.length || totals.purchaseOrders !== backup.purchase_orders.length) {
+          totals.sales !== backup.sales.length || totals.customers !== (backup.customers || []).length) {
         throw new Error('La verificación SQLite no coincide con el respaldo');
       }
       const saleTimes = backup.sales.map((detail) => milliseconds(detail.sale.created_at));

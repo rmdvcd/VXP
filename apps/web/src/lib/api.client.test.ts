@@ -28,7 +28,7 @@ import {
   updateProduct
 } from './api';
 import { restoreSession } from './session';
-import { offlineMetadata } from './offline';
+import { enqueueOperation, offlineMetadata, pendingOperations, resolveProductId, setActiveBranch } from './offline';
 import type { AuthResponse, ProductInput } from './types';
 
 const session: AuthResponse = {
@@ -310,6 +310,35 @@ describe('API client', () => {
     await expect(first).resolves.toMatchObject({ synced: 1, remaining: 0 });
     await second;
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sincroniza dos sucursales sin compartir colas, cabeceras ni remapeos', async () => {
+    saveSession(session);
+    setActiveBranch('main');
+    enqueueOperation('POST', '/api/products', { ...productInput, sku: 'MAIN' }, 'main-operation');
+    setActiveBranch('branch-b');
+    enqueueOperation('POST', '/api/products', { ...productInput, sku: 'OTHER' }, 'other-operation');
+    setActiveBranch('main');
+
+    const resolvers = new Map<string, (response: Response) => void>();
+    fetchMock.mockImplementation((_url, options) => new Promise<Response>((resolve) => {
+      const branch = new Headers(options?.headers).get('X-Branch-Id') || 'missing';
+      resolvers.set(branch, resolve);
+    }));
+    const mainSync = syncPendingOperations();
+    setActiveBranch('branch-b');
+    const otherSync = syncPendingOperations();
+    expect([...resolvers.keys()].sort()).toEqual(['branch-b', 'main']);
+
+    resolvers.get('main')?.(jsonResponse({ ...product, id: 'server-main', branch_id: 'main' }, 201));
+    await mainSync;
+    resolvers.get('branch-b')?.(jsonResponse({ ...product, id: 'server-other', branch_id: 'branch-b' }, 201));
+    await otherSync;
+
+    expect(resolveProductId('main-operation', 'main')).toBe('server-main');
+    expect(resolveProductId('other-operation', 'branch-b')).toBe('server-other');
+    expect(pendingOperations('main')).toEqual([]);
+    expect(pendingOperations('branch-b')).toEqual([]);
   });
 
   it('requests an authoritative full snapshot with all_now', async () => {

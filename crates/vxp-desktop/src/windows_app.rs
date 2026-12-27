@@ -302,6 +302,7 @@ async fn proxy_request(
         header::CONTENT_TYPE,
         header::ACCEPT,
         header::HeaderName::from_static("idempotency-key"),
+        header::HeaderName::from_static("x-branch-id"),
     ] {
         if let Some(value) = headers.get(&name) {
             if let Ok(value) = value.to_str() {
