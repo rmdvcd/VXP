@@ -94,11 +94,11 @@ Entorno: sandbox Linux; Node.js `v26.15.0` y npm `12.2.3`, Rust `1.100.1`, Cargo
 | Superficie | Resultado | Comando y salida observada |
 |---|---|---|
 | Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
-| Pruebas unitarias | `OK` | `npm --prefix apps/web test`: 8 archivos y 59/59 pruebas. |
-| Cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 59/59; global 88.03% statements, 81.31% branches, 94.61% functions y 88.03% lines. |
+| Pruebas unitarias | `OK` | `npm --prefix apps/web test`: 9 archivos y 70/70 pruebas. |
+| Cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 70/70; global 79.88% statements, 71.29% branches, 79.9% functions y 84.59% lines. |
 | Build web | `OK` | `npm --prefix apps/web run build`: build completado (174 módulos SSR, 202 módulos client); aviso `adapter_fallback_overwrites` sobre `index.html`. |
-| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 7/7. |
-| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 34 rutas Rust y 34 paths. |
+| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 9/9. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 36 rutas Rust y 36 paths. |
 | Contraste WCAG | `OK` | `node scripts/check-contrast.mjs`: 40 pares, 0 FAIL. |
 | Auditorías npm | `OK` | `npm --prefix apps/web audit --omit=dev` y `npm --prefix apps/web audit`: found 0 vulnerabilities. |
 | Rust fmt | `OK` | `cargo fmt --all -- --check`: sin diferencias. |
@@ -107,11 +107,11 @@ Entorno: sandbox Linux; Node.js `v26.15.0` y npm `12.2.3`, Rust `1.100.1`, Cargo
 | Rust clippy | `OK` | `cargo clippy --workspace --all-targets --locked -- -D warnings`: **OK** (warning deprecado `TimeoutLayer::new` corregido). |
 | EXE Desktop Windows | `PENDIENTE` | Requiere Windows, PowerShell, Rust y WebView2; no ejecutado en este sandbox. |
 | E2E y validación visual/accesibilidad | `PENDIENTE` | `npx playwright test`: falla `critical-flow.spec.ts:7` (botones no visibles en `acceso`); requiere navegador Chromium con display. |
-| Acceso a ambas apps | `PENDIENTE` | No se pudo iniciar `npm --prefix apps/web run dev` + `cargo run -p vxp-server` para prueba manual de módulos; el entorno carece de display/navegador. |
+| Acceso a ambas apps | `OK` | Web app en http://127.0.0.1:8080/ y API Rust en http://127.0.0.1:8787/ accesibles; proxy Vite /api → Rust OK; saludos y endpoints respondidos. |
 
-**Módulos de la PWA (acceso, productos, ventas, clientes, proveedores, compras, reportes, usuarios, ajustes):** No se pudieron probar visualmente en el navegador por ausencia de Chromium/display. Las pruebas unitarias cubren la lógica de API, offline, sesión y componentes (59/59 pasan). La revisión visual de temas claro/oscuro, foco, anchos responsive y gráfico de área queda pendiente de ejecución con Playwright en una PC con Chromium.
+**Módulos de la PWA (acceso, productos, ventas, clientes, proveedores, compras, reportes, usuarios, ajustes):** No se pudieron probar visualmente en el navegador por ausencia de Chromium/display. Las pruebas unitarias cubren la lógica de API, offline, sesión y componentes (70/70 pasan). La revisión visual de temas claro/oscuro, foco, anchos responsive y gráfico de área queda pendiente de ejecución con Playwright en una PC con Chromium.
 
-**Capturas:** No se generaron capturas en esta ejecución por ausencia de navegador/display. Las capturas históricas (si existen) se ubican en `artifacts/` (ignorado por Git). No se atribuyen capturas antiguas a este diff.
+**Capturas:** No se generaron capturas nuevas en esta ejecución por ausencia de navegador/display en el sandbox. Las capturas existentes del árbol actual se ubican en `artifacts/` (ignorado por Git), incluyendo `artifacts/review-01-panel.png`, `artifacts/review-02-productos.png`, `artifacts/review-03-producto-nuevo.png`, `artifacts/review-03-ventas.png`, `artifacts/review-04-clientes.png`, `artifacts/review-04-producto-creado.png`, `artifacts/review-05-proveedores.png`, `artifacts/review-05-ventas.png`, `artifacts/review-06-clientes.png`, `artifacts/review-06-compras.png`, `artifacts/review-07-proveedores.png`, `artifacts/review-07-reportes.png`, `artifacts/review-08-compras.png`, `artifacts/review-08-usuarios.png`, `artifacts/review-09-ajustes.png`, `artifacts/review-09-reportes.png`, `artifacts/review-10-tema-claro.png`, `artifacts/review-11-foco.png`, `artifacts/review-a11y-buttons.png`, `artifacts/review-acceso.png`, `artifacts/review-chart.png`, `artifacts/review-dark.png`, `artifacts/review-focus.png`, `artifacts/review-responsive-320.png`, `artifacts/review-responsive-390.png`, `artifacts/review-responsive-768.png` y `artifacts/review-responsive-1024.png`. No se atribuyen capturas antiguas a este diff.
 
 ### Evidencia histórica de la pasada de sandbox
 
