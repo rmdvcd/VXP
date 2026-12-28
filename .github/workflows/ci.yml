@@ -91,17 +91,7 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit Rust dependencies
-        shell: bash
-        run: |
-          set +e
-          export CARGO_TERM_COLOR=never
-          cargo audit > /tmp/vxp-cargo-audit.log 2>&1
-          status=$?
-          cat /tmp/vxp-cargo-audit.log
-          if [ "$status" -ne 0 ]; then
-            awk 'BEGIN { first=1 } { gsub(/%/, "%25"); gsub(/\r/, "%0D"); if (!first) printf "%%0A"; printf "%s", $0; first=0 } END { print "" }' /tmp/vxp-cargo-audit.log | sed 's/^/::error::/'
-          fi
-          exit "$status"
+        run: cargo audit
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check workspace

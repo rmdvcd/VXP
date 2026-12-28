@@ -6,11 +6,18 @@
 
 > No ejecutes commits, push, merges o cierres de PR salvo solicitud expresa del usuario.
 
-## Actualización de esta pasada — 2026-12-18
+## Estado de la rama actual
 
-> Registro del trabajo offline por sucursal y de reservas/restauración en la rama
+> Rama: `arena/9933103d-vxp`; commit base de esta edición: `e3621187399718cfa56683eb5501447f5cf01383` (merge del PR #34).
+> Esta edición corrige documentación y retira sondas temporales de CI. No ejecutó pruebas
+> ni añade resultados `OK` para Rust, migraciones, backup/restore, Desktop o E2E.
+> Las evidencias siguientes pertenecen a pasadas históricas y no validan este commit.
+
+## Historial de la pasada anterior — 2026-12-18
+
+> Registro histórico del trabajo offline por sucursal y de reservas/restauración en la rama
 > `arena/cb0f835a-vxp`, con base `bc4b5b824068801183a473130b54fbac897069fb`.
-> Este bloque no sustituye las evidencias históricas ni certifica las superficies no ejecutadas.
+> Este bloque no describe la rama actual ni certifica las superficies no ejecutadas.
 
 La pasada ajustó la caché, la cola y los refrescos para capturar la sucursal de cada
 operación; `syncInFlight` y los IDs de respuesta se aíslan por sucursal. También
@@ -19,9 +26,8 @@ legacy mixtas y el residuo legacy. La regla de transferencias pendientes se cons
 sin cambios. Se añadió regresión para dos sincronizaciones paralelas (`main` y
 `branch-b`) sin compartir colas, cabeceras `X-Branch-Id` ni remapeos de IDs.
 
-Entorno de esta pasada: sandbox Linux, Node.js y npm del repositorio; no se ejecutó
-Cargo/Rust. Resultados observados en el árbol de trabajo previo al commit de esta
-actualización:
+Entorno de aquella pasada: sandbox Linux, Node.js y npm del repositorio; no se ejecutó
+Cargo/Rust. Resultados observados en el árbol de trabajo de aquella pasada:
 
 | Superficie | Resultado | Comando y salida observada |
 |---|---|---|
@@ -34,7 +40,7 @@ actualización:
 | API demo HTTP | `OK` (solo demo Node) | Smoke contra `scripts/dev-api.mjs` en `0.0.0.0:8787`: restore mixto con residuo y detalle, cancelaciones y transferencia entre sucursales; `ok:true`, final `onHand=20`, `reserved=7`, `consumed=0`, transferencia origen/destino `8/2`. No valida Rust. |
 | Integridad del diff | `OK` | `git diff --check`: sin errores. |
 
-**Pendientes explícitos:** Cargo/rustc/rustfmt/clippy y las pruebas Rust del workspace;
+**Pendientes de aquella pasada:** Cargo/rustc/rustfmt/clippy y las pruebas Rust del workspace;
 migraciones reales y backup/restore Rust; E2E/Playwright y revisión visual/accesibilidad;
 Desktop/EXE Windows y sus secundarias. Estas validaciones no se dan por superadas por las
 pruebas web, Node, la API demo ni por evidencia histórica de otra PC.
@@ -81,11 +87,11 @@ La auditoría de dependencias debe repetirse ante cada cambio de dependencias y 
 
 > Las categorías siguientes son independientes: árbol actual, pasada anterior de este sandbox y evidencia histórica de PC.
 
-### Estado del árbol actual
+### Evidencia heredada de `main` — no estado actual
 
-> Esta subsección fue incorporada desde `main` y conserva su evidencia histórica;
-> no describe por sí sola el árbol resultante de `arena/cb0f835a-vxp`. La evidencia
-> propia de esta pasada está en el bloque superior.
+> Esta subsección fue incorporada desde `main` y conserva evidencia histórica;
+> no describe el árbol actual de `arena/9933103d-vxp` ni el merge `e362118`.
+> Las filas siguientes no deben leerse como validación del commit actual.
 
 Base de partida: `68dd5f55c2c98b732d619b05812033769dfc9fac`; evidencia de `2026-12-18`, registrada antes del commit de publicación.
 
@@ -137,7 +143,7 @@ Base de la pasada: `b161f389852f0d4a0aac911febb70a1278af9e53`. Entorno: Node.js 
 | EXE Desktop Windows | `PENDIENTE en este sandbox` | Requiere Windows, PowerShell, Rust y WebView2; la evidencia `OK` de PC se conserva en la subsección siguiente. |
 | E2E y validación visual/accesibilidad | `OK` (evidencia histórica) | `npx playwright test` en `apps/web` con Chromium 1260; 1 test passed (critical product and sale flow). Capturas nuevas en `artifacts/` generadas al ejecutar el test. Este registro no valida el árbol actual. |
 
-En la pasada anterior, Rust y Desktop quedaron `PENDIENTE`; el resultado E2E histórico se conserva por separado y no sustituye la validación actual, véase **Estado del árbol actual**.
+En la pasada anterior, Rust y Desktop quedaron `PENDIENTE`; el resultado E2E histórico se conserva por separado y no sustituye la validación actual, véase **Evidencia heredada de `main` — no estado actual**.
 
 ### Evidencia de PC heredada de main (2026-12-25)
 
@@ -320,12 +326,13 @@ Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas cl
 
 ### 9. CI
 
-`.github/workflows/ci.yml` tiene dos jobs:
+`.github/workflows/ci.yml` tiene tres jobs:
 
-- **web:** instalación, Svelte/TypeScript, Vitest/cobertura, build, contrato OpenAPI y Playwright.
-- **rust:** rustfmt, check, tests, Clippy y contrato OpenAPI.
+- **web:** auditorías npm, instalación, Svelte/TypeScript, Vitest/cobertura, contraste, build, contrato OpenAPI y Playwright.
+- **rust:** `cargo audit`, rustfmt, check, tests, Clippy y contrato OpenAPI.
+- **workflow-linters:** instala y ejecuta `actionlint` y `zizmor` con versiones y checksums fijados.
 
-`.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias. `actionlint` y `zizmor` no forman parte de los jobs actuales; su incorporación queda como tarea aparte.
+`.github/workflows/desktop.yml` añade la compilación y ejecución real en Windows del EXE portable y de las dos instancias. Estos jobs no sustituyen la ejecución local requerida para validar una PC concreta.
 
 Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual. Los runs de CI no sustituyen la ejecución local requerida para validar una PC concreta.
 
@@ -347,7 +354,7 @@ No declares OK sin una nueva ejecución con salida observable.
 
 ### Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
-Quedan fuera del alcance de este sandbox la validación local del workspace Rust, el EXE Desktop Windows y sus secundarias reales, el E2E/validación visual con Chromium y `actionlint`. `zizmor 1.33.1` figura como evidencia histórica de esta sandbox y no se reejecutó localmente. Las filas `OK` de la subsección de evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de esta sandbox. La auditoría completa falló en la pasada histórica por vulnerabilidades de desarrollo; en la ejecución actual de este working tree ambas auditorías npm devuelven `found 0 vulnerabilities`, sin atribuir ese resultado a una PC. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
+Quedan fuera del alcance de esta edición la ejecución nueva del workspace Rust, del EXE Desktop Windows y sus secundarias reales, del E2E/validación visual con Chromium y de `actionlint`. `zizmor 1.33.1` figura como evidencia histórica y no se reejecutó localmente. Las filas `OK` de la evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de este árbol. La auditoría completa falló en una pasada histórica por vulnerabilidades de desarrollo; las auditorías npm deben repetirse para el commit actual y registrar su salida observable, sin atribuir a este árbol un resultado `found 0 vulnerabilities` sin ejecución. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 
