@@ -1,10 +1,13 @@
-const CACHE_NAME = 'vxp-static-v2';
+const CACHE_NAME = 'vxp-static-v3';
 const APP_SHELL = [
   '/index.html',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/icon-192.png',
-  '/icon-512.png'
+  '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

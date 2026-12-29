@@ -1,0 +1,21 @@
+[package]
+name = "vxpm-core"
+description = "Tipos base sin I/O para VXPM: dinero CUP, cantidad, reloj, errores, IDs y roles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,16 @@
+{
+  "images": [
+    {
+      "filename": "icono_sin_conexion.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "vxpm",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true,
+    "template-rendering-intent": "template"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "descripcion": "Directorio bootstrap de emisores públicos Ed25519 de VXPM (producción; sustituir por clave pública generada por el dueño según LIC-18).",
+  "emisores": [
+    {
+      "emisor_id": "mvx-prod-v1",
+      "etiqueta": "Emisor público producción v1 (LIC-18)",
+      "clave_publica_hex": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
+      "activo": true,
+      "emitido_en_ms": 1796572800000
+    }
+  ],
+  "secuencia_revocaciones": 0,
+  "licencias_revocadas": [],
+  "emisores_revocados": [],
+  "dispositivos_revocados": []
+}

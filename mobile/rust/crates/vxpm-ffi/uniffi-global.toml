@@ -1,0 +1,5 @@
+# FFI-01 — Configuración global UniFFI 0.33+ para `--config`.
+# Resuelve `vxpm_ffi` a su `uniffi.toml` local sin requerir `cargo metadata`.
+
+[crate-roots]
+vxpm_ffi = "."

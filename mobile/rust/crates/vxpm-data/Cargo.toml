@@ -1,0 +1,23 @@
+[package]
+name = "vxpm-data"
+description = "Persistencia SQLCipher AES-256, migraciones versionadas y repositorios aislados por local_id para VXPM."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vxpm-core.workspace = true
+vxpm-crypto.workspace = true
+vxpm-domain.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

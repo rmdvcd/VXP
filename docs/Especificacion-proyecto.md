@@ -1,7 +1,7 @@
 # VXP — Especificación del proyecto
 
 > Fecha de simplificación: 2026-12-18.
-> Alcance: una PWA SvelteKit con núcleo y servidor Rust, más un EXE portable de Windows que embebe la PWA; sin Android, iOS ni distribución Appetize.
+> Alcance: una PWA SvelteKit con núcleo y servidor Rust, un EXE portable de Windows que embebe la PWA y la extensión móvil VXP-M para Android/iOS en `mobile/`; sin distribución Appetize.
 
 ## 1. Producto y objetivos
 
@@ -14,6 +14,7 @@ Objetivos:
 - Ejecutar web y backend con una configuración local sencilla.
 - Conservar caché, cola offline y exportaciones cuando el servidor no está disponible.
 - Evitar actualizaciones perdidas mediante revisiones optimistas.
+- Ofrecer VXP-M como extensión móvil aislada, sin afirmar equivalencia con `vxp-core` mientras esa adaptación no exista.
 
 ## 2. Roles y permisos
 
@@ -34,9 +35,10 @@ La autenticación pertenece a una sesión de usuario. En Desktop, `primary`/`sec
 | EXE Windows | `crates/vxp-desktop`: PWA embebida, primaria con SQLite y secundaria conectada al primario; release sin consola. |
 | Núcleo | `crates/vxp-core`: modelo, validaciones y sincronización de dominio. |
 | Servidor | `crates/vxp-server`: Axum, API REST y SQLite. |
+| VXP-M | `mobile/android`, `mobile/ios` y `mobile/rust`: Android/iOS, UniFFI y recursos generados. |
 | Desarrollo | `scripts/dev-api.mjs`: API temporal en memoria, no persistencia de producción. |
 
-No se incluyen aplicaciones Android o iOS, binds UniFFI, emparejamiento QR, relay, VPS, base en la nube ni publicación en tiendas.
+VXP-M no importa Web-Desktop, Tauri, CLI ni el puente PWA/WASM de la fuente. El servicio relay no se incorporó y el transporte relay heredado está deshabilitado; solo se permiten Wi-Fi/LAN y hotspot. No se publican APK/IPA ni se incluyen VPS, base en la nube o publicación en tiendas. El FFI móvil conserva su fachada heredada hasta definir la equivalencia con `vxp-core`.
 
 ## 4. Reglas de negocio
 
@@ -64,6 +66,7 @@ La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. 
 | Nivel | Comando |
 |---|---|
 | Rust | `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| VXP-M | `cd mobile && python3 tools/regenerar_movil.py --verificar && python3 -m unittest discover -s tools -p 'test_*.py'`; Rust/Gradle/Swift pendientes de CI |
 | Contrato | `node scripts/check-api-contract.mjs` |
 | Web | `npm --prefix apps/web run check`, `test:coverage`, `build` |
 | E2E | `npm --prefix apps/web run test:e2e` con Chromium |
@@ -75,15 +78,18 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 
 - [x] La workspace Rust contiene `vxp-core`, `vxp-server` y el destino Windows `vxp-desktop`.
 - [x] La interfaz comercial es la PWA SvelteKit en `apps/web`, también embebida en el EXE.
-- [x] Se eliminó el antiguo Desktop nativo y no se reintrodujeron Android, iOS ni backend móvil.
-- [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
-- [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
+- [x] La base web y el envoltorio Windows se conservan; VXP-M se incorporó como extensión móvil separada.
+- [x] Tauri se limita al envoltorio Windows actual; VXP-M usa UniFFI aislado en `mobile/` y no Appetize.
+- [x] Las rutas de emparejamiento web se retiraron; el flujo QR heredado de VXP-M queda aislado y pendiente de validación nativa.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
 - [x] `Cargo.lock` validado con Cargo (`--locked --offline`) en el árbol de trabajo del `2026-12-28`; no se regeneró.
 - [x] `rustfmt`, `cargo check/test/clippy`: ejecutados el `2026-12-28` en Windows con Rust `1.100.1`; 49/49 pruebas y Clippy sin advertencias con `-D warnings`.
 - [x] Validación web del working tree (`check`, pruebas, cobertura, build, contrato, contraste y E2E) ejecutada el `2026-12-28`; no sustituye la validación del EXE.
 - [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: no ejecutado en la pasada del árbol actual.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
+- [ ] Equivalencia verificada entre el FFI de VXP-M y `crates/vxp-core`, con migraciones de datos y contratos documentados.
+- [ ] Compilación y pruebas Rust, Gradle/Kotlin y Swift/Xcode ejecutadas en CI o hosts nativos.
+- [ ] Migración validada de respaldos a `.vxpm`, conservando copias de seguridad y verificación de integridad.
 
 Las casillas anteriores describen la validación del árbol actual, no la evidencia histórica. `AGENTE.md` conserva resultados de PC del `2026-12-25` para Rust y EXE, pero esos resultados no marcan estas casillas como verificadas. La fila de E2E histórica citaba `review-modules.spec.ts`, archivo inexistente en `apps/web/tests`; la ejecución del `2026-12-28` solo cubrió `critical-flow.spec.ts`. El detalle de entorno, comandos y salidas está en `AGENTE.md`.
 

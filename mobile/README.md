@@ -1,0 +1,123 @@
+# VXP-M
+
+VXP-M es la extensión móvil de VXP para Android e iOS. Este directorio es un
+workspace independiente: no forma parte del workspace Rust de la raíz y no
+sustituye las aplicaciones web ni el envoltorio Windows de VXP.
+
+## Alcance
+
+Incluye:
+
+- `android/`: aplicación Kotlin/Compose, recursos, ProGuard y configuración Gradle.
+- `ios/`: aplicación SwiftUI, paquete `VXPMKit`, pruebas y especificación XcodeGen.
+- `rust/crates/vxpm-*`: los crates necesarios por la fachada UniFFI heredada.
+- `shared/`: catálogos canónicos de i18n, tokens e iconos.
+- `generated/`: recursos derivados de esos catálogos; no se editan a mano.
+
+No se importaron Web-Desktop, Tauri, CLI, el puente PWA/WASM, el servicio relay
+ni assets ajenos. Los tipos y campos relay heredados se conservan por compatibilidad, pero
+no abren conexiones ni persisten configuraciones relay: el transporte está
+deshabilitado y solo se admiten Wi-Fi/LAN y hotspot. No se publicaron APK, IPA,
+XCFramework ni archivos de firma.
+
+## Arquitectura y brecha con VXP
+
+La arquitectura importada es:
+
+```text
+Android (Kotlin) / iOS (Swift)
+                  |
+                  v
+        vxpm-ffi (UniFFI)
+                  |
+                  v
+       vxpm-core y crates heredados
+```
+
+La arquitectura objetivo solicitada por VXP es `clientes → FFI → crates/vxp-core`.
+Todavía no existe un adaptador verificado entre `vxpm-ffi` y `vxp-core`: sus
+modelos, DTO y APIs no son equivalentes. Por eso no se afirma que las apps usan
+el núcleo de VXP. La equivalencia, las migraciones de datos y la reducción de la
+fachada son trabajo pendiente; no se inventaron métodos para cerrar esa brecha.
+
+## Identidades
+
+- Nombre visible: **VXP-M**.
+- Identificadores técnicos: `VXPM`, `vxpm` y paquetes `cu.vxpm.*`.
+- Librerías: `VXPMKit`, `VXPMCore`, `VXPMError` y `AppVXPM`.
+- Respaldo: extensión `.vxpm`.
+- Icono de aplicación: la ilustración importada de teléfono e inventario se
+  conserva en las densidades, el launcher redondo y el monocromo de Android; iOS
+  usa la misma ilustración en `AppIcon-1024.png` con fondo blanco opaco para el
+  catálogo de iconos.
+
+Los prefijos estables de errores y protocolos heredados se conservaron para no
+cambiar accidentalemente contratos de compatibilidad.
+
+## Licencia y procedencia
+
+El workspace móvil declara `license = "PROPRIETARY"`. El código de origen se incorporó
+con autorización del dueño para esta migración; esa autorización no equivale a validar
+una relicenciación MIT ni autoriza una redistribución abierta adicional. La procedencia
+verificada es el commit `bdb04806689961e63b175bf76d75bcfcdd176cbe`. Consulta
+[`LICENCIA.md`](LICENCIA.md) antes de publicar o distribuir el código.
+
+## Generación de recursos
+
+Desde `mobile/`:
+
+```bash
+python3 tools/regenerar_movil.py
+python3 tools/regenerar_movil.py --verificar
+python3 -m unittest discover -s tools -p 'test_*.py' -v
+python3 tools/verificar_textos.py
+python3 tools/verificar_arquitectura.py
+```
+
+`regenerar_movil.py` genera i18n, tokens e iconos en `generated/` y sincroniza
+las copias consumidas por iOS. El modo `--verificar` no escribe archivos.
+
+## Compilación nativa
+
+Los bindings UniFFI y los XCFramework no están versionados. Se generan con Rust
+y las herramientas de cada plataforma; no se crearon binarios a mano.
+
+```bash
+cd mobile
+cargo test --workspace --locked
+bash tools/generar_bindings_ffi.sh
+```
+
+Android requiere JDK 17, Android NDK, `cargo-ndk` y OpenSSL estático para las
+ABIs configuradas. El wrapper `android/gradlew` usa Gradle 8.11.1; el script genera
+`jniLibs` y Kotlin en `android/app/src/main/java`. Después se pueden ejecutar las
+pruebas y `assembleDebug` con `./gradlew` desde `android/`. No se ejecuta release
+ni se publica un artefacto.
+
+iOS requiere macOS, Xcode 16, Swift 5.10, XcodeGen y los targets Rust de dispositivo
+y simulador. `construir_xcframework_ios.sh` genera `VXPMFFI.xcframework`; se copian
+sus bindings a `ios/Generated/` antes de `xcodegen generate --spec ios/project.yml`.
+Las pruebas Swift y XCTest deben ejecutarse en un host con toolchain Apple.
+
+## Nota de migración `.vxpm`
+
+La extensión `.vxpm` es un **cambio incompatible** con los respaldos anteriores.
+No se implementó un conversor automático ni se validó una migración de archivos.
+Antes de actualizar, conserva una copia del respaldo original. Después, exporta o
+importa mediante el flujo cifrado de VXP-M y comprueba la integridad; cambiar
+solamente el sufijo del archivo no es una migración segura. Esta operación queda
+pendiente de validación en dispositivo.
+
+## Evidencia y pendientes
+
+Verificado aquí: generación y sincronización de recursos, seis tests de Python,
+verificador estático, grep de identificadores antiguos, lectura de JSON/TOML/YAML
+y comprobación estructural del grafo y del wrapper Gradle.
+
+Pendiente en CI o en hosts nativos: la resolución y compilación de Cargo con
+`--locked`, bindings UniFFI, Gradle, Kotlin, Swift, XCFramework, XCTest y pruebas
+en dispositivo. No se ejecutaron Rust, Gradle ni Swift en este sandbox porque no
+tienen toolchain instaladas. El lock conserva dependencias opcionales de otras
+plataformas que Cargo registra, pero no importa ni habilita una aplicación PWA.
+La sincronización heredada también requiere revisar permisos de red y su política;
+no se habilitó un servicio relay.

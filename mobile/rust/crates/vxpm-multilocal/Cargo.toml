@@ -1,0 +1,21 @@
+# RUST-08, ARQ-14, LOC-01..08, TST-14
+[package]
+name = "vxpm-multilocal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Gestión multi-local, LocalActivo, permisos por rol y vista consolidada de VXPM."
+
+[dependencies]
+vxpm-core = { workspace = true }
+vxpm-data = { workspace = true }
+vxpm-domain = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+vxpm-crypto = { workspace = true }
+
+[lints]
+workspace = true

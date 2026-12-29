@@ -1,6 +1,6 @@
 # AGENTE.md — ejecución, depuración y evidencia
 
-> Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, más un EXE portable de Windows en `crates/vxp-desktop` que embebe esa PWA. No se reintroducen Android, iOS, adaptadores UniFFI, emparejamiento de dispositivos ni workflows Appetize.
+> Alcance vigente: **una PWA SvelteKit con núcleo y servidor Rust**, un EXE portable de Windows en `crates/vxp-desktop` y la extensión móvil **VXP-M** en `mobile/` para Android/iOS con FFI UniFFI heredado. La equivalencia con `crates/vxp-core` y las compilaciones nativas siguen pendientes; no se importaron Web-Desktop, Tauri, el puente PWA/WASM ni el servicio relay de la fuente; el transporte relay heredado está deshabilitado.
 
 > No reintroduzcas Docker, Compose, contenedores ni WSL2 como alternativa para el proyecto o las pruebas.
 
@@ -79,14 +79,14 @@ web (**OK**). La evidencia de `main` sobre Rust no se atribuye a este árbol.
 ## 1. Reglas de trabajo
 
 1. Trabaja desde la raíz del repositorio y en la rama activa; no cambies de rama.
-2. Conserva `apps/web`, `crates/vxp-core` y `crates/vxp-server`. El único envoltorio nativo permitido es `crates/vxp-desktop` para Windows; no reintroduzcas Android, iOS ni el backend móvil anterior.
+2. Conserva `apps/web`, `crates/vxp-core`, `crates/vxp-server` y la extensión `mobile/`. El envoltorio Windows existente es `crates/vxp-desktop`; VXP-M es un workspace móvil independiente y no debe sustituir ni simular su integración con `vxp-core`.
 3. Mantén las reglas de productos, stock, ventas, revisiones, reportes y exportaciones. No añadas módulos IPV no solicitados.
 4. La PWA conserva caché y cola offline. El servidor Rust/SQLite es autoritativo al recuperar la conexión.
 5. Los roles `admin`, `manager`, `operator` y `reader` definen permisos comerciales. La autenticación usa una sesión de usuario bearer.
 6. No uses relay, VPS, nube o datos móviles para la sincronización local. Usa una LAN de confianza o TLS.
 7. No guardes contraseñas, tokens, bases SQLite, datos personales o secretos en logs y capturas.
 8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, commit, superficie y entorno, comando, versión y salida real.
-9. La demo JavaScript, el servidor Rust/SQLite y el EXE Windows son superficies distintas. No transfieras un resultado de una a otra.
+9. La demo JavaScript, el servidor Rust/SQLite, el EXE Windows y VXP-M son superficies distintas. No transfieras un resultado de una a otra; Rust, Gradle y Swift de VXP-M se verifican por separado en CI o hosts nativos.
 
 ## 2. Skills aplicadas al proyecto
 

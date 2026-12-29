@@ -1,0 +1,193 @@
+name: Movil VXP-M
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  estaticos:
+    name: Recursos, renombrado y verificador estático
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Regenerar y verificar recursos móviles
+        working-directory: mobile
+        run: |
+          python3 tools/regenerar_movil.py
+          python3 tools/regenerar_movil.py --verificar
+          python3 -m unittest discover -s tools -p 'test_*.py' -v
+          python3 tools/verificar_textos.py
+          python3 tools/verificar_arquitectura.py
+      - name: Comprobar que la generación no produce deriva
+        run: git diff --exit-code -- mobile
+
+  rust:
+    name: Rust, pruebas y bindings UniFFI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # v2
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Comprobar Rust
+        working-directory: mobile
+        run: cargo check --workspace --locked
+      - name: Ejecutar pruebas Rust
+        working-directory: mobile
+        run: cargo test --workspace --locked
+      - name: Generar bindings UniFFI
+        working-directory: mobile
+        run: |
+          bash tools/generar_bindings_ffi.sh
+          test -s target/ffi-bindings/swift/VXPM.swift
+          test -s target/ffi-bindings/swift/VXPMFFI.h
+          test -n "$(find target/ffi-bindings/kotlin -name '*.kt' -print -quit)"
+      - name: Revisar nombres en bindings generados
+        run: |
+          if grep -RInE 'mipventax|MIPVentaX|MIPVENTAX|Shalev' mobile/target/ffi-bindings; then
+            exit 1
+          fi
+      - name: Verificar contrato de cierre UniFFI
+        run: |
+          grep -Rqs 'fun `cerrar`()' mobile/target/ffi-bindings/kotlin
+          grep -Rqs 'override fun close()' mobile/target/ffi-bindings/kotlin
+          grep -qs 'func close()' mobile/target/ffi-bindings/swift/VXPM.swift
+
+  android:
+    name: Android, NDK, Gradle y Kotlin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@7a6d8a8234af8eb26422e24e3006232cccaa061b # v4.6.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: yes
+      - name: Instalar plataforma, build tools y NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          NDK_ROOT=$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -n "$NDK_ROOT"
+          echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # v2
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-vxpm
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+        with:
+          tool: cargo-ndk
+      - name: Compilar OpenSSL estático para las ABIs Android
+        run: bash mobile/tools/compilar_openssl_android.sh /tmp/vxpm-android-openssl
+      - name: Generar librerías NDK y bindings Kotlin
+        working-directory: mobile
+        env:
+          ANDROID_OPENSSL_ROOT: /tmp/vxpm-android-openssl
+        run: bash tools/construir_android_jnilibs.sh android/app/src/main/jniLibs android/app/src/main/java debug
+      - name: Comprobar salidas Android
+        run: |
+          test -s mobile/android/app/src/main/java/cu/vxpm/core/vxpm_ffi.kt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "mobile/android/app/src/main/jniLibs/$abi/libvxpm_ffi.so"
+            if readelf -d "mobile/android/app/src/main/jniLibs/$abi/libvxpm_ffi.so" | grep -q 'libcrypto\.so'; then
+              echo "Dependencia dinámica de OpenSSL en $abi" >&2
+              exit 1
+            fi
+          done
+      - name: Verificar wrapper Gradle
+        working-directory: mobile/android
+        run: |
+          test -x gradlew
+          test -s gradlew.bat
+          test -s gradle/wrapper/gradle-wrapper.jar
+          grep -F 'gradle-8.11.1-bin.zip' gradle/wrapper/gradle-wrapper.properties
+      - name: Analysar Kotlin
+        working-directory: mobile/android
+        run: ./gradlew ktlintCheck --continue --no-daemon
+      - name: Ejecutar pruebas Android
+        working-directory: mobile/android
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Compilar Android debug
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+  ios:
+    name: Swift, XCFramework y Xcode
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # v2
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-vxpm
+      - name: Ejecutar pruebas Rust en macOS
+        working-directory: mobile
+        run: cargo test --workspace --locked
+      - name: Generar bindings Swift
+        working-directory: mobile
+        run: |
+          bash tools/generar_bindings_ffi.sh
+          test -s target/ffi-bindings/swift/VXPM.swift
+          test -s target/ffi-bindings/swift/VXPMFFI.h
+      - name: Construir XCFramework
+        working-directory: mobile
+        run: bash tools/construir_xcframework_ios.sh debug target/ios-xcframework
+      - name: Preparar proyecto Xcode
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          rm -rf mobile/ios/Generated mobile/ios/VXPM.xcodeproj
+          mkdir -p mobile/ios/Generated/swift
+          cp -R mobile/target/ios-xcframework/VXPMFFI.xcframework mobile/ios/Generated/
+          cp mobile/target/ios-xcframework/swift/VXPM.swift mobile/ios/Generated/swift/
+          xcodegen generate --spec mobile/ios/project.yml --project mobile/ios
+          plutil -lint mobile/ios/App/Info.plist
+          plutil -lint mobile/ios/App/PrivacyInfo.xcprivacy
+          plutil -lint mobile/generated/ios/es-CU.lproj/Localizable.strings
+      - name: Ejecutar pruebas Swift del paquete
+        run: swift test --package-path mobile/ios
+      - name: Compilar aplicación iOS para simulador
+        run: |
+          xcodebuild build \
+            -project mobile/ios/VXPM.xcodeproj \
+            -scheme VXPM \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath /tmp/vxpm-ios-build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
