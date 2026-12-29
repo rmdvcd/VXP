@@ -16,7 +16,7 @@ Servidor Axum (crates/vxp-server) + SQLite
 Núcleo de dominio (crates/vxp-core)
 ```
 
-No se reintroducen Android, iOS, bindings UniFFI, emparejamiento de dispositivos ni servicio Appetize. `crates/vxp-desktop` es un envoltorio Windows de la PWA actual, no el antiguo panel nativo: genera un único `.exe` portable y no abre consola en las compilaciones de release. La web responsive también puede abrirse en cualquier navegador compatible.
+La extensión **VXP-M** se encuentra en `mobile/` e incluye Android, iOS y la fachada UniFFI heredada; consulta [su guía](mobile/README.md). No se importaron Web-Desktop, Tauri, el puente PWA/WASM ni el servicio relay de la fuente móvil; el transporte relay heredado está deshabilitado. `crates/vxp-desktop` sigue siendo el envoltorio Windows existente de la PWA actual, no el antiguo panel nativo: genera un único `.exe` portable y no abre consola en las compilaciones de release. La web responsive también puede abrirse en cualquier navegador compatible. La equivalencia del FFI móvil con `crates/vxp-core` todavía no está implementada y se documenta como brecha.
 
 Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
 

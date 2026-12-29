@@ -2,21 +2,32 @@
 
 ## Icono maestro
 
-- Fuente vectorial: [`vxp-icon.svg`](./vxp-icon.svg).
-- Vista previa PNG: [`vxp-icon.png`](./vxp-icon.png) (512 × 512 px).
-- Concepto: un **nodo hexagonal central conectado a tres nodos externos**, con trazos angulares tipo circuito. Representa los componentes locales de VXP y su sincronización. No incluye letras ni tipografía externa.
+- Fuente importada: la ilustración de teléfono e inventario de MIPVentaX, en
+  `android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png` del commit
+  `bdb04806689961e63b175bf76d75bcfcdd176cbe`.
+- PNG maestro: [`vxp-icon.png`](./vxp-icon.png) (512 × 512 px), derivado de esa
+  imagen sin cambiar su geometría.
+- [`vxp-icon.svg`](./vxp-icon.svg) es un contenedor SVG autocontenido que incrusta
+  los píxeles originales. No es una vectorización: se conserva la ilustración
+  rasterizada y el favicon no depende de archivos externos.
 
-## Paleta
+La ilustración representa un teléfono junto a cajas de inventario. La paleta de
+la interfaz no se modifica con este cambio de icono.
 
-| Color | Valor | Uso |
+## Derivados por superficie
+
+| Superficie | Recursos | Tratamiento |
 |---|---|---|
-| Azul petróleo | `#0D5078` | Fondo principal. |
-| Azul profundo | `#093E60` | Plano diagonal y relleno del nodo central. |
-| Blanco | `#FFFFFF` | Contorno hexagonal, diamante central y centros de los nodos. |
-| Cian | `#71B7E6` | Conexiones, hexágono interior y nodos externos. |
+| Web y PWA | `apps/web/static/favicon.svg`, `icon-192.png`, `icon-512.png` | Misma ilustración; la transparencia original se conserva. |
+| PWA maskable | `apps/web/static/icon-maskable-192.png`, `icon-maskable-512.png` | Fondo blanco opaco y arte reducido al 80 % para la zona segura. |
+| Apple Web | `apps/web/static/apple-touch-icon.png` (180 × 180) | Fondo blanco opaco. |
+| Desktop | `crates/vxp-desktop/icons/icon.png` (512 × 512) e `icon.ico` | ICO con 16, 24, 32, 48, 64 y 256 px. |
+| VXP-M Android | `mobile/android/app/src/main/res/mipmap-*` | Conserva las densidades, el launcher redondo y el monocromo del set importado. |
+| VXP-M iOS | `mobile/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` | Misma ilustración, 1024 × 1024 y fondo blanco opaco. |
 
 ## Regla de reutilización
 
-Usar el mismo SVG como fuente para la marca y el favicon web. No cambiar la geometría ni añadir letras, gradientes, sombras o elementos decorativos al icono. Generar los tamaños y máscaras de la PWA a partir de este archivo sin alterar el diseño maestro.
-
-El favicon y la marca visible de la web usan esta versión.
+No cambiar la geometría ni añadir letras, gradientes, sombras o elementos
+decorativos al icono. Generar cada tamaño o máscara desde la fuente importada,
+sin reutilizar el antiguo símbolo hexagonal de red. El favicon y la marca visible
+de la web usan esta versión.

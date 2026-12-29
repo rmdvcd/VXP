@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "descripcion": "Directorio bootstrap de emisores públicos Ed25519 de VXPM (solo claves públicas; sustituir por clave de producción del dueño antes de release).",
+  "emisores": [
+    {
+      "emisor_id": "mvx-bootstrap-v1",
+      "etiqueta": "Emisor público bootstrap v1 (pendiente de rotación de release)",
+      "clave_publica_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "activo": true,
+      "emitido_en_ms": 1796572800000
+    }
+  ],
+  "secuencia_revocaciones": 0,
+  "licencias_revocadas": [],
+  "emisores_revocados": [],
+  "dispositivos_revocados": []
+}

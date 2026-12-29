@@ -1,0 +1,109 @@
+# FAS-09, FFI-07, DIS-03 — Especificación XcodeGen para generar `ios/VXPM.xcodeproj`.
+# Uso: `bash tools/construir_xcframework_ios.sh debug ios/Generated && xcodegen generate --spec ios/project.yml`
+name: VXP-M
+options:
+  bundleIdPrefix: cu.vxpm
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: es-CU
+  knownRegions:
+    - es-CU
+    - Base
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  VXPMKit:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "100"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    SUPPORTS_MACCATALYST: "NO"
+    INFOPLIST_KEY_CFBundleDisplayName: VXP-M
+    CLANG_ENABLE_MODULES: "YES"
+
+targets:
+  VXPM:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+      - path: Generated/swift/VXPM.swift
+    settings:
+      base:
+        INFOPLIST_FILE: App/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: cu.vxpm.ios
+        PRODUCT_NAME: VXPM
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+    dependencies:
+      - package: VXPMKit
+        product: VXPMKit
+      - framework: Generated/VXPMFFI.xcframework
+        embed: false
+        codeSign: false
+
+  VXPMTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Tests/VXPMKitTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cu.vxpm.ios.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/VXPM.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/VXPM"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: VXPM
+      - package: VXPMKit
+        product: VXPMKit
+
+  VXPMUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Tests/VXPMiOSUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cu.vxpm.ios.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: VXPM
+    dependencies:
+      - target: VXPM
+
+schemes:
+  VXPM:
+    build:
+      targets:
+        VXPM: all
+        VXPMTests: [test]
+        VXPMUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - VXPMTests
+        - VXPMUITests
+    archive:
+      config: Release

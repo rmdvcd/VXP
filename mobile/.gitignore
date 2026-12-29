@@ -1,0 +1,48 @@
+# Artefactos de compilación Rust
+/target/
+**/target/
+**/*.rs.bk
+*.profraw
+*.profdata
+lcov.info
+
+# Android: Gradle, librerías NDK y bindings UniFFI generados
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/java/cu/vxpm/core/
+*.jks
+*.keystore
+
+# iOS: SPM, XcodeGen, XCFramework y bindings UniFFI generados
+ios/.build/
+ios/build/
+ios/Generated/
+ios/VXPM.xcodeproj/
+*.ipa
+*.xcarchive
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Secretos, bases locales y respaldos
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.vxpm
+*.key
+*.pem
+.env
+.env.*

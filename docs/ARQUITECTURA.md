@@ -1,6 +1,6 @@
 # VXP — Arquitectura web y Rust
 
-> Alcance vigente: una PWA SvelteKit, un núcleo y servidor Rust, y un EXE portable de Windows que embebe la PWA actual.
+> Alcance vigente: una PWA SvelteKit, un núcleo y servidor Rust, un EXE portable de Windows que embebe la PWA actual y la extensión móvil VXP-M en `mobile/`.
 
 ## 1. Decisiones
 
@@ -8,8 +8,8 @@
 2. `crates/vxp-core` contiene el dominio Rust sin dependencias de Axum o de la interfaz web.
 3. `crates/vxp-server` expone la API REST y, con la feature `static-web`, sirve la PWA compilada.
 4. SQLite en `vxp-server` es la única base autoritativa. La instancia primaria de Desktop reutiliza ese servidor; la secundaria no crea una base independiente.
-5. `crates/vxp-desktop` es un envoltorio Tauri de Windows para la PWA actual. No restaura el antiguo panel nativo ni las aplicaciones Android/iOS.
-6. No hay relay, VPS, base de datos en la nube ni sincronización obligatoria por Internet.
+5. `crates/vxp-desktop` es un envoltorio Tauri de Windows para la PWA actual. La extensión VXP-M no importa ese envoltorio ni Web-Desktop desde la fuente móvil.
+6. VXP-M tiene un workspace Rust independiente en `mobile/`; el servicio y el transporte relay están deshabilitados, y no hay VPS, base de datos en la nube ni sincronización obligatoria por Internet en VXP.
 
 ## 2. Flujo
 
@@ -34,6 +34,18 @@
 ```
 
 La PWA puede servirse desde el mismo origen por `vxp-server`. También puede publicarse como archivos estáticos y usar `VXP_API_BASE_URL` para dirigirse a otro servidor, conservando CORS y autenticación bearer.
+
+### Extensión móvil VXP-M
+
+`mobile/android` y `mobile/ios` consumen `mobile/rust/crates/vxpm-ffi` mediante UniFFI. El FFI importado sigue dependiendo de los crates `vxpm-*`; no se ha sustituido por `crates/vxp-core` ni se ha creado un puente ficticio entre ambos modelos.
+
+```text
+Android / iOS → vxpm-ffi → vxpm-core y dependencias heredadas
+
+Arquitectura objetivo: clientes → FFI → crates/vxp-core (pendiente de equivalencia)
+```
+
+El workspace móvil conserva el código como `PROPRIETARY`; la autorización de incorporación y sus limitaciones de relicenciación están documentadas en [mobile/LICENCIA.md](../mobile/LICENCIA.md). La extensión `.vxpm` es incompatible con respaldos anteriores y requiere una migración validada; no se implementó un conversor automático. Las compilaciones nativas se validan en CI cuando existen Rust, Gradle/JDK y Swift/Xcode; no se publican APK o IPA.
 
 ### EXE portable de Windows
 

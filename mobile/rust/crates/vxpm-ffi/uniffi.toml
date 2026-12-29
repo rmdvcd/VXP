@@ -1,0 +1,20 @@
+# FFI-01, FFI-04 — Configuración UniFFI para Swift (iOS/macOS) y Kotlin (Android/JVM).
+
+[bindings.swift]
+cdylib_name = "vxpm_ffi"
+module_name = "VXPM"
+ffi_module_name = "VXPMFFI"
+generate_immutable_records = true
+
+[bindings.kotlin]
+package_name = "cu.vxpm.core"
+cdylib_name = "vxpm_ffi"
+generate_immutable_records = true
+android_cleaner = false
+java_8_compatible = true
+
+# En Kotlin todos los objetos UniFFI ya implementan `AutoCloseable.close()` (`destroy()`).
+# Renombramos el cierre explícito de SQLCipher/runtime a `cerrar()` para evitar colisión
+# y mantener `close()` idiomático en `use { ... }`.
+[bindings.kotlin.rename]
+"VXPMCore.close" = "cerrar"

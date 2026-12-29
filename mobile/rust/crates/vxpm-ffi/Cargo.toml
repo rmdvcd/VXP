@@ -1,0 +1,71 @@
+# RUST-09, ARQ-02, ARQ-11, FFI-01..10, SEC-10, TST-05
+[package]
+name = "vxpm-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Fachada UniFFI (VXPMCore) y DTOs estables para Android e iOS."
+
+[lib]
+name = "vxpm_ffi"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+# Habilita el binario generador de bindings Kotlin/Swift sin incluir `clap` ni
+# `uniffi_bindgen` en las librerías móviles (Android/iOS).
+bindgen-cli = ["uniffi/cli"]
+
+[dependencies]
+vxpm-core = { workspace = true }
+vxpm-crypto = { workspace = true }
+vxpm-data = { workspace = true }
+vxpm-domain = { workspace = true }
+vxpm-licencia = { workspace = true }
+vxpm-multilocal = { workspace = true }
+vxpm-respaldo = { workspace = true }
+vxpm-sync = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uniffi = { workspace = true }
+
+[dependencies.tokio]
+workspace = true
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Nota (rust.md §5.6, FFI-01): las proc-macros de `uniffi` generan `extern "C"` y
+# scaffolding `unsafe` en tiempo de compilación. El código escrito a mano en
+# `crates/vxpm-ffi/src/` tiene CERO bloques `unsafe`, verificado en CI por
+# `tools/verificar_arquitectura.py` (`[FFI-09]`).
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+float_arithmetic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+# Los métodos `#[uniffi::export]` reciben parámetros por valor en la frontera FFI.
+needless_pass_by_value = "allow"

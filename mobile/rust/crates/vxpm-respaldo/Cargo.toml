@@ -1,0 +1,24 @@
+# RUST-06, BKP-01..11, SEC-02, SEC-09, TST-04
+[package]
+name = "vxpm-respaldo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exportación e importación de respaldos cifrados .vxpm (XChaCha20-Poly1305 + Argon2id)."
+
+[dependencies]
+vxpm-core = { workspace = true }
+vxpm-crypto = { workspace = true }
+vxpm-data = { workspace = true }
+vxpm-domain = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

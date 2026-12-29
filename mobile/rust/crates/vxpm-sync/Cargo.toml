@@ -1,0 +1,26 @@
+# RUST-07, SYN-01..15, SEC-04, SEC-11, TST-13
+[package]
+name = "vxpm-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Motor de sincronización cifrada LAN/hotspot de VXPM; relay heredado deshabilitado."
+
+[dependencies]
+vxpm-core = { workspace = true }
+vxpm-crypto = { workspace = true }
+vxpm-data = { workspace = true }
+vxpm-domain = { workspace = true }
+vxpm-multilocal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

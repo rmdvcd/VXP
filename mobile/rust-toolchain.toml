@@ -1,0 +1,5 @@
+# DIS-06 — Toolchain fijado para builds reproducibles.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
