@@ -16,7 +16,7 @@ use vxp_core::{
 
 use crate::{
     db::{
-        get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
+        db_revision, get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
         operation_receipt, page_bound, page_total, raw_operation_request, store_operation_receipt,
         Database,
     },
@@ -395,10 +395,10 @@ impl Database {
                     contact.name,
                     contact.email,
                     contact.phone,
-                    contact.revision,
+                    db_revision(contact.revision)?,
                     contact.updated_at.timestamp_millis(),
                     branch,
-                    expected
+                    db_revision(expected)?
                 ],
             )?;
             record_audit_conn(tx, actor_id, "update", kind.entity(), &contact.id)?;
@@ -440,10 +440,10 @@ impl Database {
                 ),
                 params![
                     contact.id,
-                    contact.revision,
+                    db_revision(contact.revision)?,
                     contact.updated_at.timestamp_millis(),
                     branch,
-                    expected_revision
+                    db_revision(expected_revision)?
                 ],
             )?;
             record_audit_conn(tx, actor_id, "deactivate", kind.entity(), &contact.id)?;
@@ -579,7 +579,7 @@ impl Database {
                         product.id,
                         product.stock_on_hand,
                         product.stock_reserved,
-                        product.revision,
+                        db_revision(product.revision)?,
                         product.updated_at.timestamp_millis()
                     ],
                 )?;
@@ -623,11 +623,11 @@ impl Database {
                     metadata.notes,
                     metadata.discount_cents,
                     metadata.tax_cents,
-                    metadata.revision,
+                    db_revision(metadata.revision)?,
                     metadata.updated_at.timestamp_millis(),
                     metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
                     metadata.cancellation_reason,
-                    expected_revision
+                    db_revision(expected_revision)?
                 ],
             )?;
             record_audit_conn(tx, actor_id, "cancel", "sale", id)?;
@@ -961,7 +961,7 @@ impl Database {
                             product.category, product.price_cents, product.standard_cost_cents,
                             product.stock_on_hand, product.stock_reserved,
                             product.low_stock_threshold, if product.active { 1 } else { 0 },
-                            product.revision, product.updated_at.timestamp_millis()
+                            db_revision(product.revision)?, product.updated_at.timestamp_millis()
                         ],
                     )?;
                 }
@@ -971,7 +971,7 @@ impl Database {
                          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                         params![
                             contact.id, contact.branch_id, contact.name, contact.email,
-                            contact.phone, if contact.active { 1 } else { 0 }, contact.revision,
+                            contact.phone, if contact.active { 1 } else { 0 }, db_revision(contact.revision)?,
                             contact.updated_at.timestamp_millis()
                         ],
                     )?;
@@ -980,7 +980,7 @@ impl Database {
                     let sale = &detail.sale;
                     tx.execute(
                         "INSERT INTO sales(id,branch_id,total_cents,revision,created_at) VALUES(?1,?2,?3,?4,?5)",
-                        params![sale.id, sale.branch_id, sale.total_cents, sale.revision, sale.created_at.timestamp_millis()],
+                        params![sale.id, sale.branch_id, sale.total_cents, db_revision(sale.revision)?, sale.created_at.timestamp_millis()],
                     )?;
                     for line in &sale.lines {
                         tx.execute(
@@ -998,7 +998,7 @@ impl Database {
                          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
                         params![sale.id, metadata.status, metadata.customer_id, metadata.customer_name,
                             metadata.payment_method, metadata.notes, metadata.discount_cents, metadata.tax_cents,
-                            metadata.revision, metadata.updated_at.timestamp_millis(),
+                            db_revision(metadata.revision)?, metadata.updated_at.timestamp_millis(),
                             metadata.cancelled_at.as_ref().map(|value| value.timestamp_millis()),
                             metadata.cancellation_reason],
                     )?;

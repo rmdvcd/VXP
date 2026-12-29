@@ -57,7 +57,7 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 - Sesiones de usuario con Argon2id y tokens aleatorios.
 - Persistencia transaccional de productos, movimientos, stock y ventas.
 - Consultas de reportes y exportaciones CSV/JSON.
-- Serving de `apps/web/build` cuando se activa `static-web`.
+- Servicio de `apps/web/build` cuando se activa `static-web`.
 - TLS opcional mediante `VXP_TLS_CERT` y `VXP_TLS_KEY`.
 
 ### `apps/web`
@@ -92,7 +92,7 @@ Los cuerpos de autenticación están limitados a 4096 bytes. El nombre admite 1�
 
 ### Paginación compatible
 
-Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de compra aceptan `limit` y `offset` opcionales. Sin parámetros devuelven el array completo por compatibilidad; al solicitar una página, el límite predeterminado es 50 y el máximo 100. La respuesta sigue siendo un array y las cabeceras `X-Total-Count`, `X-Limit` y `X-Offset` exposure el total y la página efectiva. La PWA usa «cargar más» y no recorta listas sin aviso; las páginas parciales offline se guardan por separado de las colecciones completas.
+Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de compra aceptan `limit` y `offset` opcionales. Sin parámetros devuelven el array completo por compatibilidad; al solicitar una página, el límite predeterminado es 50 y el máximo 100. La respuesta sigue siendo un array y las cabeceras `X-Total-Count`, `X-Limit` y `X-Offset` exponen el total y la página efectiva. La PWA usa «cargar más» y no recorta listas sin aviso; las páginas parciales offline se guardan por separado de las colecciones completas.
 
 ## 5. Offline PWA
 

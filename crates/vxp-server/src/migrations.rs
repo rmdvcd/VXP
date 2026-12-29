@@ -23,14 +23,6 @@ pub(crate) fn ensure_user_active_column(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-        [table],
-        |row| row.get::<_, i64>(0),
-    )? != 0)
-}
-
 fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> AppResult<()> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let columns = statement

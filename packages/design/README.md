@@ -4,7 +4,7 @@
 
 - Fuente vectorial: [`vxp-icon.svg`](./vxp-icon.svg).
 - Vista previa PNG: [`vxp-icon.png`](./vxp-icon.png) (512 × 512 px).
-- Concepto: un **nodo hexagonal central conectado a tres nodos externos**, con trazos angulares tipo circuito. Representa los componentes locales de VXP y su sincronización. Es un símbolo abstracto, simplista y futurista, sin letras ni tipografía externa.
+- Concepto: un **nodo hexagonal central conectado a tres nodos externos**, con trazos angulares tipo circuito. Representa los componentes locales de VXP y su sincronización. No incluye letras ni tipografía externa.
 
 ## Paleta
 

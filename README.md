@@ -20,7 +20,7 @@ No se reintroducen Android, iOS, bindings UniFFI, emparejamiento de dispositivos
 
 Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
 
-## Instalacion rápida
+## Instalación rápida
 
 Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; el EXE requiere además Windows, PowerShell y WebView2.
 
@@ -195,15 +195,6 @@ make rust-test                 # cargo test --workspace
 make rust-clippy               # Clippy con advertencias como error
 # Todo lo anterior:
 make check
-```
-
-El E2E necesita Chromium de Playwright:
-
-```bash
-cd apps/web
-npx playwright install chromium
-npm run test:e2e
-cd ..
 ```
 
 GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. El workflow `.github/workflows/desktop.yml` compila en Windows el EXE portable, ejecuta las pruebas Rust/Desktop y el smoke test de las dos instancias. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.

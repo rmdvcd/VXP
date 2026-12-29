@@ -10,7 +10,7 @@ use vxp_core::{
 };
 
 use crate::{
-    db::{get_product_any_conn, Database},
+    db::{db_revision, get_product_any_conn, Database},
     error::{AppError, AppResult},
     extended::{record_audit_conn, write_operation},
 };
@@ -99,7 +99,7 @@ fn update_product_stock(tx: &Transaction, product: &Product) -> AppResult<()> {
             product.id,
             product.stock_on_hand,
             product.stock_reserved,
-            product.revision,
+            db_revision(product.revision)?,
             product.updated_at.timestamp_millis()
         ],
     )?;
@@ -500,6 +500,7 @@ impl Database {
         Ok(reservations)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_transfer(
         &mut self,
         product_id: &str,
@@ -546,8 +547,7 @@ impl Database {
                 if destination_active != Some(1) {
                     return Err(AppError::Validation("La sucursal destino no existe".into()));
                 }
-                let mut product =
-                    get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
+                let product = get_product_any_conn(tx, &product_id)?.ok_or(AppError::NotFound)?;
                 if product.branch_id != branch {
                     return Err(AppError::Forbidden);
                 }
@@ -713,7 +713,7 @@ impl Database {
                             destination.stock_on_hand,
                             destination.stock_reserved,
                             destination.low_stock_threshold,
-                            destination.revision,
+                            db_revision(destination.revision)?,
                             destination.updated_at.timestamp_millis()
                         ],
                     )?;

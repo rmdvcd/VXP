@@ -69,7 +69,7 @@ La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. 
 | E2E | `npm --prefix apps/web run test:e2e` con Chromium |
 | Accesibilidad | axe cuando esté disponible + revisión manual de teclado, foco, etiquetas, contraste y temas |
 
-Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una cobertura global ficticia. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo; el EXE Windows requiere una ejecución aparte en el host Windows. Un asistente de IA puede revisar fallos y evidencia, pero no sustituye la ejecución del comando.
+Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo; el EXE Windows requiere una ejecución aparte en el host Windows. Un asistente de IA puede revisar fallos y evidencia, pero no sustituye la ejecución del comando.
 
 ## 8. Criterios de aceptación
 
@@ -79,13 +79,13 @@ Cobertura mínima web: 70 % en las métricas configuradas. No se atribuye una co
 - [x] Tauri se limita al envoltorio Windows actual; no hay UniFFI ni Appetize.
 - [x] Se retiró el emparejamiento de dispositivos y sus rutas de API.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [ ] `Cargo.lock` debe validarse con Cargo en el árbol actual; la regeneración y las comprobaciones del workspace están pendientes de reejecutarse.
-- [ ] `rustfmt`, `cargo check/test/clippy`: pendientes de toolchain Rust en este entorno.
-- [x] Validación web del working tree (`check`, pruebas, cobertura y build): ejecutada el `2026-12-18`; no sustituye la validación posterior al EXE.
-- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: pendiente de un host Windows y de reejecutarlo para el árbol actual.
+- [x] `Cargo.lock` validado con Cargo (`--locked --offline`) en el árbol de trabajo del `2026-12-28`; no se regeneró.
+- [x] `rustfmt`, `cargo check/test/clippy`: ejecutados el `2026-12-28` en Windows con Rust `1.100.1`; 49/49 pruebas y Clippy sin advertencias con `-D warnings`.
+- [x] Validación web del working tree (`check`, pruebas, cobertura, build, contrato, contraste y E2E) ejecutada el `2026-12-28`; no sustituye la validación del EXE.
+- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: no ejecutado en la pasada del árbol actual.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
 
-Las casillas anteriores describen la validación del árbol actual, no la evidencia histórica. `AGENTE.md` conserva resultados de PC del `2026-12-25` para Rust y EXE, pero esos resultados no marcan estas casillas como verificadas. Su fila de E2E queda pendiente de reproducibilidad porque citaba `review-modules.spec.ts`, archivo inexistente en `apps/web/tests`. En el entorno actual no hay Rust/Cargo ni Windows/PowerShell; la ejecución web sí está registrada en `AGENTE.md`, mientras Playwright no puede iniciar porque falta Chromium.
+Las casillas anteriores describen la validación del árbol actual, no la evidencia histórica. `AGENTE.md` conserva resultados de PC del `2026-12-25` para Rust y EXE, pero esos resultados no marcan estas casillas como verificadas. La fila de E2E histórica citaba `review-modules.spec.ts`, archivo inexistente en `apps/web/tests`; la ejecución del `2026-12-28` solo cubrió `critical-flow.spec.ts`. El detalle de entorno, comandos y salidas está en `AGENTE.md`.
 
 ## 9. Ejecución y evidencia
 

@@ -8,10 +8,35 @@
 
 ## Estado de la rama actual
 
-> Rama: `arena/9933103d-vxp`; commit base de esta edición: `e3621187399718cfa56683eb5501447f5cf01383` (merge del PR #34).
-> Esta edición corrige documentación y retira sondas temporales de CI. No ejecutó pruebas
-> ni añade resultados `OK` para Rust, migraciones, backup/restore, Desktop o E2E.
-> Las evidencias siguientes pertenecen a pasadas históricas y no validan este commit.
+> Rama: `main`; commit base de esta edición: `301b5886823bc3ad850ff5e5265d5057685d712e` (merge del PR #36).
+> El árbol de trabajo añade correcciones sin confirmar para compilar con `rusqlite` 0.41
+> (`u64` ya no implementa `ToSql`: las revisiones se convierten con `db_revision`, se
+> reconoce `standard_cost_cents` en el cuerpo canónico de producto y se retiran una
+> variable mutable y una función sin uso). Las filas siguientes se ejecutaron sobre ese
+> árbol de trabajo, no sobre el commit base.
+
+## Evidencia de la pasada actual — 2026-12-28
+
+Entorno: Windows, PowerShell 7; Node.js `v26.15.0`, npm `12.2.3`, Rust `1.100.1`,
+Cargo `1.100.1`. La compilación Rust usó `--locked --offline` con un `CARGO_TARGET_DIR`
+y un `CARGO_HOME` temporales para no compartir bloqueos con otro proceso de Cargo.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
+| Pruebas web y cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 9 archivos, 70/70 pruebas; 79.88% statements, 71.29% branches, 79.9% functions, 84.59% lines. |
+| Build web | `OK` | `npm --prefix apps/web run build`: build completado; aviso `adapter_fallback_overwrites` sobre `index.html`. |
+| Seed e importador SQLite demo | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs`: 9/9. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 36 rutas Rust y 36 paths OpenAPI. |
+| Contraste WCAG | `OK` | `node scripts/check-contrast.mjs`: 40 pares, 0 FAIL. |
+| E2E | `OK` | `npm --prefix apps/web run test:e2e`: 1 test pasado (`critical-flow.spec.ts`, flujo de producto y venta). |
+| Rust fmt | `OK` | `cargo fmt --all -- --check`: sin diferencias. |
+| Rust check | `OK` | `cargo check --workspace --locked --offline`: compilación exitosa sin advertencias. |
+| Rust test | `OK` | `cargo test --workspace --locked --offline`: 49/49 pruebas (9 `vxp-core`, 5 `vxp-desktop`, 35 `vxp-server`). |
+| Rust clippy | `OK` | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`: sin advertencias. |
+| EXE Desktop Windows | `PENDIENTE` | No se compiló ni ejecutó el EXE portable en esta pasada. |
+| Revisión manual de accesibilidad | `PENDIENTE` | No se hizo revisión manual de teclado, foco y ambos temas en esta pasada. |
+| Auditorías npm y cargo audit | `PENDIENTE` | No se reejecutaron en esta pasada. |
 
 ## Historial de la pasada anterior — 2026-12-18
 
@@ -90,8 +115,9 @@ La auditoría de dependencias debe repetirse ante cada cambio de dependencias y 
 ### Evidencia heredada de `main` — no estado actual
 
 > Esta subsección fue incorporada desde `main` y conserva evidencia histórica;
-> no describe el árbol actual de `arena/9933103d-vxp` ni el merge `e362118`.
-> Las filas siguientes no deben leerse como validación del commit actual.
+> no describe el árbol de trabajo actual sobre `301b588` con las correcciones de
+> compatibilidad con `rusqlite` 0.41. Las filas siguientes no deben leerse como
+> validación del árbol actual.
 
 Base de partida: `68dd5f55c2c98b732d619b05812033769dfc9fac`; evidencia de `2026-12-18`, registrada antes del commit de publicación.
 
@@ -206,7 +232,7 @@ Se calcularon 38 pares de color de la paleta CSS en esa ejecución. 8 pares no c
 
 La [CI del PR #16](https://github.com/rmdvcd/VXP/pull/16) reportó Web, Rust y Desktop en `OK`; es evidencia remota histórica y no sustituye las pruebas locales de esta pasada.
 
-### 4. Preparación en la PC
+## 4. Preparación en la PC
 
 Las pruebas se ejecutan directamente en el equipo con las herramientas instaladas en el host. Para web, API demo y E2E necesitas Node.js 22 o superior, npm y las dependencias del proyecto. Para Rust necesitas Rust stable con Cargo. Para compilar y ejecutar el EXE necesitas Windows, PowerShell, Rust y WebView2.
 
@@ -222,9 +248,9 @@ cargo --version
 
 Instala únicamente dependencias necesarias desde fuentes oficiales. No des por válida una compilación si el toolchain no pudo descargarse o enlazar. Si falta una herramienta requerida para una superficie, marca esa superficie `PENDIENTE` y documenta el motivo.
 
-### 5. Web, contrato y API demo
+## 5. Web, contrato y API demo
 
-#### Pruebas web y contrato
+### Pruebas web y contrato
 
 ```bash
 npm --prefix apps/web ci --no-audit --no-fund
@@ -236,13 +262,13 @@ node scripts/check-api-contract.mjs
 
 Estos comandos cubren Svelte/TypeScript, Vitest con cobertura, build de SvelteKit y el contrato OpenAPI. No incluyen Playwright ni compilación Rust; registra cada resultado por separado.
 
-#### Estilo del panel y temas
+### Estilo del panel y temas
 
 El tema oscuro es el predeterminado. Mantén la paleta de la referencia `b`: fondo `#121212`, superficies `#1e1e1e` y `#292929`, y acento azul `#0189fd`. El modo claro usa la referencia `c`: fondo `#f4f5f9`, tarjetas blancas y gráficos `#29ca88`, conservando el azul de las acciones.
 
 El panel incluye tarjetas destacadas y `SalesChart.svelte`, alimentado por los totales reales de ventas de los últimos siete días. No inventes datos ni sustituyas el gráfico por una captura estática. Al cambiar de tema, comprueba tarjetas, navegación, formularios, gráficos, foco y anchos responsive; la preferencia se guarda en `vxp.theme`.
 
-#### Demo manual
+### Demo manual
 
 En una terminal:
 
@@ -270,7 +296,7 @@ VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 
 Prueba acceso, productos, edición, stock, venta atómica, reportes, CSV/JSON, temas, teclado/foco y cola offline. Al recuperar red, comprueba el reenvío ordenado y que un conflicto detiene la cola.
 
-### 6. Rust y servidor web
+## 6. Rust y servidor web
 
 Ejecuta las comprobaciones del workspace desde la raíz:
 
@@ -295,7 +321,7 @@ Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP
 
 Como artefacto demo local, con Node 22.5+ también puedes ejecutar `node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output artifacts/vxp-demo-2years.db` y `node --test scripts/seed-sqlite.test.mjs`. Este importador no valida ni sustituye el servidor Rust.
 
-### 7. EXE portable y dos instancias
+## 7. EXE portable y dos instancias
 
 Esta prueba requiere el **host Windows**, PowerShell, Rust y WebView2. Ejecuta:
 
@@ -309,7 +335,7 @@ cargo build -p vxp-desktop --release --locked
 
 Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secundaria en la interfaz. La release no muestra consola. El script copia solo el EXE a una carpeta aislada, inicia una primaria y una secundaria, comprueba el subsistema GUI del PE, la web y `/healthz`, y verifica que un producto creado en la primaria se lea mediante la secundaria. Los artefactos se guardan en `artifacts/` y no se versionan. Si no se ejecuta en Windows, deja esta superficie `PENDIENTE`.
 
-### 8. E2E y accesibilidad
+## 8. E2E y accesibilidad
 
 Desde la raíz, instala Chromium y ejecuta el flujo crítico:
 
@@ -324,7 +350,7 @@ Playwright inicia la API demo y Vite mediante su configuración `webServer` cuan
 
 Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas claro/oscuro, reduced motion y anchos 320/390/768/1024 px. No afirmes certificación WCAG 2.2 AA solo por capturas o una auditoría automática.
 
-### 9. CI
+## 9. CI
 
 `.github/workflows/ci.yml` tiene tres jobs:
 
@@ -336,7 +362,7 @@ Revisa teclado, foco visible, etiquetas, nombres accesibles, contraste, temas cl
 
 Revisa el log del job concreto que falló. Un workflow presente no demuestra ejecución exitosa; un job anterior fallido tampoco describe el estado actual. Los runs de CI no sustituyen la ejecución local requerida para validar una PC concreta.
 
-### 10. Revisión con asistente de IA, capturas y cierre
+## 10. Revisión con asistente de IA, capturas y cierre
 
 1. Ejecuta un comando por vez y guarda su salida sanitizada en `artifacts/` si quieres revisarla después. No incluyas credenciales, tokens, bases SQLite ni datos personales.
 2. Comparte con el asistente de IA de la PC el comando, la salida sanitizada completa y el diff relacionado. Usa esta consigna:
@@ -352,7 +378,7 @@ No declares OK sin una nueva ejecución con salida observable.
 4. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan el diff actual.
 5. Una tarea solo se cierra con comando ejecutado, salida observada y evidencia saneada. No atribuyas resultados históricos a los cambios actuales.
 
-### Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
+## Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
 Quedan fuera del alcance de esta edición la ejecución nueva del workspace Rust, del EXE Desktop Windows y sus secundarias reales, del E2E/validación visual con Chromium y de `actionlint`. `zizmor 1.33.1` figura como evidencia histórica y no se reejecutó localmente. Las filas `OK` de la evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de este árbol. La auditoría completa falló en una pasada histórica por vulnerabilidades de desarrollo; las auditorías npm deben repetirse para el commit actual y registrar su salida observable, sin atribuir a este árbol un resultado `found 0 vulnerabilities` sin ejecución. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 

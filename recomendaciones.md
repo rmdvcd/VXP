@@ -351,7 +351,7 @@ Objetivo (R-07): introducir migraciones versionadas de SQLite y reforzar invaria
 Pasos:
 1. Diseña e implementa un runner de migraciones mínimo basado en PRAGMA user_version (o librería equivalente si ya está en Cargo.lock y añade valor; si añades dependencia, justifícala). Divide el esquema actual en migraciones incrementales. Base actual = versión inicial; las bases existentes deben detectarse/estamparse de forma segura sin perder datos.
 2. Migraciones nuevas: pasa las tablas a STRICT donde los tipos lo permitan y añade CHECK para dominios importantes (role válido, status válido, active 0/1, precios/cantidades no negativos, totales coherentes). Los ALTER/rebuild de SQLite deben ejecutarse en transacción y con el manejo correcto de foreign_keys. No pierdas datos ni rompas backups versión 1.
-3. Añade validation en backup/restore: ejecuta PRAGMA integrity_check antes de aceptar un backup restaurado o antes de devolverlo; documenta el costo. Mantén compatibilidad con format_version == 1 (o añade versión 2 legible hacia atrás si es imprescindible).
+3. Añade validación en backup/restore: ejecuta PRAGMA integrity_check antes de aceptar un backup restaurado o antes de devolverlo; documenta el costo. Mantén compatibilidad con format_version == 1 (o añade versión 2 legible hacia atrás si es imprescindible).
 4. Pruebas Rust imprescindibles: base vacía → migra al día; base con esquema legado y datos → migra sin pérdida; restauración de backup válido; backup corrupto/inválido rechazado; constraints CHECK rechazan role/status/stock inválidos. No debilites pruebas existentes.
 5. Documenta el procedimiento de migración futura en docs/ARQUITECTURA.md o AGENTE.md.
 
@@ -437,7 +437,7 @@ Pasos:
    - roles: un usuario con rol limitado no accede a rutas/acciones de administración;
    - backup/restore o exportación CSV si el flujo lo permite de forma estable.
    Usa selectores accesibles (getByRole/getByLabel) y datos únicos por ejecución. Evita sleeps arbitrarios; usa expect/web-first.
-3. Si algún flujo requiere el servidor Rust/SQLite, créalo como spec separado(opcional/condicional) y no lo mezcles con el E2E demo; si no es viable en este entorno, deja constancia PENDIENTE.
+3. Si algún flujo requiere el servidor Rust/SQLite, créalo como spec separado (opcional/condicional) y no lo mezcles con el E2E demo; si no es viable en este entorno, deja constancia PENDIENTE.
 4. Ejecuta npm --prefix apps/web run test:coverage y npm --prefix apps/web run test:e2e; registra salida real. Si no hay Chromium, PENDIENTE con motivo.
 
 Restricciones: no cambies el comportamiento para hacer pasar pruebas; no reintroduzcas Docker/Compose/WSL2, Android, iOS, UniFFI ni Appetize; no hagas commit, push, merge ni cierres PR sin que se te pida.
@@ -555,7 +555,7 @@ Trabaja en el repositorio VXP. Lee AGENTE.md, crates/vxp-server/src/handlers.rs,
 Objetivo (R-12): añadir paginación compatible y completar la gestión de usuarios sin romper clientes existentes.
 
 Parte A — Paginación:
-1. Añade parámetros opcionales limit y offset (con máximos y división por defecto razonables) a los listados que puedan crecer: productos, ventas, clientes, proveedores, usuarios y órdenes de compra. Mantén compatibilidad: sin parámetros, el comportamiento debe seguir siendo válido para el cliente actual (si cambias la forma de respuesta, actualiza la PWA al mismo tiempo y documenta el breaking change; si no, devuelve arrays y cabeceras de paginación o wrapper acordado).
+1. Añade parámetros opcionales limit y offset (con máximos y límite por defecto razonables) a los listados que puedan crecer: productos, ventas, clientes, proveedores, usuarios y órdenes de compra. Mantén compatibilidad: sin parámetros, el comportamiento debe seguir siendo válido para el cliente actual (si cambias la forma de respuesta, actualiza la PWA al mismo tiempo y documenta el breaking change; si no, devuelve arrays y cabeceras de paginación o wrapper acordado).
 2. En la PWA, implementa paginación o "cargar más" en ventas y productos, y muestra el total cuando esté disponible. No dejes recortes silenciosos como slice(0, 8).
 3. Añade pruebas Rust y de la PWA para los límites/offsets.
 
@@ -603,7 +603,7 @@ Trabaja en el repositorio VXP. Lee AGENTE.md, design-system.md, apps/web/src/rou
 Objetivo (R-13): mejorar la ergonomía de caja y eliminar deuda UX sin cambiar la API del servidor.
 
 Pasos:
-1. Importes: en formularios de producto y venta, pide/entrada importes en la moneda configurada (por ejemplo 12.50) con dos decimales y parser seguro; convierte a centavos para enviar a la API y muestra formatMoney. Valida entradas inválidas y no uses floats para acumular dinero: usa aritmética entera sobre centavos o cadena/Decimal controlada. Añade pruebas unitarias del parser/conversor.
+1. Importes: en formularios de producto y venta, pide importes en la moneda configurada (por ejemplo 12.50) con dos decimales y parser seguro; convierte a centavos para enviar a la API y muestra formatMoney. Valida entradas inválidas y no uses floats para acumular dinero: usa aritmética entera sobre centavos o cadena/Decimal controlada. Añade pruebas unitarias del parser/conversor.
 2. Detalle de venta: muestra el nombre del cliente usando la lista de clientes ya cargada o una consulta puntual; si no existe, muestra un fallback legible. No muestres UUID crudos al usuario.
 3. Elimina la ruta muerta promo y cualquier enlace/referencia; verifica que no rompe el build ni el contrato de rutas.
 4. Sincronización: mantén el reenvío de la cola ante online/visibility, pero evita la instantánea autoritativa completa cada 30 s si no hay cola pendiente o cambios; elige una estrategia (p. ej. intervalo mayor, solo con cola pendiente o refresco manual) y documenta el impacto en la frescura de datos. Añade prueba si aplica.
@@ -644,7 +644,7 @@ Trabaja en el repositorio VXP. Lee AGENTE.md, apps/web/package.json, apps/web/sr
 Objetivo (R-14): migrar la sintaxis legacy de Svelte a runes/eventos modernos (Svelte 5) sin cambiar visual ni funcionalmente la aplicación.
 
 Pasos:
-1. Si R-06 ya actualizó SvelteKit/Svelte, parte de ese estado; si no, verifica la versión instalada de Svelte/SvelteKit y aplica solo migraciones compatibles con shebang actual (no cambies versiones de dependencias en esta tarea).
+1. Si R-06 ya actualizó SvelteKit/Svelte, parte de ese estado; si no, verifica la versión instalada de Svelte/SvelteKit y aplica solo migraciones compatibles con la versión actual (no cambies versiones de dependencias en esta tarea).
 2. Sustituye reactividad legacy `$:` por `$derived`/`$derived.by` y estado mutable local por `$state` donde aplique; eventos `on:click`/`on:input`/`on:change`/`on:submit` por props `onclick`/`oninput`/etc.; pasa el contenido con `$props()`/`children` si corresponde. Mantén stores globales compartidos solo donde tenga sentido o migra a `$app/state` si la versión de SvelteKit lo soporta y lo hace más simple.
 3. No cambies estilos, textos, selectores accesibles, flujos ni tokens de diseño. Revisa que los bindings y efectos no provoquen bucles ni pérdida de estado.
 4. Ejecuta svelte-check, Vitest con cobertura, build y Playwright; prueba manual/rápida de ambos temas y teclado si es posible. Registra salida real.

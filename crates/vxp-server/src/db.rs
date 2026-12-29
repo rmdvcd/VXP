@@ -128,6 +128,10 @@ pub struct UserRecord {
     pub active: bool,
 }
 
+pub(crate) fn db_revision(value: u64) -> AppResult<i64> {
+    i64::try_from(value).map_err(|_| AppError::from(CoreError::Overflow))
+}
+
 pub(crate) fn page_bound(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -203,6 +207,7 @@ fn canonical_product_raw_body(
             "name" => serde_json::to_value(&input.name).ok()?,
             "category" => serde_json::to_value(&input.category).ok()?,
             "price_cents" => serde_json::to_value(input.price_cents).ok()?,
+            "standard_cost_cents" => serde_json::to_value(input.standard_cost_cents).ok()?,
             "stock_on_hand" => serde_json::to_value(input.stock_on_hand).ok()?,
             "low_stock_threshold" => serde_json::to_value(input.low_stock_threshold).ok()?,
             _ => return None,
@@ -835,7 +840,7 @@ impl Database {
                 product.stock_reserved,
                 product.low_stock_threshold,
                 if product.active { 1 } else { 0 },
-                product.revision,
+                db_revision(product.revision)?,
                 product.updated_at.timestamp_millis(),
             ],
         )?;
@@ -917,10 +922,10 @@ impl Database {
                 product.price_cents,
                 product.standard_cost_cents,
                 product.low_stock_threshold,
-                product.revision,
+                db_revision(product.revision)?,
                 product.updated_at.timestamp_millis(),
                 active_branch,
-                expected_revision,
+                db_revision(expected_revision)?,
             ],
         )?;
         store_operation_receipt(&tx, operation_key, &request, &product)?;
@@ -955,7 +960,7 @@ impl Database {
             "UPDATE products SET active=0, revision=?2, updated_at=?3 WHERE id=?1",
             params![
                 product.id,
-                product.revision,
+                db_revision(product.revision)?,
                 product.updated_at.timestamp_millis()
             ],
         )?;
@@ -1049,7 +1054,7 @@ impl Database {
             params![
                 product.id,
                 product.stock_on_hand,
-                product.revision,
+                db_revision(product.revision)?,
                 product.updated_at.timestamp_millis()
             ],
         )?;
@@ -1269,7 +1274,7 @@ impl Database {
                 sale.id,
                 sale.branch_id,
                 sale.total_cents,
-                sale.revision,
+                db_revision(sale.revision)?,
                 sale.created_at.timestamp_millis()
             ],
         )?;
@@ -1291,7 +1296,7 @@ impl Database {
                     product.id,
                     product.stock_on_hand,
                     product.stock_reserved,
-                    product.revision,
+                    db_revision(product.revision)?,
                     product.updated_at.timestamp_millis()
                 ],
             )?;
