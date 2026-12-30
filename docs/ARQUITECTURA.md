@@ -37,13 +37,18 @@ La PWA puede servirse desde el mismo origen por `vxp-server`. También puede pub
 
 ### Extensión móvil VXP-M
 
-`mobile/android` y `mobile/ios` consumen `mobile/rust/crates/vxpm-ffi` mediante UniFFI. El FFI importado sigue dependiendo de los crates `vxpm-*`; no se ha sustituido por `crates/vxp-core` ni se ha creado un puente ficticio entre ambos modelos.
+`mobile/android` y `mobile/ios` consumen `mobile/rust/crates/vxpm-ffi` mediante UniFFI. La interfaz no importa `vxp-core` directamente: los DTO y el adaptador nativo permanecen en esa frontera. En Rust, `vxpm-core` ya depende de `crates/vxp-core` para compartir `Permission` y los defaults de `Role`; `PermisoOperativo` es un alias del permiso canónico, no una enumeración duplicada.
 
 ```text
-Android / iOS → vxpm-ffi → vxpm-core y dependencias heredadas
+Android / iOS → vxpm-ffi (UniFFI) → vxpm-core → vxp-core
+                                           │
+                                           └── vxpm-domain y persistencia heredada
 
-Arquitectura objetivo: clientes → FFI → crates/vxp-core (pendiente de equivalencia)
+Contrato compartido actual: Permission, Role y sus códigos/defaults.
+Equivalencia completa de productos/ventas: pendiente de un contrato checked.
 ```
+
+No se afirma equivalencia de todos los modelos: VXP-M conserva stock en milésimas, turnos y metadatos que `vxp-core` no representa con las mismas reglas. Toda conversión futura debe rechazar o declarar explícitamente las diferencias, con migraciones y pruebas de round-trip; no se implementó un puente con pérdida silencioso ni una migración automática de bases.
 
 El workspace móvil conserva el código como `PROPRIETARY`; la autorización de incorporación y sus limitaciones de relicenciación están documentadas en [mobile/LICENCIA.md](../mobile/LICENCIA.md). La extensión `.vxpm` es incompatible con respaldos anteriores y requiere una migración validada; no se implementó un conversor automático. Las compilaciones nativas se validan en CI cuando existen Rust, Gradle/JDK y Swift/Xcode; no se publican APK o IPA.
 
@@ -108,6 +113,8 @@ Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de
 
 ## 5. Offline PWA
 
+- Los respaldos emitidos son v3 (milésimas). v1/v2 legacy se normalizan antes de deserializar con una multiplicación checked de unidades a milésimas; los subtotales se validan y las mezclas de contratos se rechazan.
+- Las cachés y colas legacy se adaptan dentro de su propia clave de sucursal. Los campos `null` de cachés parciales se conservan y una caché ya convertida no se multiplica otra vez.
 - La caché guarda respuestas recibidas; no inventa productos ni stock.
 - Las mutaciones compatibles se validan contra la caché antes de encolarse.
 - Una venta offline actualiza la copia local y crea una operación propia.
@@ -115,7 +122,7 @@ Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de
 - Red o conflicto de revisión dejan la operación en la cola sin sobrescribir el servidor.
 - Una alta offline recibe su ID autoritativo y las operaciones posteriores usan la correspondencia local→servidor.
 - La caché permite consultas y exportaciones offline; una lectura en línea la actualiza.
-- Al cerrar sesión se limpian caché, cola y correspondencias de IDs.
+- Al cerrar sesión se conservan caché, cola y correspondencias de IDs; solo el descarte explícito de datos offline las elimina.
 - Una operación offline no se presenta como confirmada hasta recibir respuesta del servidor.
 - Las mutaciones usan `Idempotency-Key`; un reintento idéntico reutiliza el recibo y una clave reutilizada con otro método, ruta o cuerpo recibe `409`.
 - Los recibos legacy sin huella de solicitud se rechazan con `409` para no repetir efectos sin poder comprobar el cuerpo original.

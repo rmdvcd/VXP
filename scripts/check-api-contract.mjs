@@ -106,6 +106,16 @@ function validateOperation(route, method, operation, errors) {
   } else {
     for (const status of Object.keys(responses)) {
       if (!/^(?:[1-5]\d\d|default)$/.test(status)) errors.push(`${label}: respuesta ${status} no válida`);
+      if (status.startsWith('2') && status !== '204') {
+        const content = responses[status]?.content;
+        if (!content || typeof content !== 'object' || Object.keys(content).length === 0) {
+          errors.push(`${label}: respuesta ${status} sin contenido documentado`);
+        } else {
+          for (const [mediaType, media] of Object.entries(content)) {
+            if (!media?.schema) errors.push(`${label}: respuesta ${status} (${mediaType}) sin esquema`);
+          }
+        }
+      }
     }
     if (!Object.keys(responses).some((status) => status.startsWith('2'))) {
       errors.push(`${label}: no documenta una respuesta de éxito`);
@@ -171,6 +181,88 @@ function validateReferences(value, documentValue, errors, location = '$') {
   }
 }
 
+function validateSemanticContract(documentValue, errors) {
+  const schemas = documentValue.components?.schemas ?? {};
+  const checkRequired = (name, expected) => {
+    const schema = schemas[name];
+    if (!schema || !Array.isArray(schema.required)) {
+      errors.push(`schema ${name}: falta la lista required`);
+      return;
+    }
+    const actual = new Set(schema.required);
+    for (const field of expected) {
+      if (!actual.has(field)) errors.push(`schema ${name}: falta required.${field}`);
+    }
+    for (const field of actual) {
+      if (!expected.includes(field)) errors.push(`schema ${name}: required.${field} no corresponde al DTO`);
+    }
+  };
+
+  // Serde default afecta a la deserialización, no a la serialización: las
+  // instantáneas Backup/Sync completas conservan todos sus campos.
+  checkRequired('SyncChanges', ['products', 'sales', 'server_time_ms']);
+  checkRequired('ExtendedSyncChanges', [
+    'products', 'sales', 'server_time_ms', 'customers', 'branches', 'reservations',
+    'transfers', 'reservation_consumptions', 'sale_details', 'settings', 'tombstones'
+  ]);
+  checkRequired('Backup', [
+    'format_version', 'created_at', 'products', 'sales', 'customers', 'settings',
+    'branches', 'stock_movements', 'reservations', 'transfers', 'reservation_consumptions',
+    'users', 'audit_events', 'operation_receipts'
+  ]);
+  const backupRequired = ['format_version', 'created_at', 'products', 'sales', 'customers', 'settings'];
+  checkRequired('BackupV3Input', backupRequired);
+  checkRequired('LegacyBackupInput', backupRequired);
+  checkRequired('SaleMetadataBackupInput', ['sale_id', 'status', 'revision', 'updated_at']);
+  const backupInputVariants = schemas.BackupInput?.oneOf?.map((entry) => entry?.$ref);
+  if (JSON.stringify(backupInputVariants) !== JSON.stringify([
+    '#/components/schemas/BackupV3Input', '#/components/schemas/LegacyBackupInput'
+  ])) {
+    errors.push('BackupInput: debe ser oneOf de BackupV3Input y LegacyBackupInput');
+  }
+  for (const [name, versions] of [
+    ['Backup', [3]], ['BackupV3Input', [3]], ['LegacyBackupInput', [1, 2]]
+  ]) {
+    const actual = schemas[name]?.properties?.format_version?.enum;
+    if (JSON.stringify(actual) !== JSON.stringify(versions)) {
+      errors.push(`schema ${name}.format_version: versiones ${JSON.stringify(versions)} requeridas`);
+    }
+  }
+
+  const syncSchema = documentValue.paths?.['/api/sync/changes']?.get?.responses?.['200']
+    ?.content?.['application/json']?.schema;
+  if (syncSchema?.$ref !== '#/components/schemas/ExtendedSyncChanges') {
+    errors.push('GET /api/sync/changes: debe documentar ExtendedSyncChanges');
+  }
+  const backupSchema = documentValue.paths?.['/api/backup']?.get?.responses?.['200']
+    ?.content?.['application/json']?.schema;
+  if (backupSchema?.$ref !== '#/components/schemas/Backup') {
+    errors.push('GET /api/backup: debe documentar Backup');
+  }
+  const restoreSchema = documentValue.paths?.['/api/backup/restore']?.post?.requestBody
+    ?.content?.['application/json']?.schema;
+  if (restoreSchema?.$ref !== '#/components/schemas/BackupInput') {
+    errors.push('POST /api/backup/restore: debe documentar BackupInput');
+  }
+
+  const nullableFields = [
+    ['Product', 'codigo_barras'], ['Product', 'category'],
+    ['SaleLine', 'product_name'], ['SaleLine', 'product_sku'], ['SaleLine', 'product_codigo_barras'],
+    ['SaleMetadata', 'customer_id'], ['SaleMetadata', 'customer_name'], ['SaleMetadata', 'payment_method'],
+    ['SaleMetadata', 'notes'], ['SaleMetadata', 'cancelled_at'], ['SaleMetadata', 'cancellation_reason'],
+    ['Contact', 'email'], ['Contact', 'phone'], ['StockReservation', 'sale_id'],
+    ['StockTransfer', 'completed_at'], ['BackupUser', 'permission_overrides'],
+    ['OperationReceipt', 'request_body'], ['OperationReceipt', 'response_body']
+  ];
+  for (const [name, field] of nullableFields) {
+    const property = schemas[name]?.properties?.[field];
+    const types = Array.isArray(property?.type) ? property.type : [property?.type];
+    if (!types.includes('null') && property?.nullable !== true) {
+      errors.push(`schema ${name}.${field}: debe admitir null`);
+    }
+  }
+}
+
 function validateContract(documentValue, routes) {
   const errors = [];
   const paths = documentValue.paths ?? {};
@@ -199,6 +291,21 @@ function validateContract(documentValue, routes) {
     errors.push('Falta el esquema securitySchemes.bearerAuth HTTP Bearer');
   }
   validateReferences(documentValue, documentValue, errors);
+  validateSemanticContract(documentValue, errors);
+  const legacyPhysicalFields = new Set([
+    'stock_on_hand', 'stock_reserved', 'low_stock_threshold', 'quantity',
+    'quantity_delta', 'consumed_quantity', 'delta'
+  ]);
+  for (const [name, schema] of Object.entries(documentValue.components?.schemas ?? {})) {
+    // Los esquemas Legacy* documentan deliberadamente el contrato v1/v2;
+    // los DTO actuales no pueden contener esos nombres ambiguos.
+    if (name.startsWith('Legacy')) continue;
+    for (const field of Object.keys(schema?.properties ?? {})) {
+      if (legacyPhysicalFields.has(field)) {
+        errors.push(`schema ${name}: campo físico legacy ${field}; usar su equivalente _milesimas`);
+      }
+    }
+  }
   return errors;
 }
 
@@ -211,6 +318,24 @@ function selfTest(documentValue, routes) {
     }],
     ['paginación faltante', (value) => {
       value.paths['/api/sales'].get.parameters = value.paths['/api/sales'].get.parameters.filter((entry) => entry.name !== 'limit');
+    }],
+    ['respuesta sin esquema', (value) => {
+      delete value.paths['/api/products'].get.responses['200'].content['application/json'].schema;
+    }],
+    ['campo físico legacy', (value) => {
+      value.components.schemas.Product.properties.stock_on_hand = { type: 'integer' };
+    }],
+    ['default de metadatos como requerido', (value) => {
+      value.components.schemas.SaleMetadataBackupInput.required.push('discount_cents');
+    }],
+    ['sync básico en el endpoint ampliado', (value) => {
+      value.paths['/api/sync/changes'].get.responses['200'].content['application/json'].schema.$ref = '#/components/schemas/SyncChanges';
+    }],
+    ['campo extendido requerido en restore legacy', (value) => {
+      value.components.schemas.LegacyBackupInput.required.push('branches');
+    }],
+    ['nullable perdido', (value) => {
+      value.components.schemas.Product.properties.codigo_barras.type = 'string';
     }]
   ];
   for (const [name, mutate] of cases) {

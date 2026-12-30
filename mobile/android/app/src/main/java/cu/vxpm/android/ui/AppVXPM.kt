@@ -139,9 +139,7 @@ fun AppVXPM(
     VXPMTheme(temaOscuro = usarOscuro) {
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
-        val rutasVisibles = remember(estado.esPrincipal) {
-            RutaApp.entries.filter { estado.esPrincipal || !it.soloPrincipal }
-        }
+        val rutasVisibles = estado.rutasPermitidas
 
         ModalNavigationDrawer(
             modifier = modifier,
@@ -200,7 +198,7 @@ fun AppVXPM(
                     bottomBar = {
                         if (!esAncha) {
                             NavigationBar(modifier = Modifier.testTag("barra-inferior")) {
-                                RUTAS_BARRA_INFERIOR.forEach { r ->
+                                RUTAS_BARRA_INFERIOR.filter { estado.puedeAbrir(it) }.forEach { r ->
                                     NavigationBarItem(
                                         selected = estado.ruta == r,
                                         onClick = { vm.navegar(r) },
@@ -231,7 +229,7 @@ fun AppVXPM(
                                         .fillMaxHeight()
                                         .testTag("navigation-rail"),
                                 ) {
-                                    RUTAS_BARRA_INFERIOR.forEach { r ->
+                                    RUTAS_BARRA_INFERIOR.filter { estado.puedeAbrir(it) }.forEach { r ->
                                         NavigationRailItem(
                                             selected = estado.ruta == r,
                                             onClick = { vm.navegar(r) },
@@ -251,6 +249,16 @@ fun AppVXPM(
                             }
 
                             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                estado.info?.permisosError?.let { error ->
+                                    Text(
+                                        text = error,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(VXPMEspaciado.sm),
+                                    )
+                                }
                                 BannerTrialSiAplica(estado, vm)
                                 ContenidoPrincipal(
                                     estado = estado,
@@ -459,6 +467,15 @@ private fun ContenidoPrincipal(
                     onIrRespaldo = { vm.navegar(RutaApp.RESPALDO) },
                     onIrRegistros = { vm.navegar(RutaApp.REGISTROS) },
                 )
+            }
+        }
+        !estado.puedeAbrir(estado.ruta) -> {
+            Box(modifier = modifier.fillMaxSize().padding(VXPMEspaciado.md), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Acceso restringido", style = MaterialTheme.typography.titleMedium)
+                    Text("No tienes permisos para este módulo.", style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = { vm.navegar(RutaApp.AJUSTES) }) { Text("Ir a Ajustes") }
+                }
             }
         }
         else -> when (estado.ruta) {

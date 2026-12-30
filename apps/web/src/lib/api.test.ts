@@ -3,8 +3,8 @@ import { availableStock, errorMessage, formatDate, formatMoney, isLowStock } fro
 
 describe('formatters and inventory rules', () => {
   it('calculates available stock without hiding reserved units', () => {
-    expect(availableStock({ stock_on_hand: 10, stock_reserved: 3 })).toBe(7);
-    expect(isLowStock({ stock_on_hand: 5, stock_reserved: 3, low_stock_threshold: 2 })).toBe(true);
+    expect(availableStock({ stock_on_hand_milesimas: 10000, stock_reserved_milesimas: 3000 })).toBe(7000);
+    expect(isLowStock({ stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 3000, low_stock_threshold_milesimas: 2000 })).toBe(true);
   });
 
   it('formats cents as money', () => {
@@ -12,8 +12,8 @@ describe('formatters and inventory rules', () => {
   });
 
   it('marks stock at or below the threshold as low', () => {
-    expect(isLowStock({ stock_on_hand: 5, stock_reserved: 0, low_stock_threshold: 5 })).toBe(true);
-    expect(isLowStock({ stock_on_hand: 8, stock_reserved: 0, low_stock_threshold: 5 })).toBe(false);
+    expect(isLowStock({ stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 0, low_stock_threshold_milesimas: 5000 })).toBe(true);
+    expect(isLowStock({ stock_on_hand_milesimas: 8000, stock_reserved_milesimas: 0, low_stock_threshold_milesimas: 5000 })).toBe(false);
   });
 
   it('formats valid dates and marks invalid dates', () => {

@@ -5,7 +5,8 @@
   import { goto } from '$app/navigation';
   import { cancelSale, createSale, getSaleDetail, listContacts, listProducts, listSalesPage, pendingOfflineCount } from '#lib/api.ts';
   import { canManageCatalog, canManageSales } from '#lib/authz.ts';
-  import { availableStock, errorMessage, formatDate, formatMoney } from '#lib/format.ts';
+  import { availableStock, errorMessage, formatDate, formatMoney, formatQuantity } from '#lib/format.ts';
+  import { parseQuantity, subtotalCents as calculateSubtotalCents } from '#lib/quantity.ts';
   import { user } from '#lib/session.ts';
   import type { Contact, Product, Sale, SaleDetail, SaleLineInput } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
@@ -14,12 +15,19 @@
   import Modal from '#lib/components/Modal.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
 
+  interface SaleLineForm {
+    product_id: string;
+    /** Valor de formulario en unidades; se convierte a milésimas al enviar. */
+    quantity: number | string;
+    unit_price_cents: number;
+  }
+
   let products: Product[] = $state([]);
   let customers: Contact[] = $state([]);
   let sales: Sale[] = $state([]);
   let salesTotal: number | null = $state(null);
   let loadingMoreSales = $state(false);
-  let lines: SaleLineInput[] = $state([newLine()]);
+  let lines: SaleLineForm[] = $state([newLine()]);
   let customerId = $state('');
   let paymentMethod = $state('');
   let notes = $state('');
@@ -35,14 +43,22 @@
   let cancelReason = $state('');
   let cancelling = $state(false);
 
-  let canWrite = $derived(canManageSales($user?.role));
-  let canCancel = $derived(canManageCatalog($user?.role));
-  let subtotalCents = $derived(lines.reduce((total, line) => total + (Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0), 0));
+  let canWrite = $derived(canManageSales($user));
+  let canCancel = $derived(canManageCatalog($user));
+  let subtotalCents = $derived(lines.reduce((total, line) => total + lineSubtotal(line), 0));
   let totalCents = $derived(subtotalCents + (Number(taxCents) || 0) - (Number(discountCents) || 0));
   let hasMoreSales = $derived(salesTotal === null ? sales.length >= 50 : sales.length < salesTotal);
 
-  function newLine(): SaleLineInput {
+  function newLine(): SaleLineForm {
     return { product_id: '', quantity: 1, unit_price_cents: 0 };
+  }
+
+  function lineSubtotal(line: SaleLineForm): number {
+    try {
+      return calculateSubtotalCents(Number(line.unit_price_cents), parseQuantity(line.quantity));
+    } catch {
+      return 0;
+    }
   }
 
   onMount(() => {
@@ -87,7 +103,7 @@
       const product = products.find((item) => item.id === value);
       lines = lines.map((line, position) => position === index ? { ...line, product_id: value, unit_price_cents: product?.price_cents ?? line.unit_price_cents } : line);
     } else if (key === 'quantity') {
-      lines = lines.map((line, position) => position === index ? { ...line, quantity: Number(value) } : line);
+      lines = lines.map((line, position) => position === index ? { ...line, quantity: value } : line);
     } else {
       lines = lines.map((line, position) => position === index ? { ...line, unit_price_cents: Number(value) } : line);
     }
@@ -98,13 +114,18 @@
 
   function validLines(): boolean {
     const quantities = new Map<string, number>();
-    for (const line of lines) {
-      const quantity = Number(line.quantity);
-      const price = Number(line.unit_price_cents);
-      if (!line.product_id.trim() || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(quantity * price)) return false;
-      const aggregate = (quantities.get(line.product_id) || 0) + quantity;
-      if (!Number.isSafeInteger(aggregate)) return false;
-      quantities.set(line.product_id, aggregate);
+    try {
+      for (const line of lines) {
+        const quantityMilesimas = parseQuantity(line.quantity);
+        const price = Number(line.unit_price_cents);
+        if (!line.product_id.trim() || quantityMilesimas <= 0 || !Number.isSafeInteger(price) || price < 0) return false;
+        calculateSubtotalCents(price, quantityMilesimas);
+        const aggregate = (quantities.get(line.product_id) || 0) + quantityMilesimas;
+        if (!Number.isSafeInteger(aggregate)) return false;
+        quantities.set(line.product_id, aggregate);
+      }
+    } catch {
+      return false;
     }
     return Number.isSafeInteger(subtotalCents) && Number.isSafeInteger(totalCents) && totalCents >= 0;
   }
@@ -112,11 +133,16 @@
   async function submitSale(): Promise<void> {
     error = '';
     success = '';
-    if (!validLines()) { error = 'Completa productos, cantidades enteras, precios y totales dentro del rango permitido.'; return; }
+    if (!validLines()) { error = 'Completa productos, cantidades válidas (hasta tres decimales), precios y totales dentro del rango permitido.'; return; }
     saving = true;
     try {
+      const saleLines: SaleLineInput[] = lines.map((line) => ({
+        product_id: line.product_id,
+        quantity_milesimas: parseQuantity(line.quantity),
+        unit_price_cents: Number(line.unit_price_cents)
+      }));
       const pendingBefore = pendingOfflineCount();
-      await createSale(lines, {
+      await createSale(saleLines, {
         customer_id: customerId || null,
         payment_method: paymentMethod.trim() || null,
         notes: notes.trim() || null,
@@ -198,11 +224,11 @@
       <div class="vxp-stack" style="gap:1rem">{#each lines as line, index (index)}
         <fieldset style="border:1px solid var(--border);border-radius:.75rem;padding:1rem;margin:0"><legend class="small" style="padding:0 .4rem">Línea {index + 1}</legend>
           <div class="form-grid">
-            <div class="field field-full"><label for={`sale-product-${index}`}>Producto</label><select id={`sale-product-${index}`} value={line.product_id} onchange={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona un producto</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {availableStock(product)} uds. · {formatMoney(product.price_cents)}</option>{/each}</select></div>
-            <div class="field"><label for={`sale-quantity-${index}`}>Cantidad</label><input id={`sale-quantity-${index}`} type="number" min="1" step="1" value={line.quantity} oninput={(event) => updateLine(index, 'quantity', event)} required /></div>
+            <div class="field field-full"><label for={`sale-product-${index}`}>Producto</label><select id={`sale-product-${index}`} value={line.product_id} onchange={(event) => updateLine(index, 'product_id', event)} required><option value="">Selecciona un producto</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {formatQuantity(availableStock(product))} uds. · {formatMoney(product.price_cents)}</option>{/each}</select></div>
+            <div class="field"><label for={`sale-quantity-${index}`}>Cantidad</label><input id={`sale-quantity-${index}`} type="number" min="0.001" step="0.001" value={line.quantity} oninput={(event) => updateLine(index, 'quantity', event)} required /></div>
             <div class="field"><label for={`sale-price-${index}`}>Precio unitario (centavos)</label><input id={`sale-price-${index}`} type="number" min="0" step="1" value={line.unit_price_cents} oninput={(event) => updateLine(index, 'unit_price_cents', event)} required /></div>
           </div>
-          <div class="row-between" style="margin-top:.75rem"><span class="small muted">Subtotal: <strong>{formatMoney((Number(line.quantity) || 0) * (Number(line.unit_price_cents) || 0))}</strong></span>{#if lines.length > 1}<button class="button button-ghost button-small" type="button" onclick={() => removeLine(index)}>Quitar línea</button>{/if}</div>
+          <div class="row-between" style="margin-top:.75rem"><span class="small muted">Subtotal: <strong>{formatMoney(lineSubtotal(line))}</strong></span>{#if lines.length > 1}<button class="button button-ghost button-small" type="button" onclick={() => removeLine(index)}>Quitar línea</button>{/if}</div>
         </fieldset>
       {/each}</div>
       <div class="form-grid" style="margin-top:1rem">
@@ -221,7 +247,7 @@
   <section class="vxp-card">
     <div class="section-header"><div><h2>Ventas recientes</h2></div><span class="badge badge-primary">{salesTotal === null ? sales.length : `${sales.length} de ${salesTotal}`}</span></div>
     {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
-      <div class="vxp-stack" style="gap:.75rem">{#each sales as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${line.quantity}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} onclick={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
+      <div class="vxp-stack" style="gap:.75rem">{#each sales as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${formatQuantity(line.quantity_milesimas)}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} onclick={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
     {:else}<div class="empty-state"><h3>Sin ventas</h3></div>{/if}
     {#if hasMoreSales && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMoreSales} onclick={loadMoreSales}>{loadingMoreSales ? 'Cargando…' : 'Cargar más ventas'}</button>{/if}
   </section>

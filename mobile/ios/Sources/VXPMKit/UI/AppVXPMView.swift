@@ -24,6 +24,15 @@ public struct AppVXPMView: View {
         VStack(spacing: 0) {
             contenidoRaiz
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top) {
+                    if let error = estado.info?.permisosError, estado.inicializado {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
+                }
             HostToasts(toasts: estado.toasts) { id in
                 estado.cerrarToast(id: id)
             }
@@ -63,9 +72,18 @@ public struct AppVXPMView: View {
             NavigationStack {
                 vistaBloqueoRevocado
             }
-        } else if estado.licenciaBloqueada {
+        } else if estado.licenciaBloqueada && !estado.puedeAcceder(a: estado.rutaActual) {
             NavigationStack {
                 vistaBloqueoLicencia
+            }
+        } else if !estado.puedeAcceder(a: estado.rutaActual) {
+            NavigationStack {
+                VStack(spacing: VXPMEspaciado.md) {
+                    Text("Acceso restringido").font(.title2)
+                    Text("No tienes permisos para este módulo.")
+                    Button("Ir a Ajustes") { estado.navegar(a: .ajustes) }
+                }
+                .padding()
             }
         } else if sizeClass == .regular {
             navegacionAmplia
@@ -179,41 +197,52 @@ public struct AppVXPMView: View {
     private var navegacionCompacta: some View {
         TabView(selection: $pestanaCompacta) {
             NavigationStack {
-                PantallaInicio(estado: estado)
-                    .toolbar { barraLocal }
+                if estado.puedeAcceder(a: .inicio) {
+                    PantallaInicio(estado: estado)
+                        .toolbar { barraLocal }
+                } else {
+                    Text("No tienes permisos para el panel.")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             .tabItem {
                 Label { Text(Textos.t("nav_inicio")) } icon: { RutaApp.inicio.icono.imagen }
             }
             .tag(PestanaCompacta.inicio)
 
-            NavigationStack {
-                PantallaVenta(estado: estado)
-                    .toolbar { barraLocal }
+            if estado.puedeAbrir(.venta) {
+                NavigationStack {
+                    PantallaVenta(estado: estado)
+                        .toolbar { barraLocal }
+                }
+                .tabItem {
+                    Label { Text(Textos.t("nav_venta")) } icon: { RutaApp.venta.icono.imagen }
+                }
+                .badge(estado.carrito.count)
+                .tag(PestanaCompacta.venta)
             }
-            .tabItem {
-                Label { Text(Textos.t("nav_venta")) } icon: { RutaApp.venta.icono.imagen }
-            }
-            .badge(estado.carrito.count)
-            .tag(PestanaCompacta.venta)
 
-            NavigationStack {
-                PantallaTurno(estado: estado)
-                    .toolbar { barraLocal }
+            if estado.puedeAbrir(.turno) {
+                NavigationStack {
+                    PantallaTurno(estado: estado)
+                        .toolbar { barraLocal }
+                }
+                .tabItem {
+                    Label { Text(Textos.t("nav_turno")) } icon: { RutaApp.turno.icono.imagen }
+                }
+                .tag(PestanaCompacta.turno)
             }
-            .tabItem {
-                Label { Text(Textos.t("nav_turno")) } icon: { RutaApp.turno.icono.imagen }
-            }
-            .tag(PestanaCompacta.turno)
 
-            NavigationStack {
-                PantallaInventario(estado: estado)
-                    .toolbar { barraLocal }
+            if estado.puedeAbrir(.inventario) {
+                NavigationStack {
+                    PantallaInventario(estado: estado)
+                        .toolbar { barraLocal }
+                }
+                .tabItem {
+                    Label { Text(Textos.t("nav_inventario")) } icon: { RutaApp.inventario.icono.imagen }
+                }
+                .tag(PestanaCompacta.inventario)
             }
-            .tabItem {
-                Label { Text(Textos.t("nav_inventario")) } icon: { RutaApp.inventario.icono.imagen }
-            }
-            .tag(PestanaCompacta.inventario)
 
             NavigationStack {
                 menuMas

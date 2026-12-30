@@ -3,12 +3,12 @@
 
   import { onMount } from 'svelte';
   import { downloadBackup, gatewayHealth, getSettings, listAuditEvents, pendingOfflineCount, refreshAuthoritativeCache, restoreBackup, syncPendingOperations, updateSettings } from '#lib/api.ts';
-  import { canManageSettings, canManageUsers } from '#lib/authz.ts';
+  import { canManageSettings, canManageUsers, canReadCommercial } from '#lib/authz.ts';
   import { configureFormatting, errorMessage, formatDate } from '#lib/format.ts';
   import { clearOfflineData, pendingOperations } from '#lib/offline.ts';
   import { setTheme, theme } from '#lib/theme.ts';
   import { user } from '#lib/session.ts';
-  import type { AuditEvent, Backup, Settings } from '#lib/types.ts';
+  import type { AuditEvent, BackupInput, Settings } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
@@ -22,7 +22,8 @@
   let settingsAvailable = $state(true);
   let savingSettings = $state(false);
   let audit: AuditEvent[] = $state([]);
-  let isAdmin = $derived(canManageSettings($user?.role) && canManageUsers($user?.role));
+  let isAdmin = $derived(canManageSettings($user) && canManageUsers($user));
+  let canSyncCommercial = $derived(canReadCommercial($user));
   let queue = $derived(pendingOperations());
 
   function refreshPending(): void { pending = pendingOfflineCount(); }
@@ -49,6 +50,10 @@
   }
 
   async function synchronize(): Promise<void> {
+    if (!canSyncCommercial) {
+      message = 'Tu permiso de Administración no incluye sincronización comercial; la cola local se conserva.';
+      return;
+    }
     syncing = true;
     error = '';
     message = '';
@@ -65,6 +70,11 @@
 
   async function refresh(): Promise<void> {
     error = '';
+    if (!canSyncCommercial) {
+      await loadSettings();
+      message = 'Solo se actualizaron los ajustes; la caché comercial requiere un permiso operativo.';
+      return;
+    }
     try { await refreshAuthoritativeCache(); message = 'Caché actualizada con el servidor.'; await loadSettings(); }
     catch (cause) { error = errorMessage(cause); }
   }
@@ -94,12 +104,12 @@
     if (!file) return;
     error = '';
     try {
-      const backup = JSON.parse(await file.text()) as Backup;
-      if (backup.format_version !== 1 && backup.format_version !== 2) throw new Error('La versión del respaldo no es compatible.');
+      const backup = JSON.parse(await file.text()) as BackupInput;
+      if (backup.format_version !== 1 && backup.format_version !== 2 && backup.format_version !== 3) throw new Error('La versión del respaldo no es compatible.');
       if (!window.confirm('La restauración sustituirá los datos comerciales actuales. ¿Continuar?')) { input.value = ''; return; }
       await restoreBackup(backup);
       message = 'Respaldo restaurado.';
-      await refreshAuthoritativeCache();
+      if (canSyncCommercial) await refreshAuthoritativeCache();
       await loadSettings();
       await loadAudit();
     } catch (cause) { error = errorMessage(cause); }
@@ -149,8 +159,9 @@
   <section class="vxp-card">
     <div class="section-header"><div><h2>Operaciones pendientes</h2></div><span class="badge badge-primary">{pending}</span></div>
     <p class="small">Los cambios compatibles se guardan offline.</p>
-    <div class="row"><button class="button button-secondary" type="button" onclick={synchronize} disabled={syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button><button class="button button-ghost" type="button" onclick={refresh}>Refrescar caché</button><button class="button button-danger" type="button" onclick={clearLocal} disabled={syncing}>Borrar datos locales</button></div>
+    <div class="row"><button class="button button-secondary" type="button" onclick={synchronize} disabled={syncing || !canSyncCommercial}>{syncing ? 'Sincronizando…' : 'Sincronizar ahora'}</button><button class="button button-ghost" type="button" onclick={refresh} disabled={!canSyncCommercial}>Refrescar caché</button><button class="button button-danger" type="button" onclick={clearLocal} disabled={syncing}>Borrar datos locales</button></div>
     {#if queue.length}<ul class="small">{#each queue as operation (operation.id)}<li>{operation.method} {operation.path}</li>{/each}</ul>{/if}
+    {#if !canSyncCommercial}<p class="field-hint">La sincronización comercial requiere Gestión, Ventas o Monitoreo; la cola local se conserva.</p>{/if}
     <p class="field-hint">Un conflicto de revisión detiene la cola. No se sobrescribe el cambio del servidor.</p>
   </section>
 

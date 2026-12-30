@@ -1,0 +1,11 @@
+[package]
+name = "vxp-contracts"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["VXP contributors"]
+description = "Contratos MIT compartidos de permisos y roles comerciales de VXP."
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

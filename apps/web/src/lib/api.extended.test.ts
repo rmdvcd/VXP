@@ -30,17 +30,17 @@ import {
   updateSettings
 } from './api';
 import { cacheGet, clearOfflineData } from './offline';
-import type { Backup, Product, Sale, SaleDetail, Settings } from './types';
+import type { BackupInput, Product, Sale, SaleDetail, Settings } from './types';
 
 const settings: Settings = { currency: 'PEN', locale: 'es-PE', time_zone: 'America/Lima', utc_offset_minutes: -300 };
 const product: Product = {
   id: 'product-1', sku: 'A-1', name: 'Producto', category: 'Prueba', price_cents: 1000,
-  stock_on_hand: 5, stock_reserved: 0, low_stock_threshold: 2, active: true, revision: 1,
+  stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 0, low_stock_threshold_milesimas: 2000, active: true, revision: 1,
   updated_at: '2026-12-18T12:00:00Z'
 };
 const sale: Sale = {
   id: 'sale-1',
-  lines: [{ id: 'line-1', product_id: product.id, quantity: 1, unit_price_cents: 1000, line_total_cents: 1000 }],
+  lines: [{ id: 'line-1', product_id: product.id, quantity_milesimas: 1000, unit_price_cents: 1000, line_total_cents: 1000 }],
   total_cents: 1000, revision: 1, created_at: '2026-12-18T12:00:00Z'
 };
 const detail: SaleDetail = {
@@ -51,8 +51,8 @@ const detail: SaleDetail = {
     cancelled_at: null, cancellation_reason: null
   }
 };
-const backup: Backup = {
-  format_version: 1, created_at: sale.created_at, products: [product], sales: [detail],
+const backup: BackupInput = {
+  format_version: 3, created_at: sale.created_at, products: [product], sales: [detail],
   customers: [], settings
 };
 
@@ -105,10 +105,10 @@ describe('API client_extended', () => {
       () => updateContact('customers', 'customer-1', { name: 'Cliente', expected_revision: 1 }),
       () => listBranches(),
       () => listReservations(),
-      () => createReservation(product.id, 1, 1),
+      () => createReservation(product.id, 1000, 1),
       () => releaseReservation('reservation-1'),
       () => listTransfers(),
-      () => createTransfer({ product_id: product.id, to_branch_id: 'branch-2', quantity: 1, expected_revision: 1 }),
+      () => createTransfer({ product_id: product.id, to_branch_id: 'branch-2', quantity_milesimas: 1000, expected_revision: 1 }),
       () => completeTransfer('transfer-1', 1),
       () => getSettings(),
       () => updateSettings(settings),

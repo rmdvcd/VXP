@@ -1,9 +1,11 @@
 import { browser } from '$app/env';
+import { PERMISSIONS } from './types';
 import type {
   AuthResponse,
   AdvancedReport,
   AuditEvent,
-  Backup,
+  BackupInput,
+  ExtendedSyncChanges,
   Branch,
   BranchListResponse,
   Contact,
@@ -20,12 +22,12 @@ import type {
   StockReservation,
   StockTransfer,
   Summary,
-  SyncChanges,
   User,
   UserInput,
   UserUpdateInput,
   ListPagination,
-  PageResult
+  PageResult,
+  Permission
 } from './types';
 import {
   applySyncChanges,
@@ -94,14 +96,28 @@ export function getStoredUser(): User | null {
   try {
     const parsed = JSON.parse(value) as Partial<User> | null;
     if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string' || !parsed.role) return null;
-    // Las sesiones anteriores no tenían el campo active; se consideran activas.
-    return {
-      ...parsed,
-      active: parsed.active !== false,
-      branch_ids: Array.isArray(parsed.branch_ids)
-        ? parsed.branch_ids.filter((id): id is string => typeof id === 'string')
-        : undefined
-    } as User;
+    const rawPermissions = parsed.permissions as unknown;
+    let storedPermissions: Permission[] | undefined;
+    if (rawPermissions !== undefined) {
+      if (!Array.isArray(rawPermissions) || rawPermissions.some((permission) =>
+        typeof permission !== 'string' || !PERMISSIONS.includes(permission as Permission)
+      )) return null;
+      storedPermissions = [...new Set(rawPermissions as Permission[])];
+    } else if (parsed.permissions_overridden === true) {
+      // Un override declarado sin su lista no es una sesión válida.
+      return null;
+    }
+    // Las sesiones anteriores no tenían active ni permissions; se consideran
+    // activas y heredan los defaults del rol hasta refresh desde /api/me.
+    const normalized = { ...parsed, active: parsed.active !== false } as User;
+    if (Array.isArray(parsed.branch_ids)) {
+      normalized.branch_ids = parsed.branch_ids.filter((id): id is string => typeof id === 'string');
+    }
+    if (storedPermissions !== undefined) normalized.permissions = storedPermissions;
+    if (parsed.permissions_overridden !== undefined) {
+      normalized.permissions_overridden = parsed.permissions_overridden === true;
+    }
+    return normalized;
   } catch { return null; }
 }
 
@@ -180,7 +196,7 @@ function isOfflineMutation(path: string, options: RequestInit): boolean {
   return false;
 }
 
-function offlineMutation<T>(path: string, options: RequestInit, operationId: string): T {
+function offlineMutation<T>(path: string, options: RequestInit, operationId: string, branch: string): T {
   const method = (options.method || 'POST').toUpperCase() as PendingOperation['method'];
   let body: Record<string, unknown> = {};
   if (options.body) {
@@ -193,15 +209,15 @@ function offlineMutation<T>(path: string, options: RequestInit, operationId: str
   }
   let operation: PendingOperation;
   try {
-    operation = enqueueOperation(method, path.split('?')[0], body, operationId);
+    operation = enqueueOperation(method, path.split('?')[0], body, operationId, branch);
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'No se pudo guardar la operación offline.';
     throw new ApiError(message, 0);
   }
   try {
-    return enqueueMutation(operation) as T;
+    return enqueueMutation(operation, branch) as T;
   } catch (cause) {
-    try { removeOperation(operation.id); } catch { /* conserva el error original */ }
+    try { removeOperation(operation.id, branch); } catch { /* conserva el error original */ }
     const message = cause instanceof Error ? cause.message : 'No se pudo guardar la operación offline.';
     throw new ApiError(message, 0);
   }
@@ -228,7 +244,7 @@ async function request<T>(
   try {
     response = await fetch(apiUrl(path), { ...options, headers });
   } catch {
-    if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
+    if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId, branch);
     if (method === 'GET') {
       const cached = (fallback ? fallback() : cachedGet(path, API_SOURCE, branch)) as T | undefined;
       if (cached !== undefined) return cached;
@@ -243,7 +259,7 @@ async function request<T>(
         const cached = (fallback ? fallback() : cachedGet(path, API_SOURCE, branch)) as T | undefined;
         if (cached !== undefined) return cached;
       }
-      if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId);
+      if (canQueueOffline && operationId) return offlineMutation<T>(path, options, operationId, branch);
     }
     throw await responseError(response);
   }
@@ -266,7 +282,7 @@ function withPagination(path: string, pagination?: ListPagination): string {
   return `${path}${path.includes('?') ? '&' : '?'}${query.toString()}`;
 }
 
-async function requestPage<T>(path: string, pagination: ListPagination): Promise<PageResult<T>> {
+async function requestPage<T>(path: string, pagination: ListPagination, branch = getActiveBranch()): Promise<PageResult<T>> {
   const limit = Math.min(100, Math.max(1, pagination.limit ?? 50));
   const offset = Math.max(0, pagination.offset ?? 0);
   const paginatedPath = withPagination(path, pagination);
@@ -276,10 +292,11 @@ async function requestPage<T>(path: string, pagination: ListPagination): Promise
     {},
     (response) => { total = responseTotal(response); },
     () => {
-      const cached = cachedPage(paginatedPath, API_SOURCE);
+      const cached = cachedPage(paginatedPath, API_SOURCE, branch);
       if (!cached) return undefined;
       return { items: cached.items as T[], total: cached.total, limit, offset };
-    }
+    },
+    branch
   );
   if (Array.isArray(result)) return { items: result, total, limit, offset };
   return result;
@@ -345,10 +362,11 @@ export const createSale = (lines: SaleLineInput[], options: SaleOptions = {}) =>
   request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify({ lines, ...options }) });
 export const getSaleDetail = (id: string) => request<SaleDetail>(`/api/sales/${encodeURIComponent(id)}`);
 export const cancelSale = async (id: string, input: { expected_revision: number; reason: string }): Promise<SaleDetail> => {
+  const branch = getActiveBranch();
   const detail = await request<SaleDetail>(`/api/sales/${encodeURIComponent(id)}/cancel`, {
     method: 'POST', body: JSON.stringify(input)
-  });
-  cacheGet(`/api/sales/${encodeURIComponent(id)}`, detail, API_SOURCE);
+  }, undefined, undefined, branch);
+  cacheGet(`/api/sales/${encodeURIComponent(id)}`, detail, API_SOURCE, null, branch);
   return detail;
 };
 
@@ -380,9 +398,9 @@ export const updateUserBranches = (id: string, branchIds: string[]) =>
   });
 
 export const listReservations = () => request<StockReservation[]>('/api/reservations');
-export const createReservation = (productId: string, quantity: number, expectedRevision?: number) =>
+export const createReservation = (productId: string, quantity_milesimas: number, expectedRevision?: number) =>
   request<StockReservation>(`/api/products/${encodeURIComponent(productId)}/reservations`, {
-    method: 'POST', body: JSON.stringify({ quantity, expected_revision: expectedRevision ?? null })
+    method: 'POST', body: JSON.stringify({ quantity_milesimas, expected_revision: expectedRevision ?? null })
   });
 export const releaseReservation = (id: string) =>
   request<StockReservation>(`/api/reservations/${encodeURIComponent(id)}`, {
@@ -392,7 +410,7 @@ export const listTransfers = () => request<StockTransfer[]>('/api/stock/transfer
 export const createTransfer = (input: {
   product_id: string;
   to_branch_id: string;
-  quantity: number;
+  quantity_milesimas: number;
   expected_revision: number;
 }) => request<StockTransfer>('/api/stock/transfers', {
   method: 'POST', body: JSON.stringify(input)
@@ -404,8 +422,9 @@ export const completeTransfer = (id: string, expectedRevision: number) =>
 
 export const getSettings = (branch = getActiveBranch()) => request<Settings>('/api/settings', {}, undefined, undefined, branch);
 export const updateSettings = async (input: Settings): Promise<Settings> => {
-  const settings = await request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) });
-  cacheGet('/api/settings', settings, API_SOURCE);
+  const branch = getActiveBranch();
+  const settings = await request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) }, undefined, undefined, branch);
+  cacheGet('/api/settings', settings, API_SOURCE, null, branch);
   return settings;
 };
 export const getAdvancedReport = (from?: number, to?: number) => {
@@ -417,10 +436,10 @@ export const getAdvancedReport = (from?: number, to?: number) => {
 };
 export const getSummary = (branch = getActiveBranch()) => request<Summary>('/api/reports/summary', {}, undefined, undefined, branch);
 export const getLowStock = (branch = getActiveBranch()) => request<Product[]>('/api/reports/low-stock', {}, undefined, undefined, branch);
-export const getSyncChanges = async (since = 0, allNow = false, branch = getActiveBranch()): Promise<SyncChanges> => {
+export const getSyncChanges = async (since = 0, allNow = false, branch = getActiveBranch()): Promise<ExtendedSyncChanges> => {
   const query = new URLSearchParams({ since: String(since) });
   if (allNow) query.set('all_now', 'true');
-  const changes = await request<SyncChanges>(`/api/sync/changes?${query.toString()}`, {}, undefined, undefined, branch);
+  const changes = await request<ExtendedSyncChanges>(`/api/sync/changes?${query.toString()}`, {}, undefined, undefined, branch);
   applySyncChanges(changes, API_SOURCE, allNow, branch);
   return changes;
 };
@@ -433,7 +452,7 @@ export const createUser = (input: UserInput) =>
   request<User>('/api/users', { method: 'POST', body: JSON.stringify(input) });
 export const updateUser = (id: string, input: UserUpdateInput) =>
   request<User>(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) });
-export const restoreBackup = (input: Backup) =>
+export const restoreBackup = (input: BackupInput) =>
   request<RestoreResult>('/api/backup/restore', { method: 'POST', body: JSON.stringify(input) });
 
 export function pendingOfflineCount(): number { return pendingCount(); }
@@ -466,8 +485,8 @@ export function syncPendingOperations(refreshAfter = false): Promise<FlushResult
   }
 
   const running = flushPendingOperations(async (operation) => {
-    const operationBranch = operation.branchId || 'main';
-    const mapped = operationForSync(operation);
+    const operationBranch = operation.branchId || branch;
+    const mapped = operationForSync(operation, operationBranch);
     const path = mapped.method === 'DELETE' && mapped.body.expected_revision !== undefined
       ? `${mapped.path}?expected_revision=${encodeURIComponent(String(mapped.body.expected_revision))}`
       : mapped.path;
@@ -549,8 +568,8 @@ function offlineExport(kind: 'products' | 'sales', format: 'csv' | 'json'): void
   }
   if (kind === 'products') {
     const products = value as Product[];
-    const rows = products.map((product) => [product.id, product.sku, product.name, product.category, product.price_cents, product.stock_on_hand, product.stock_reserved, product.revision]);
-    const header = 'id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision';
+    const rows = products.map((product) => [product.id, product.sku, product.codigo_barras ?? '', product.name, product.category, product.price_cents, product.stock_on_hand_milesimas, product.stock_reserved_milesimas, product.revision]);
+    const header = 'id,sku,codigo_barras,nombre,categoria,precio_centavos,existencias_milesimas,reservadas_milesimas,revision';
     downloadBlob(new Blob([[header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n')], { type: 'text/csv' }), filename);
   } else {
     const sales = value as Sale[];

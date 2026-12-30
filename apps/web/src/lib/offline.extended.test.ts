@@ -11,14 +11,14 @@ import type { Contact, Product, Sale, SaleDetail, SyncChanges } from './types';
 
 const product: Product = {
   id: 'product-1', sku: 'A-1', name: 'Producto', category: null,
-  price_cents: 1000, stock_on_hand: 5, stock_reserved: 0,
-  low_stock_threshold: 2, active: true, revision: 1,
+  price_cents: 1000, stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 0,
+  low_stock_threshold_milesimas: 2000, active: true, revision: 1,
   updated_at: '2026-12-18T12:00:00Z'
 };
 
 const sale: Sale = {
   id: 'sale-1', lines: [{
-    id: 'line-1', product_id: product.id, quantity: 1,
+    id: 'line-1', product_id: product.id, quantity_milesimas: 1000,
     unit_price_cents: 1000, line_total_cents: 1000
   }], total_cents: 1000, revision: 1, created_at: new Date().toISOString()
 };

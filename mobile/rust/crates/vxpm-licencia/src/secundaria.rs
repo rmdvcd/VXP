@@ -6,7 +6,9 @@
 //! licencia comercial propia, pero sí un `SubToken` válido emitido y firmado por el principal
 //! vinculado a su `DeviceId` y a su `local_id` asignado (`LIC-09`).
 
-use vxpm_core::{AppResult, Clock, LocalId, VXPMError};
+use vxpm_core::{
+    normalizar_permisos, parsear_permiso, AppResult, Clock, LocalId, VXPMError,
+};
 use vxpm_crypto::{ClavePublicaEd25519, Signer};
 
 use crate::codec::SubToken;
@@ -22,15 +24,19 @@ pub struct PermisoSecundariaVerificado {
     pub principal_lic_id: String,
     /// Local único asignado (`LOC-05`).
     pub local_id: LocalId,
-    /// Permisos operativos habilitados (ej. `VENDER`, `TURNO`, `STOCK`).
+    /// Módulos canónicos habilitados: `administration`, `management`, `sales`, `monitoring`.
     pub permisos: Vec<String>,
 }
 
 impl PermisoSecundariaVerificado {
-    /// Indica si incluye el permiso `codigo` (comparación exacta en mayúsculas).
+    /// Indica si incluye un módulo canónico o su alias legacy.
     #[must_use]
     pub fn tiene_permiso(&self, codigo: &str) -> bool {
-        self.permisos.iter().any(|p| p == codigo)
+        parsear_permiso(codigo).is_some_and(|permiso| {
+            self.permisos
+                .iter()
+                .any(|actual| parsear_permiso(actual) == Some(permiso))
+        })
     }
 }
 
@@ -69,11 +75,13 @@ impl VerificadorPermisoSecundaria {
             return Err(VXPMError::LicenciaRevocada);
         }
 
+        let permisos = normalizar_permisos(&token.payload.permisos)
+            .map_err(|_| VXPMError::SubTokenInvalido)?;
         Ok(PermisoSecundariaVerificado {
             token_id: token.payload.token_id.clone(),
             principal_lic_id: token.payload.principal_lic_id.clone(),
             local_id: token.payload.local_id.clone(),
-            permisos: token.payload.permisos.clone(),
+            permisos,
         })
     }
 

@@ -4,7 +4,7 @@ use axum::{
     Json,
 };
 use serde_json::json;
-use vxp_core::model::CoreError;
+use vxp_web_core::model::CoreError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {

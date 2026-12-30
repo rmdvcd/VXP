@@ -18,7 +18,7 @@ Núcleo de dominio (crates/vxp-core)
 
 La extensión **VXP-M** se encuentra en `mobile/` e incluye Android, iOS y la fachada UniFFI heredada; consulta [su guía](mobile/README.md). No se importaron Web-Desktop, Tauri, el puente PWA/WASM ni el servicio relay de la fuente móvil; el transporte relay heredado está deshabilitado. `crates/vxp-desktop` sigue siendo el envoltorio Windows existente de la PWA actual, no el antiguo panel nativo: genera un único `.exe` portable y no abre consola en las compilaciones de release. La web responsive también puede abrirse en cualquier navegador compatible. La equivalencia del FFI móvil con `crates/vxp-core` todavía no está implementada y se documenta como brecha.
 
-Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
+Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md), [recomendaciones.md](docs/recomendaciones.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
 
 ## Instalación rápida
 
@@ -43,7 +43,9 @@ Abre la dirección que muestra Vite. El proxy de desarrollo reenvía `/api` y `/
 
 #### Seed de dos años y cinco secundarias demo
 
-El seed genera un `Backup` versión 1 con aproximadamente 730 días de ventas, compras, contactos y existencias. Por defecto crea cinco usuarios `secundaria-01`…`secundaria-05` con rol comercial `operator`; `secondary` sigue siendo la función de conexión de Desktop, no un rol comercial nuevo.
+El seed genera un `Backup` versión 3 con aproximadamente 730 días de ventas, ajustes de inventario, contactos y existencias. Las cantidades físicas del JSON usan milésimas (escala 3) y los productos incluyen `codigo_barras`. Por defecto crea cinco usuarios `secundaria-01`…`secundaria-05` con rol comercial `operator`; `secondary` sigue siendo la función de conexión de Desktop, no un rol comercial nuevo.
+
+Los respaldos `format_version` 1 y 2 se siguen aceptando en su forma legacy: cantidades en unidades enteras y nombres como `stock_on_hand` o `quantity`. El restore y el importador los convierten explícitamente a milésimas con comprobación de overflow y validan los subtotales; no aceptan una mezcla ambigua de campos legacy y `_milesimas`. El formato emitido actualmente es siempre v3.
 
 Para generar el archivo sin contactar ninguna API:
 
@@ -94,7 +96,7 @@ node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output art
 node --test scripts/seed-sqlite.test.mjs
 ```
 
-Este importador crea usuarios demo con hash Argon2id y valida las foreign keys; no es una credencial de producción ni sustituye las pruebas del servidor Rust. Los archivos `.db` permanecen ignorados por Git.
+Este importador crea una base demo con esquema v7 y `quantity_scale=3`, con las cantidades escritas ya en milésimas; conserva los nombres legacy de las columnas SQL. Acepta v3 directamente y normaliza los respaldos legacy v1/v2 antes de insertar, sin modificar una base existente salvo `--replace`. También crea usuarios demo con hash Argon2id y valida las foreign keys; no es una credencial de producción ni sustituye las pruebas del servidor Rust. Los archivos `.db` permanecen ignorados por Git.
 
 Variables de configuración:
 

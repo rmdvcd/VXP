@@ -16,7 +16,14 @@
         "summary": "Estado de la aplicación y SQLite",
         "responses": {
           "200": {
-            "description": "Servicio operativo"
+            "description": "Servicio operativo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
           }
         }
       }
@@ -26,7 +33,14 @@
         "summary": "Indica si falta configurar el primer usuario",
         "responses": {
           "200": {
-            "description": "Estado de instalación"
+            "description": "Estado de instalación",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
           }
         }
       }
@@ -46,7 +60,14 @@
         },
         "responses": {
           "201": {
-            "description": "Usuario y sesión creados"
+            "description": "Usuario y sesión creados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -72,7 +93,14 @@
         },
         "responses": {
           "200": {
-            "description": "Sesión creada"
+            "description": "Sesión creada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -111,7 +139,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Usuario actual, incluida su lista de sucursales asignadas."
+            "description": "Usuario actual, incluida su lista de sucursales asignadas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -185,6 +220,16 @@
                   "minimum": 0
                 }
               }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                }
+              }
             }
           },
           "401": {
@@ -211,7 +256,14 @@
         },
         "responses": {
           "201": {
-            "description": "Producto creado"
+            "description": "Producto creado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
@@ -271,7 +323,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Producto"
+            "description": "Producto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -320,7 +379,14 @@
         },
         "responses": {
           "200": {
-            "description": "Producto actualizado"
+            "description": "Producto actualizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
@@ -441,7 +507,14 @@
         },
         "responses": {
           "200": {
-            "description": "Producto actualizado"
+            "description": "Producto actualizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
@@ -503,6 +576,16 @@
                   "minimum": 0
                 }
               }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Sale"
+                  }
+                }
+              }
             }
           },
           "401": {
@@ -554,7 +637,14 @@
         },
         "responses": {
           "201": {
-            "description": "Venta registrada"
+            "description": "Venta registrada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sale"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud o Idempotency-Key no válida"
@@ -604,7 +694,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Resumen"
+            "description": "Resumen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -633,7 +730,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Productos"
+            "description": "Productos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -662,7 +769,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Archivo CSV"
+            "description": "Archivo CSV",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -691,7 +805,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Archivo CSV"
+            "description": "Archivo CSV",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -726,7 +847,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "$ref": "#/components/schemas/Product"
                   }
                 }
               }
@@ -765,7 +886,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "$ref": "#/components/schemas/Sale"
                   }
                 }
               }
@@ -818,7 +939,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Cambios y fecha del servidor; con all_now, instantánea completa"
+            "description": "Cambios y fecha del servidor; con all_now, instantánea completa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtendedSyncChanges"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -839,7 +967,7 @@
     },
     "/api/users": {
       "get": {
-        "summary": "Lista usuarios; requiere administrador",
+        "summary": "Lista usuarios; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -887,7 +1015,7 @@
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           }
         },
         "parameters": [
@@ -917,7 +1045,7 @@
         ]
       },
       "post": {
-        "summary": "Crea un usuario comercial; requiere administrador",
+        "summary": "Crea un usuario comercial; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -951,7 +1079,7 @@
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           }
         }
       }
@@ -961,7 +1089,14 @@
         "summary": "Documento OpenAPI",
         "responses": {
           "200": {
-            "description": "OpenAPI 3.1"
+            "description": "OpenAPI 3.1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -1000,6 +1135,16 @@
                   "minimum": 0
                 }
               }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Contact"
+                  }
+                }
+              }
             }
           },
           "401": {
@@ -1012,7 +1157,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "boolean",
+              "default": false
             }
           },
           {
@@ -1049,7 +1195,14 @@
         ],
         "responses": {
           "201": {
-            "description": "Contacto creado"
+            "description": "Contacto creado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud no válida"
@@ -1094,7 +1247,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Contacto"
+            "description": "Contacto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1123,7 +1283,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Contacto actualizado"
+            "description": "Contacto actualizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -1221,7 +1388,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Venta y metadatos"
+            "description": "Venta y metadatos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleDetail"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1263,7 +1437,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Venta cancelada"
+            "description": "Venta cancelada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleDetail"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud no válida"
@@ -1321,7 +1502,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Configuración regional"
+            "description": "Configuración regional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1337,7 +1525,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Configuración actualizada"
+            "description": "Configuración actualizada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
           },
           "400": {
             "description": "Configuración no válida"
@@ -1382,7 +1577,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Reporte avanzado"
+            "description": "Reporte avanzado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdvancedReport"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1421,7 +1623,7 @@
     },
     "/api/audit": {
       "get": {
-        "summary": "Eventos de auditoría recientes; requiere administrador",
+        "summary": "Eventos de auditoría recientes; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1429,20 +1631,30 @@
         ],
         "responses": {
           "200": {
-            "description": "Eventos"
+            "description": "Eventos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEvent"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           }
         }
       }
     },
     "/api/backup": {
       "get": {
-        "summary": "Descarga un respaldo JSON versionado; requiere administrador",
+        "summary": "Descarga un respaldo JSON versionado; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1450,20 +1662,27 @@
         ],
         "responses": {
           "200": {
-            "description": "Respaldo JSON"
+            "description": "Respaldo JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           }
         }
       }
     },
     "/api/backup/restore": {
       "post": {
-        "summary": "Restaura un respaldo transaccionalmente; requiere administrador",
+        "summary": "Restaura un respaldo transaccionalmente; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1471,7 +1690,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Respaldo restaurado"
+            "description": "Respaldo restaurado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResult"
+                }
+              }
+            }
           },
           "400": {
             "description": "Respaldo no válido"
@@ -1480,7 +1706,7 @@
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           }
         },
         "requestBody": {
@@ -1508,7 +1734,7 @@
     },
     "/api/users/{id}": {
       "put": {
-        "summary": "Actualiza rol, estado o contraseña de un usuario; requiere administrador",
+        "summary": "Actualiza rol, estado o contraseña de un usuario; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1552,7 +1778,7 @@
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Rol insuficiente"
+            "description": "Permiso Administración insuficiente"
           },
           "404": {
             "description": "Usuario no encontrado"
@@ -1573,7 +1799,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Sucursales y sucursal activa"
+            "description": "Sucursales y sucursal activa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchListResponse"
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1584,7 +1817,7 @@
         }
       },
       "post": {
-        "summary": "Crea una sucursal; requiere administrador",
+        "summary": "Crea una sucursal; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1602,7 +1835,14 @@
         },
         "responses": {
           "201": {
-            "description": "Sucursal creada"
+            "description": "Sucursal creada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -1632,7 +1872,7 @@
     },
     "/api/users/{id}/branches": {
       "put": {
-        "summary": "Asigna sucursales a un usuario; requiere administrador",
+        "summary": "Asigna sucursales a un usuario; requiere el permiso Administración",
         "security": [
           {
             "bearerAuth": []
@@ -1705,7 +1945,14 @@
         },
         "responses": {
           "201": {
-            "description": "Reserva creada"
+            "description": "Reserva creada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockReservation"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -1756,7 +2003,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Reservas"
+            "description": "Reservas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StockReservation"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1808,7 +2065,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Reserva liberada"
+            "description": "Reserva liberada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockReservation"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud no válida"
@@ -1849,7 +2113,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Transferencias"
+            "description": "Transferencias",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StockTransfer"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "No autenticado o sesión inválida"
@@ -1878,7 +2152,14 @@
         },
         "responses": {
           "201": {
-            "description": "Transferencia registrada"
+            "description": "Transferencia registrada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockTransfer"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -1926,7 +2207,14 @@
         },
         "responses": {
           "200": {
-            "description": "Transferencia completada"
+            "description": "Transferencia completada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockTransfer"
+                }
+              }
+            }
           },
           "400": {
             "description": "Solicitud JSON o datos no válidos"
@@ -2003,8 +2291,8 @@
           "sku",
           "name",
           "price_cents",
-          "stock_on_hand",
-          "low_stock_threshold"
+          "stock_on_hand_milesimas",
+          "low_stock_threshold_milesimas"
         ],
         "properties": {
           "sku": {
@@ -2022,10 +2310,10 @@
           "price_cents": {
             "type": "integer"
           },
-          "stock_on_hand": {
+          "stock_on_hand_milesimas": {
             "type": "integer"
           },
-          "low_stock_threshold": {
+          "low_stock_threshold_milesimas": {
             "type": "integer"
           },
           "expected_revision": {
@@ -2038,18 +2326,25 @@
             "type": "integer",
             "minimum": 0,
             "default": 0
+          },
+          "codigo_barras": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Código de barras independiente; null cuando no consta. No se deriva del SKU."
           }
         }
       },
       "StockInput": {
         "type": "object",
         "required": [
-          "delta",
+          "delta_milesimas",
           "reason",
           "expected_revision"
         ],
         "properties": {
-          "delta": {
+          "delta_milesimas": {
             "type": "integer"
           },
           "reason": {
@@ -2069,23 +2364,7 @@
           "lines": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "product_id",
-                "quantity",
-                "unit_price_cents"
-              ],
-              "properties": {
-                "product_id": {
-                  "type": "string"
-                },
-                "quantity": {
-                  "type": "integer"
-                },
-                "unit_price_cents": {
-                  "type": "integer"
-                }
-              }
+              "$ref": "#/components/schemas/SaleLineInput"
             }
           },
           "customer_id": {
@@ -2155,6 +2434,17 @@
               "operator",
               "reader"
             ]
+          },
+          "permissions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "uniqueItems": true,
+            "description": "Omiso o null heredan los permisos del rol; [] concede ningún módulo."
           }
         }
       },
@@ -2241,104 +2531,15 @@
         }
       },
       "BackupInput": {
-        "type": "object",
-        "description": "Respaldo JSON versionado; los campos nuevos son opcionales para aceptar archivos legacy.",
-        "required": [
-          "format_version",
-          "products",
-          "sales",
-          "customers",
-          "settings"
-        ],
-        "properties": {
-          "format_version": {
-            "type": "integer",
-            "enum": [
-              1,
-              2
-            ]
+        "description": "Respaldo aceptado por restore: v3 actual o v1/v2 legacy; no se mezclan escalas dentro de un mismo documento.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/BackupV3Input"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "products": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "sales": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "customers": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "settings": {
-            "$ref": "#/components/schemas/SettingsInput"
-          },
-          "branches": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "stock_movements": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "reservations": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "transfers": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "reservation_consumptions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReservationConsumption"
-            }
-          },
-          "users": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "audit_events": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
-          },
-          "operation_receipts": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            },
-            "description": "Colección opcional del formato versión 2."
+          {
+            "$ref": "#/components/schemas/LegacyBackupInput"
           }
-        }
+        ]
       },
       "User": {
         "type": "object",
@@ -2347,7 +2548,9 @@
           "username",
           "role",
           "active",
-          "branch_ids"
+          "branch_ids",
+          "permissions",
+          "permissions_overridden"
         ],
         "properties": {
           "id": {
@@ -2374,13 +2577,24 @@
               "type": "string"
             },
             "description": "Sucursales asignadas al usuario."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "uniqueItems": true,
+            "description": "Permisos efectivos calculados por el servidor."
+          },
+          "permissions_overridden": {
+            "type": "boolean",
+            "description": "true si existe un override; false si el usuario hereda los permisos del rol."
           }
         }
       },
       "UserUpdateInput": {
         "type": "object",
         "description": "Actualización parcial de un usuario. Al menos una propiedad debe indicarse.",
-        "minProperties": 1,
         "properties": {
           "role": {
             "type": "string",
@@ -2401,6 +2615,22 @@
             "minLength": 12,
             "maxLength": 128,
             "description": "Nueva contraseña; al cambiarla se cierran las sesiones del usuario."
+          },
+          "permissions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "uniqueItems": true,
+            "description": "Omiso o null conservan el override actual; [] concede ningún módulo. Usa reset_permissions para volver a heredar el rol."
+          },
+          "reset_permissions": {
+            "type": "boolean",
+            "default": false,
+            "description": "Quita el override (NULL) y recalcula los permisos desde el rol. No se puede combinar con una lista de permissions."
           }
         }
       },
@@ -2477,10 +2707,10 @@
       "ReservationInput": {
         "type": "object",
         "required": [
-          "quantity"
+          "quantity_milesimas"
         ],
         "properties": {
-          "quantity": {
+          "quantity_milesimas": {
             "type": "integer",
             "minimum": 1
           },
@@ -2497,7 +2727,7 @@
         "required": [
           "product_id",
           "to_branch_id",
-          "quantity",
+          "quantity_milesimas",
           "expected_revision"
         ],
         "properties": {
@@ -2507,7 +2737,7 @@
           "to_branch_id": {
             "type": "string"
           },
-          "quantity": {
+          "quantity_milesimas": {
             "type": "integer",
             "minimum": 1
           },
@@ -2532,8 +2762,9 @@
         "required": [
           "id",
           "product_id",
-          "quantity",
-          "consumed_quantity",
+          "branch_id",
+          "quantity_milesimas",
+          "consumed_quantity_milesimas",
           "status",
           "sale_id",
           "created_at",
@@ -2549,10 +2780,10 @@
           "branch_id": {
             "type": "string"
           },
-          "quantity": {
+          "quantity_milesimas": {
             "type": "integer"
           },
-          "consumed_quantity": {
+          "consumed_quantity_milesimas": {
             "type": "integer"
           },
           "status": {
@@ -2586,7 +2817,7 @@
           "product_id",
           "from_branch_id",
           "to_branch_id",
-          "quantity",
+          "quantity_milesimas",
           "status",
           "created_at",
           "completed_at"
@@ -2604,7 +2835,7 @@
           "to_branch_id": {
             "type": "string"
           },
-          "quantity": {
+          "quantity_milesimas": {
             "type": "integer"
           },
           "status": {
@@ -2632,6 +2863,1921 @@
         "required": [
           "reservation_id",
           "sale_id",
+          "quantity_milesimas"
+        ],
+        "properties": {
+          "reservation_id": {
+            "type": "string"
+          },
+          "sale_id": {
+            "type": "string"
+          },
+          "quantity_milesimas": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "EmptyInput": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "administration",
+          "management",
+          "sales",
+          "monitoring"
+        ],
+        "description": "Administración; Gestión (catálogo, clientes e inventario); Ventas (POS/turnos); Monitoreo (consultas y reportes)."
+      },
+      "Product": {
+        "type": "object",
+        "required": [
+          "id",
+          "branch_id",
+          "sku",
+          "codigo_barras",
+          "name",
+          "category",
+          "price_cents",
+          "standard_cost_cents",
+          "stock_on_hand_milesimas",
+          "stock_reserved_milesimas",
+          "low_stock_threshold_milesimas",
+          "active",
+          "revision",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "codigo_barras": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "type": "integer"
+          },
+          "standard_cost_cents": {
+            "type": "integer"
+          },
+          "stock_on_hand_milesimas": {
+            "type": "integer",
+            "description": "Existencias en milésimas; 1000 = una unidad."
+          },
+          "stock_reserved_milesimas": {
+            "type": "integer",
+            "description": "Cantidades reservadas en milésimas."
+          },
+          "low_stock_threshold_milesimas": {
+            "type": "integer",
+            "description": "Umbral de alerta en milésimas."
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Producto con cantidades físicas en escala 3."
+      },
+      "SaleLineInput": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "quantity_milesimas",
+          "unit_price_cents"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "quantity_milesimas": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Cantidad en milésimas; mínimo 0.001."
+          },
+          "unit_price_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "SaleLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "product_name",
+          "product_sku",
+          "product_codigo_barras",
+          "quantity_milesimas",
+          "unit_price_cents",
+          "line_total_cents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_sku": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_codigo_barras": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity_milesimas": {
+            "type": "integer"
+          },
+          "unit_price_cents": {
+            "type": "integer"
+          },
+          "line_total_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "Sale": {
+        "type": "object",
+        "required": [
+          "id",
+          "branch_id",
+          "lines",
+          "total_cents",
+          "revision",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleLine"
+            }
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SaleMetadata": {
+        "type": "object",
+        "required": [
+          "sale_id",
+          "status",
+          "customer_id",
+          "customer_name",
+          "payment_method",
+          "notes",
+          "discount_cents",
+          "tax_cents",
+          "revision",
+          "updated_at",
+          "cancelled_at",
+          "cancellation_reason"
+        ],
+        "properties": {
+          "sale_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discount_cents": {
+            "type": "integer"
+          },
+          "tax_cents": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cancelled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cancellation_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SaleDetail": {
+        "type": "object",
+        "required": [
+          "sale",
+          "metadata"
+        ],
+        "properties": {
+          "sale": {
+            "$ref": "#/components/schemas/Sale"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SaleMetadata"
+          }
+        }
+      },
+      "StockMovement": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "branch_id",
+          "quantity_delta_milesimas",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "quantity_delta_milesimas": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReportProduct": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "product_name",
+          "quantity_milesimas",
+          "total_cents"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "quantity_milesimas": {
+            "type": "integer"
+          },
+          "total_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "ReportDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "sales_count",
+          "total_cents"
+        ],
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "sales_count": {
+            "type": "integer"
+          },
+          "total_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "AdvancedReport": {
+        "type": "object",
+        "required": [
+          "from_ms",
+          "to_ms",
+          "sales_count",
+          "total_cents",
+          "average_ticket_cents",
+          "days",
+          "top_products"
+        ],
+        "properties": {
+          "from_ms": {
+            "type": "integer"
+          },
+          "to_ms": {
+            "type": "integer"
+          },
+          "sales_count": {
+            "type": "integer"
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "average_ticket_cents": {
+            "type": "integer"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportDay"
+            }
+          },
+          "top_products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportProduct"
+            }
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "required": [
+          "products",
+          "low_stock",
+          "sales_today",
+          "revenue_today_cents",
+          "inventory_value_cents"
+        ],
+        "properties": {
+          "products": {
+            "type": "integer"
+          },
+          "low_stock": {
+            "type": "integer"
+          },
+          "sales_today": {
+            "type": "integer"
+          },
+          "revenue_today_cents": {
+            "type": "integer"
+          },
+          "inventory_value_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "SyncChanges": {
+        "type": "object",
+        "required": [
+          "products",
+          "sales",
+          "server_time_ms"
+        ],
+        "properties": {
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sale"
+            }
+          },
+          "server_time_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "description": "DTO básico de sincronización usado por vxp-server::db::SyncChanges."
+      },
+      "Backup": {
+        "type": "object",
+        "description": "Instantánea completa v3 emitida por GET /api/backup; cantidades físicas en milésimas.",
+        "required": [
+          "format_version",
+          "created_at",
+          "products",
+          "sales",
+          "customers",
+          "settings",
+          "branches",
+          "stock_movements",
+          "reservations",
+          "transfers",
+          "reservation_consumptions",
+          "users",
+          "audit_events",
+          "operation_receipts"
+        ],
+        "properties": {
+          "format_version": {
+            "type": "integer",
+            "enum": [
+              3
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleDetail"
+            }
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "stock_movements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockMovement"
+            }
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockReservation"
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockTransfer"
+            }
+          },
+          "reservation_consumptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReservationConsumption"
+            }
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupUser"
+            }
+          },
+          "audit_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "operation_receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationReceipt"
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status",
+          "database",
+          "time"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AuthStatus": {
+        "type": "object",
+        "required": [
+          "needs_setup"
+        ],
+        "properties": {
+          "needs_setup": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "user"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "Contact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "branch_id",
+          "name",
+          "email",
+          "phone",
+          "active",
+          "revision",
+          "updated_at"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "utc_offset_minutes": {
+            "type": "integer",
+            "minimum": -840,
+            "maximum": 840
+          }
+        },
+        "description": "Configuración regional serializada por el servidor.",
+        "required": [
+          "currency",
+          "locale",
+          "time_zone",
+          "utc_offset_minutes"
+        ]
+      },
+      "AuditEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "action",
+          "entity_type",
+          "entity_id",
+          "created_at"
+        ]
+      },
+      "SyncEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "entity_type",
+          "entity_id",
+          "action",
+          "created_at"
+        ]
+      },
+      "Tombstone": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id"
+        ]
+      },
+      "BackupUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password_hash": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "branch_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permission_overrides": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "password_hash",
+          "role",
+          "active",
+          "created_at",
+          "branch_ids",
+          "permission_overrides"
+        ]
+      },
+      "OperationReceipt": {
+        "type": "object",
+        "properties": {
+          "operation_key": {
+            "type": "string"
+          },
+          "request_body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "operation_key",
+          "request_body",
+          "response_body",
+          "created_at"
+        ]
+      },
+      "RestoreResult": {
+        "type": "object",
+        "properties": {
+          "restored": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "restored"
+        ]
+      },
+      "ExtendedSyncChanges": {
+        "type": "object",
+        "required": [
+          "products",
+          "sales",
+          "server_time_ms",
+          "customers",
+          "branches",
+          "reservations",
+          "transfers",
+          "reservation_consumptions",
+          "sale_details",
+          "settings",
+          "tombstones"
+        ],
+        "properties": {
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sale"
+            }
+          },
+          "server_time_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            }
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockReservation"
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockTransfer"
+            }
+          },
+          "reservation_consumptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReservationConsumption"
+            }
+          },
+          "sale_details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleDetail"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "tombstones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tombstone"
+            }
+          }
+        },
+        "description": "Instantánea o cambios ampliados devueltos por GET /api/sync/changes."
+      },
+      "ProductBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "name",
+          "price_cents",
+          "stock_on_hand_milesimas",
+          "stock_reserved_milesimas",
+          "low_stock_threshold_milesimas",
+          "active",
+          "revision",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "codigo_barras": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "type": "integer"
+          },
+          "standard_cost_cents": {
+            "type": "integer"
+          },
+          "stock_on_hand_milesimas": {
+            "type": "integer",
+            "description": "Existencias en milésimas; 1000 = una unidad."
+          },
+          "stock_reserved_milesimas": {
+            "type": "integer",
+            "description": "Cantidades reservadas en milésimas."
+          },
+          "low_stock_threshold_milesimas": {
+            "type": "integer",
+            "description": "Umbral de alerta en milésimas."
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de Product aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "SaleLineBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity_milesimas",
+          "unit_price_cents",
+          "line_total_cents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_sku": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_codigo_barras": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity_milesimas": {
+            "type": "integer"
+          },
+          "unit_price_cents": {
+            "type": "integer"
+          },
+          "line_total_cents": {
+            "type": "integer"
+          }
+        },
+        "description": "Forma de SaleLine aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "SaleBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "lines",
+          "total_cents",
+          "revision",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleLineBackupInput"
+            }
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de Sale aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "SaleMetadataBackupInput": {
+        "type": "object",
+        "required": [
+          "sale_id",
+          "status",
+          "revision",
+          "updated_at"
+        ],
+        "properties": {
+          "sale_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discount_cents": {
+            "type": "integer"
+          },
+          "tax_cents": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cancelled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cancellation_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "Forma de SaleMetadata aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "SaleDetailBackupInput": {
+        "type": "object",
+        "description": "Detalle de venta aceptado dentro de un respaldo.",
+        "required": [
+          "sale",
+          "metadata"
+        ],
+        "properties": {
+          "sale": {
+            "$ref": "#/components/schemas/SaleBackupInput"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SaleMetadataBackupInput"
+          }
+        }
+      },
+      "ContactBackupInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "revision",
+          "updated_at"
+        ],
+        "description": "Forma de Contact aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "StockMovementBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity_delta_milesimas",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "quantity_delta_milesimas": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de StockMovement aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "StockReservationBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity_milesimas",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "quantity_milesimas": {
+            "type": "integer"
+          },
+          "consumed_quantity_milesimas": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "consumed",
+              "released"
+            ]
+          },
+          "sale_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de StockReservation aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "StockTransferBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "from_branch_id",
+          "to_branch_id",
+          "quantity_milesimas",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "from_branch_id": {
+            "type": "string"
+          },
+          "to_branch_id": {
+            "type": "string"
+          },
+          "quantity_milesimas": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de StockTransfer aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "BackupUserBackupInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password_hash": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "branch_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permission_overrides": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "password_hash",
+          "role",
+          "active",
+          "created_at"
+        ],
+        "description": "Forma de BackupUser aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "OperationReceiptBackupInput": {
+        "type": "object",
+        "properties": {
+          "operation_key": {
+            "type": "string"
+          },
+          "request_body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "operation_key",
+          "created_at"
+        ],
+        "description": "Forma de OperationReceipt aceptada al deserializar un respaldo; conserva los defaults serde."
+      },
+      "BackupV3Input": {
+        "type": "object",
+        "description": "Respaldo v3: cantidades físicas en milésimas y códigos de barras. Los campos con default serde son opcionales.",
+        "required": [
+          "format_version",
+          "created_at",
+          "products",
+          "sales",
+          "customers",
+          "settings"
+        ],
+        "properties": {
+          "format_version": {
+            "type": "integer",
+            "enum": [
+              3
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductBackupInput"
+            }
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleDetailBackupInput"
+            }
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContactBackupInput"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "stock_movements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockMovementBackupInput"
+            }
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockReservationBackupInput"
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockTransferBackupInput"
+            }
+          },
+          "reservation_consumptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReservationConsumption"
+            }
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupUserBackupInput"
+            }
+          },
+          "audit_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "operation_receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationReceiptBackupInput"
+            }
+          }
+        }
+      },
+      "LegacyBackupInput": {
+        "type": "object",
+        "description": "Respaldo legacy v1/v2: cantidades físicas en unidades enteras y nombres legacy. El servidor las convierte explícitamente a milésimas al restaurar.",
+        "required": [
+          "format_version",
+          "created_at",
+          "products",
+          "sales",
+          "customers",
+          "settings"
+        ],
+        "properties": {
+          "format_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyProductBackupInput"
+            }
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacySaleDetailBackupInput"
+            }
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContactBackupInput"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "stock_movements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyStockMovementBackupInput"
+            }
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyStockReservationBackupInput"
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyStockTransferBackupInput"
+            }
+          },
+          "reservation_consumptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyReservationConsumption"
+            }
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupUserBackupInput"
+            }
+          },
+          "audit_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "operation_receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationReceiptBackupInput"
+            }
+          }
+        }
+      },
+      "LegacyProductBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "name",
+          "price_cents",
+          "stock_on_hand",
+          "stock_reserved",
+          "low_stock_threshold",
+          "active",
+          "revision",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "type": "integer"
+          },
+          "standard_cost_cents": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stock_on_hand": {
+            "type": "integer",
+            "description": "stock_on_hand en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          },
+          "stock_reserved": {
+            "type": "integer",
+            "description": "stock_reserved en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          },
+          "low_stock_threshold": {
+            "type": "integer",
+            "description": "low_stock_threshold en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          }
+        },
+        "description": "Forma legacy v1/v2 de ProductBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "stock_on_hand_milesimas"
+              ]
+            },
+            {
+              "required": [
+                "stock_reserved_milesimas"
+              ]
+            },
+            {
+              "required": [
+                "low_stock_threshold_milesimas"
+              ]
+            },
+            {
+              "required": [
+                "codigo_barras"
+              ]
+            }
+          ]
+        }
+      },
+      "LegacySaleLineBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity",
+          "unit_price_cents",
+          "line_total_cents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_sku": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price_cents": {
+            "type": "integer"
+          },
+          "line_total_cents": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "quantity en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          }
+        },
+        "description": "Forma legacy v1/v2 de SaleLineBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "quantity_milesimas"
+              ]
+            },
+            {
+              "required": [
+                "product_codigo_barras"
+              ]
+            }
+          ]
+        }
+      },
+      "LegacyStockMovementBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity_delta",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "quantity_delta": {
+            "type": "integer",
+            "description": "quantity_delta en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          }
+        },
+        "description": "Forma legacy v1/v2 de StockMovementBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "quantity_delta_milesimas"
+              ]
+            }
+          ]
+        }
+      },
+      "LegacyStockReservationBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "quantity",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "consumed",
+              "released"
+            ]
+          },
+          "sale_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "quantity en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          },
+          "consumed_quantity": {
+            "type": "integer",
+            "description": "consumed_quantity en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          }
+        },
+        "description": "Forma legacy v1/v2 de StockReservationBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "quantity_milesimas"
+              ]
+            },
+            {
+              "required": [
+                "consumed_quantity_milesimas"
+              ]
+            }
+          ]
+        }
+      },
+      "LegacyStockTransferBackupInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "from_branch_id",
+          "to_branch_id",
+          "quantity",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "from_branch_id": {
+            "type": "string"
+          },
+          "to_branch_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "quantity en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          }
+        },
+        "description": "Forma legacy v1/v2 de StockTransferBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "quantity_milesimas"
+              ]
+            }
+          ]
+        }
+      },
+      "LegacyReservationConsumption": {
+        "type": "object",
+        "required": [
+          "reservation_id",
+          "sale_id",
           "quantity"
         ],
         "properties": {
@@ -2643,13 +4789,71 @@
           },
           "quantity": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Cantidad legacy en unidades enteras."
           }
+        },
+        "description": "Consumo legacy v1/v2; quantity son unidades enteras y se convierte checked a milésimas.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "quantity_milesimas"
+              ]
+            }
+          ]
         }
       },
-      "EmptyInput": {
+      "LegacySaleBackupInput": {
         "type": "object",
-        "additionalProperties": false
+        "required": [
+          "id",
+          "lines",
+          "total_cents",
+          "revision",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacySaleLineBackupInput"
+            }
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Venta legacy v1/v2 con líneas en unidades enteras."
+      },
+      "LegacySaleDetailBackupInput": {
+        "type": "object",
+        "description": "Detalle de venta legacy v1/v2.",
+        "required": [
+          "sale",
+          "metadata"
+        ],
+        "properties": {
+          "sale": {
+            "$ref": "#/components/schemas/LegacySaleBackupInput"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SaleMetadataBackupInput"
+          }
+        }
       }
     }
   }

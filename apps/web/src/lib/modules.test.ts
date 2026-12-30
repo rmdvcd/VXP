@@ -9,8 +9,8 @@ import type { Product, Settings } from './types';
 const settings: Settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
 const product: Product = {
   id: 'local-product', sku: 'A-1', name: 'Producto', category: null,
-  price_cents: 1250, stock_on_hand: 5, stock_reserved: 2,
-  low_stock_threshold: 3, active: true, revision: 1,
+  price_cents: 1250, stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 2000,
+  low_stock_threshold_milesimas: 3000, active: true, revision: 1,
   updated_at: '2026-12-18T12:00:00Z'
 };
 
@@ -79,7 +79,7 @@ describe('módulos de la PWA', () => {
     expect(formatDate('fecha inválida')).toBe('—');
     expect(formatDay('2026-12-18')).not.toBe('2026-12-18');
     expect(formatDay('inválida')).toBe('inválida');
-    expect(availableStock(product)).toBe(3);
+    expect(availableStock(product)).toBe(3000);
     expect(isLowStock(product)).toBe(true);
     expect(errorMessage(new Error('error localizado'))).toBe('error localizado');
     expect(errorMessage('otro')).toBe('Ocurrió un error inesperado');

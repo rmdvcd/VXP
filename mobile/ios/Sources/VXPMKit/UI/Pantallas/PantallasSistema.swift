@@ -42,7 +42,7 @@ public struct PantallaLicencia: View {
         let paleta = VXPMTheme.paleta(para: colorScheme)
         ScrollView {
             VStack(alignment: .leading, spacing: VXPMEspaciado.md) {
-                if !estado.esPrincipal {
+                if !estado.puedeAdministrar {
                     BannerAviso(
                         titulo: "Solo dispositivo principal",
                         detalle: "La licencia del dispositivo principal cubre todas las secundarias vinculadas.",
@@ -142,7 +142,7 @@ public struct PantallaRespaldo: View {
         let paleta = VXPMTheme.paleta(para: colorScheme)
         ScrollView {
             VStack(alignment: .leading, spacing: VXPMEspaciado.md) {
-                if !estado.esPrincipal {
+                if !estado.puedeAdministrar {
                     BannerAviso(
                         titulo: "Solo dispositivo principal",
                         detalle: Textos.f("error_permiso_denegado", RolUi.secundaria.etiqueta),
@@ -294,7 +294,7 @@ public struct PantallaAjustes: View {
                     titulo: "Modo de uso y rol",
                     subtitulo: Textos.t("revincular_advertencia")
                 ) {
-                    if estado.esPrincipal && !estado.esMultiusuario {
+                    if estado.puedeAdministrar && !estado.esMultiusuario {
                         BotonPrimario(
                             Textos.t("accion_migrar_multiusuario"),
                             icono: .empleados,

@@ -4,12 +4,13 @@ use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde_json::Value;
 use uuid::Uuid;
-use vxp_core::{
+use vxp_web_core::{
     extra::{ReservationConsumption, StockReservation, StockTransfer},
-    model::{CoreError, Product},
+    model::{CoreError, Permission, Product, Role},
 };
 
 use crate::{
+    auth::permissions_for,
     db::{db_revision, get_product_any_conn, Database},
     error::{AppError, AppResult},
     extended::{record_audit_conn, write_operation},
@@ -68,14 +69,19 @@ fn get_transfer_conn(conn: &Connection, id: &str) -> AppResult<Option<StockTrans
 }
 
 fn ensure_actor_branch_access(tx: &Transaction, actor_id: &str, branch_id: &str) -> AppResult<()> {
-    let role: Option<String> = tx
+    let user: Option<(String, Option<String>)> = tx
         .query_row(
-            "SELECT role FROM users WHERE id=?1 AND active=1",
+            "SELECT role,permission_overrides FROM users WHERE id=?1 AND active=1",
             params![actor_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if role.as_deref() == Some("admin") {
+    let Some((role, overrides)) = user else {
+        return Err(AppError::Forbidden);
+    };
+    let role = Role::parse(&role)
+        .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+    if permissions_for(role, overrides.as_deref())?.contains(&Permission::Administration) {
         return Ok(());
     }
     let assigned: Option<i64> = tx
@@ -672,6 +678,7 @@ impl Database {
                         id: Uuid::new_v4().to_string(),
                         branch_id: transfer.to_branch_id.clone(),
                         sku: source.sku.clone(),
+                        codigo_barras: source.codigo_barras.clone(),
                         name: source.name.clone(),
                         category: source.category.clone(),
                         price_cents: source.price_cents,
@@ -700,8 +707,8 @@ impl Database {
                     // El alta del producto destino también debe persistirse.
                     tx.execute(
                         "INSERT INTO products
-                         (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,?12)",
+                         (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at,codigo_barras)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,?12,?13)",
                         params![
                             destination.id,
                             destination.branch_id,
@@ -714,7 +721,8 @@ impl Database {
                             destination.stock_reserved,
                             destination.low_stock_threshold,
                             db_revision(destination.revision)?,
-                            destination.updated_at.timestamp_millis()
+                            destination.updated_at.timestamp_millis(),
+                            destination.codigo_barras
                         ],
                     )?;
                 } else {

@@ -1,16 +1,21 @@
 [package]
 name = "vxp-core"
+description = "Fachada del núcleo heredado VXP-M y contratos comerciales compartidos."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# La fachada expone código heredado proprietary; no se relicencia como MIT.
+license = "PROPRIETARY"
 authors.workspace = true
+publish = false
 
 [lib]
 name = "vxp_core"
 crate-type = ["rlib"]
 
 [dependencies]
-serde.workspace = true
-uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
+vxp-contracts = { path = "../vxp-contracts" }
+vxp-web-core = { path = "../vxp-web-core" }
+vxpm-core = { path = "../../mobile/rust/crates/vxpm-core" }
+vxpm-domain = { path = "../../mobile/rust/crates/vxpm-domain" }

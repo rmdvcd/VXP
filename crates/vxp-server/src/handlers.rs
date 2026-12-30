@@ -8,18 +8,19 @@ use axum::{
 use rusqlite::OptionalExtension;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use vxp_core::{
+use vxp_web_core::{
     extra::{
-        AdvancedReport, AuditEvent, Backup, Branch, CancelSaleInput, Contact, ContactInput,
+        AdvancedReport, AuditEvent, Branch, CancelSaleInput, Contact, ContactInput,
         SaleDetail, Settings, StockReservation, StockTransfer,
     },
-    model::{NewProduct, Product, Role, Sale, SaleLineInput},
+    model::{NewProduct, Permission, Product, Role, Sale, SaleLineInput},
 };
 
 use crate::{
     auth::{
-        authenticate, authenticate_admin, create_session, hash_password, hash_token, require_role,
-        verify_password, AuthUser, DUMMY_PASSWORD_HASH,
+        authenticate, authenticate_admin, create_session, encode_permissions, hash_password,
+        hash_token, require_any_permission, require_permission, verify_password, AuthUser,
+        DUMMY_PASSWORD_HASH,
     },
     db::{Summary, UserRecord},
     error::{AppError, AppResult},
@@ -84,6 +85,27 @@ fn auth_key(username: &str) -> String {
 
 const DEFAULT_PAGE_SIZE: usize = 50;
 const MAX_PAGE_SIZE: usize = 100;
+const ALL_PERMISSIONS: &[Permission] = &[
+    Permission::Administration,
+    Permission::Management,
+    Permission::Sales,
+    Permission::Monitoring,
+];
+const COMMERCIAL_PERMISSIONS: &[Permission] = &[
+    Permission::Management,
+    Permission::Sales,
+    Permission::Monitoring,
+];
+const COMMERCIAL_READ_PERMISSIONS: &[Permission] = &[
+    Permission::Management,
+    Permission::Sales,
+    Permission::Monitoring,
+];
+const MANAGEMENT_REPORT_PERMISSIONS: &[Permission] = &[
+    Permission::Management,
+    Permission::Monitoring,
+];
+const REPORT_PERMISSIONS: &[Permission] = &[Permission::Monitoring];
 
 struct Page<T> {
     items: Vec<T>,
@@ -193,12 +215,16 @@ fn register_auth_failure(
 #[derive(Debug, Deserialize)]
 struct ProductRequest {
     sku: String,
+    #[serde(default)]
+    codigo_barras: Option<String>,
     name: String,
     category: Option<String>,
     price_cents: i64,
     #[serde(default)]
     standard_cost_cents: i64,
+    #[serde(rename = "stock_on_hand_milesimas")]
     stock_on_hand: i64,
+    #[serde(rename = "low_stock_threshold_milesimas")]
     low_stock_threshold: i64,
     expected_revision: Option<u64>,
 }
@@ -207,6 +233,7 @@ impl ProductRequest {
     fn into_new_product(self) -> NewProduct {
         NewProduct {
             sku: self.sku,
+            codigo_barras: self.codigo_barras,
             name: self.name,
             category: self.category,
             price_cents: self.price_cents,
@@ -219,6 +246,7 @@ impl ProductRequest {
 
 #[derive(Debug, Deserialize)]
 struct StockRequest {
+    #[serde(rename = "delta_milesimas")]
     delta: i64,
     reason: String,
     expected_revision: u64,
@@ -226,6 +254,7 @@ struct StockRequest {
 
 #[derive(Debug, Deserialize)]
 struct ReservationRequest {
+    #[serde(rename = "quantity_milesimas")]
     quantity: i64,
     expected_revision: Option<u64>,
 }
@@ -234,6 +263,7 @@ struct ReservationRequest {
 struct TransferRequest {
     product_id: String,
     to_branch_id: String,
+    #[serde(rename = "quantity_milesimas")]
     quantity: i64,
     expected_revision: u64,
 }
@@ -247,7 +277,7 @@ struct TransferCompleteRequest {
 struct SaleRequest {
     lines: Vec<SaleLineInput>,
     #[serde(flatten)]
-    options: vxp_core::extra::SaleOptions,
+    options: vxp_web_core::extra::SaleOptions,
 }
 
 fn decode_body<T: DeserializeOwned>(body: &serde_json::Value) -> AppResult<T> {
@@ -309,6 +339,37 @@ struct UserRequest {
     username: String,
     password: String,
     role: String,
+    /// Omiso hereda el rol; una lista vacía concede ningún módulo.
+    permissions: Option<Vec<String>>,
+}
+
+/// Distingue una actualización omitida de un `null` explícito. En la API de
+/// usuarios, omitido y `null` conservan el override; `reset_permissions`
+/// quita el override y una lista combinada con reset se rechaza.
+#[derive(Debug)]
+enum PermissionUpdate {
+    Omitted,
+    Null,
+    Values(Vec<String>),
+}
+
+impl Default for PermissionUpdate {
+    fn default() -> Self {
+        Self::Omitted
+    }
+}
+
+impl<'de> Deserialize<'de> for PermissionUpdate {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let values = Option::<Vec<String>>::deserialize(deserializer)?;
+        Ok(match values {
+            Some(values) => Self::Values(values),
+            None => Self::Null,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -316,6 +377,28 @@ struct UserUpdateRequest {
     role: Option<String>,
     active: Option<bool>,
     password: Option<String>,
+    #[serde(default)]
+    permissions: PermissionUpdate,
+    #[serde(default)]
+    reset_permissions: bool,
+}
+
+/// `None` conserva el override; `Some(None)` restaura la herencia; una cadena
+/// dentro del segundo `Some` guarda una lista normalizada.
+fn resolve_permission_update(
+    permissions: PermissionUpdate,
+    reset_permissions: bool,
+) -> AppResult<Option<Option<String>>> {
+    match (permissions, reset_permissions) {
+        (PermissionUpdate::Values(values), false) => {
+            Ok(Some(Some(encode_permissions(&values)?)))
+        }
+        (PermissionUpdate::Values(_), true) => Err(AppError::Validation(
+            "No combina una lista de permisos con reset_permissions".into(),
+        )),
+        (PermissionUpdate::Null, false) | (PermissionUpdate::Omitted, false) => Ok(None),
+        (PermissionUpdate::Null, true) | (PermissionUpdate::Omitted, true) => Ok(Some(None)),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -325,6 +408,8 @@ struct UserResponse {
     role: Role,
     active: bool,
     branch_ids: Vec<String>,
+    permissions: Vec<Permission>,
+    permissions_overridden: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -557,7 +642,8 @@ async fn list_branches(
     let assigned = db.branch_ids_for_user(&user.id)?;
     let mut branches = db.list_branches()?;
     branches.retain(|branch| {
-        branch.active && (user.role == Role::Admin || assigned.contains(&branch.id))
+        branch.active
+            && (user.has_permission(Permission::Administration) || assigned.contains(&branch.id))
     });
     let requested = headers
         .get("x-branch-id")
@@ -582,7 +668,7 @@ async fn create_branch(
 ) -> AppResult<(StatusCode, Json<Branch>)> {
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    require_permission(&user, Permission::Administration)?;
     let branch = db.create_branch(&request.name)?;
     db.conn().execute(
         "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
@@ -600,7 +686,7 @@ async fn update_user_branches(
 ) -> AppResult<StatusCode> {
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    require_permission(&user, Permission::Administration)?;
     let branch_ids = request
         .branch_ids
         .into_iter()
@@ -618,7 +704,8 @@ async fn list_products(
     Query(query): Query<ProductQuery>,
 ) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     let search = query
         .search
         .as_deref()
@@ -639,6 +726,12 @@ async fn list_products(
             product.name.to_lowercase().contains(&needle)
                 || product.sku.to_lowercase().contains(&needle)
                 || product
+                    .codigo_barras
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
+                || product
                     .category
                     .as_deref()
                     .unwrap_or_default()
@@ -656,7 +749,8 @@ async fn get_product(
     Path(id): Path<String>,
 ) -> AppResult<Json<Product>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.get_product(&id)?.ok_or(AppError::NotFound)?))
 }
 
@@ -668,7 +762,7 @@ async fn create_product(
     let request: ProductRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let product = db.create_product_with_raw_body(
         request.into_new_product(),
@@ -687,7 +781,7 @@ async fn update_product(
     let request: ProductRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let expected = request
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
@@ -710,7 +804,7 @@ async fn delete_product(
 ) -> AppResult<StatusCode> {
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let expected = query
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
@@ -729,7 +823,7 @@ async fn adjust_stock(
     let request: StockRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let product = db.adjust_stock_with_raw_body(
         &id,
@@ -751,7 +845,7 @@ async fn create_reservation(
     let request: ReservationRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_any_permission(&user, &[Permission::Management, Permission::Sales])?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let reservation = db.create_reservation(
         &id,
@@ -769,7 +863,8 @@ async fn list_reservations(
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<StockReservation>>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.list_reservations()?))
 }
 
@@ -781,7 +876,7 @@ async fn release_reservation(
 ) -> AppResult<Json<StockReservation>> {
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_any_permission(&user, &[Permission::Management, Permission::Sales])?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.release_reservation(
         &id,
@@ -796,7 +891,8 @@ async fn list_transfers(
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<StockTransfer>>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.list_transfers()?))
 }
 
@@ -808,7 +904,7 @@ async fn create_transfer(
     let request: TransferRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let transfer = db.create_transfer(
         &request.product_id,
@@ -831,7 +927,7 @@ async fn complete_transfer(
     let request: TransferCompleteRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.complete_transfer(
         &id,
@@ -848,7 +944,8 @@ async fn list_sales(
     Query(query): Query<PaginationQuery>,
 ) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     if query.requested() {
         let (sales, total) = db.list_sales_page(query.limit(), query.offset())?;
         return pagination_response(page_from_parts(sales, total, &query));
@@ -864,7 +961,7 @@ async fn create_sale(
     let request: SaleRequest = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager, Role::Operator])?;
+    require_permission(&user, Permission::Sales)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let sale = db.create_sale_with_options_and_raw_body(
         request.lines,
@@ -877,7 +974,8 @@ async fn create_sale(
 
 async fn summary(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Summary>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.summary()?))
 }
 
@@ -886,21 +984,25 @@ async fn low_stock(
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<Product>>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.low_stock_products()?))
 }
 
 async fn export_products(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, MANAGEMENT_REPORT_PERMISSIONS)?;
     let products = db.list_products()?;
-    let mut csv =
-        String::from("id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision\n");
+    let mut csv = String::from(
+        "id,sku,codigo_barras,nombre,categoria,precio_centavos,existencias_milesimas,reservadas_milesimas,revision\n",
+    );
     for product in products {
         csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{}\n",
             csv_cell(&product.id),
             csv_cell(&product.sku),
+            csv_cell(product.codigo_barras.as_deref().unwrap_or("")),
             csv_cell(&product.name),
             csv_cell(product.category.as_deref().unwrap_or("")),
             product.price_cents,
@@ -914,7 +1016,8 @@ async fn export_products(State(state): State<AppState>, headers: HeaderMap) -> A
 
 async fn export_sales(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     let sales = db.list_sales()?;
     let mut csv = String::from("id,fecha,total_centavos,lineas\n");
     for sale in sales {
@@ -934,7 +1037,8 @@ async fn export_products_json(
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, MANAGEMENT_REPORT_PERMISSIONS)?;
     Ok(json_download("vxp-productos.json", db.list_products()?))
 }
 
@@ -943,7 +1047,8 @@ async fn export_sales_json(
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(json_download("vxp-ventas.json", db.list_sales()?))
 }
 
@@ -953,7 +1058,8 @@ async fn sync_changes(
     Query(query): Query<SyncQuery>,
 ) -> AppResult<Json<ExtendedSyncChanges>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_PERMISSIONS)?;
     let since = if query.all_now.unwrap_or(false) {
         // Una instantánea completa no depende de una marca temporal previa.
         i64::MIN
@@ -1001,9 +1107,19 @@ async fn create_user(
         move || hash_password(&password)
     })
     .await?;
+    let permission_overrides = request
+        .permissions
+        .as_deref()
+        .map(encode_permissions)
+        .transpose()?;
     let mut db = state.db()?;
     authenticate_admin(&db, authorization(&headers))?;
-    let created = db.create_user(&request.username, password_hash, &request.role)?;
+    let created = db.create_user_with_permissions(
+        &request.username,
+        password_hash,
+        &request.role,
+        permission_overrides.as_deref(),
+    )?;
     Ok((StatusCode::CREATED, Json(user_response(&db, created)?)))
 }
 
@@ -1023,15 +1139,22 @@ async fn update_user(
     } else {
         None
     };
+    let permission_overrides =
+        resolve_permission_update(request.permissions, request.reset_permissions)?;
     let mut db = state.db()?;
     // Revalida el rol y el objetivo dentro de la transacción de actualización.
     authenticate_admin(&db, authorization(&headers))?;
-    let updated = db.update_user(
+    let overrides = match permission_overrides {
+        Some(inner) => Some(inner.as_deref()),
+        None => None,
+    };
+    let updated = db.update_user_with_permissions(
         &actor.id,
         &id,
         request.role.as_deref(),
         request.active,
         password_hash,
+        overrides,
     )?;
     Ok(Json(user_response(&db, updated)?))
 }
@@ -1043,7 +1166,8 @@ async fn list_contacts_impl(
     kind: ContactKind,
 ) -> AppResult<Response> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     let pagination = PaginationQuery {
         limit: query.limit,
         offset: query.offset,
@@ -1078,7 +1202,8 @@ async fn get_contact_impl(
     kind: ContactKind,
 ) -> AppResult<Json<Contact>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(
         db.get_contact(kind, &id, false)?
             .ok_or(AppError::NotFound)?,
@@ -1102,7 +1227,7 @@ async fn create_contact_impl(
     let input: ContactInput = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let contact = db.create_contact(kind, input, operation_key.as_deref(), &body, &user.id)?;
     Ok((StatusCode::CREATED, Json(contact)))
@@ -1126,7 +1251,7 @@ async fn update_contact_impl(
     let input: ContactInput = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let contact = db.update_contact(kind, &id, input, operation_key.as_deref(), &body, &user.id)?;
     Ok(Json(contact))
@@ -1153,7 +1278,7 @@ async fn delete_contact_impl(
         .ok_or_else(|| AppError::Validation("expected_revision es obligatorio".into()))?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let body = serde_json::json!({ "expected_revision": expected });
     db.deactivate_contact(
@@ -1182,7 +1307,8 @@ async fn get_sale(
     Path(id): Path<String>,
 ) -> AppResult<Json<SaleDetail>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, COMMERCIAL_READ_PERMISSIONS)?;
     Ok(Json(db.get_sale_detail(&id)?))
 }
 
@@ -1195,7 +1321,7 @@ async fn cancel_sale(
     let input: CancelSaleInput = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin, Role::Manager])?;
+    require_permission(&user, Permission::Management)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     let detail = db.cancel_sale(
         &id,
@@ -1213,7 +1339,8 @@ async fn get_settings(
     headers: HeaderMap,
 ) -> AppResult<Json<Settings>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, ALL_PERMISSIONS)?;
     Ok(Json(db.get_settings()?))
 }
 
@@ -1225,7 +1352,7 @@ async fn update_settings(
     let settings: Settings = decode_body(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    require_permission(&user, Permission::Administration)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.update_settings(
         settings,
@@ -1241,7 +1368,8 @@ async fn advanced_report(
     Query(query): Query<AdvancedReportQuery>,
 ) -> AppResult<Json<AdvancedReport>> {
     let db = state.db()?;
-    let _user = authorize(&db, &headers)?;
+    let user = authorize(&db, &headers)?;
+    require_any_permission(&user, REPORT_PERMISSIONS)?;
     let to = query
         .to
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
@@ -1271,10 +1399,10 @@ async fn restore_backup(
     headers: HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> AppResult<Json<RestoreResult>> {
-    let backup: Backup = decode_body(&body)?;
+    let backup = crate::backup::parse_backup(&body)?;
     let mut db = state.db()?;
     let user = authorize(&db, &headers)?;
-    require_role(&user, &[Role::Admin])?;
+    require_permission(&user, Permission::Administration)?;
     let operation_key = operation_key(&user, &headers, &db.active_branch())?;
     Ok(Json(db.restore_backup(
         backup,
@@ -1327,7 +1455,7 @@ fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUse
         requested.to_owned()
     } else if let Some(assigned) = assigned.first() {
         assigned.clone()
-    } else if user.role == Role::Admin {
+    } else if user.has_permission(Permission::Administration) {
         db.list_branches()?
             .into_iter()
             .find(|branch| branch.active)
@@ -1346,7 +1474,8 @@ fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUse
         .optional()?
         == Some(1);
     if !branch_active
-        || (user.role != Role::Admin && !assigned.iter().any(|candidate| candidate == &branch))
+        || (!user.has_permission(Permission::Administration)
+            && !assigned.iter().any(|candidate| candidate == &branch))
     {
         return Err(AppError::Forbidden);
     }
@@ -1363,12 +1492,15 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn user_response(db: &crate::db::Database, user: UserRecord) -> AppResult<UserResponse> {
+    let permissions = user.permissions()?;
     Ok(UserResponse {
         id: user.id.clone(),
         username: user.username,
         role: parse_role(&user.role)?,
         active: user.active,
         branch_ids: db.branch_ids_for_user(&user.id)?,
+        permissions: permissions.into_iter().collect(),
+        permissions_overridden: user.permission_overrides.is_some(),
     })
 }
 
@@ -1497,6 +1629,7 @@ mod tests {
             id: "user-1".into(),
             username: "admin".into(),
             role: Role::Admin,
+            permissions: Role::Admin.permissions(),
         };
         let mut headers = HeaderMap::new();
         assert_eq!(operation_key(&user, &headers, "main").unwrap(), None);
@@ -1508,6 +1641,42 @@ mod tests {
         let too_long = HeaderValue::from_str(&"x".repeat(129)).unwrap();
         headers.insert("Idempotency-Key", too_long);
         assert!(operation_key(&user, &headers, "main").is_err());
+    }
+
+    #[test]
+    fn user_permission_update_distinguishes_omitted_null_empty_and_reset() {
+        let omitted: UserUpdateRequest = serde_json::from_str("{}").unwrap();
+        assert!(matches!(omitted.permissions, PermissionUpdate::Omitted));
+        assert_eq!(
+            resolve_permission_update(omitted.permissions, false).unwrap(),
+            None
+        );
+
+        let null: UserUpdateRequest = serde_json::from_str(r#"{"permissions":null}"#).unwrap();
+        assert!(matches!(null.permissions, PermissionUpdate::Null));
+        assert_eq!(resolve_permission_update(null.permissions, false).unwrap(), None);
+
+        let empty: UserUpdateRequest = serde_json::from_str(r#"{"permissions":[]}"#).unwrap();
+        assert_eq!(
+            resolve_permission_update(empty.permissions, false).unwrap(),
+            Some(Some("[]".to_owned()))
+        );
+
+        let list: UserUpdateRequest =
+            serde_json::from_str(r#"{"permissions":["VENTAS","sales"]}"#).unwrap();
+        assert_eq!(
+            resolve_permission_update(list.permissions, false).unwrap(),
+            Some(Some("[\"sales\"]".to_owned()))
+        );
+
+        let reset: UserUpdateRequest = serde_json::from_str(r#"{"reset_permissions":true}"#).unwrap();
+        assert_eq!(
+            resolve_permission_update(reset.permissions, reset.reset_permissions).unwrap(),
+            Some(None)
+        );
+        let conflict: UserUpdateRequest =
+            serde_json::from_str(r#"{"permissions":[],"reset_permissions":true}"#).unwrap();
+        assert!(resolve_permission_update(conflict.permissions, true).is_err());
     }
 
     #[test]

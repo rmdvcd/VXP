@@ -4,17 +4,19 @@
   import { user, signOut } from '#lib/session.ts';
   import { theme, toggleTheme } from '#lib/theme.ts';
   import { canAccessPath, roleLabel } from '#lib/authz.ts';
+  import type { AppMode } from '#lib/appMode.ts';
   import { pendingOfflineCount } from '#lib/api.ts';
   import ConnectionStatus from './ConnectionStatus.svelte';
   import BranchSelector from './BranchSelector.svelte';
   import Icon from './Icon.svelte';
   interface Props {
     children?: import('svelte').Snippet;
+    mode?: AppMode;
   }
 
-  let { children }: Props = $props();
+  let { children, mode = 'pwa' }: Props = $props();
 
-  const links = [
+  const pwaLinks = [
     { href: '/', label: 'Panel', icon: 'dashboard' },
     { href: '/productos', label: 'Productos', icon: 'box' },
     { href: '/ventas', label: 'Ventas', icon: 'cart' },
@@ -24,10 +26,24 @@
     { href: '/usuarios', label: 'Usuarios', icon: 'shield' },
     { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
   ];
+  const desktopLinks = [
+    { href: '/', label: 'Gestión', icon: 'dashboard' },
+    { href: '/productos', label: 'Catálogo', icon: 'box' },
+    { href: '/inventario', label: 'Inventario', icon: 'arrow' },
+    { href: '/clientes', label: 'Clientes', icon: 'users' },
+    { href: '/reportes', label: 'Reportes', icon: 'chart' },
+    { href: '/usuarios', label: 'Usuarios', icon: 'shield' },
+    { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
+  ];
 
   let menuOpen = $state(false);
   let currentPath = $derived(page.url.pathname);
-  let visibleLinks = $derived(links.filter((link) => canAccessPath(link.href, $user?.role)));
+  let visibleLinks = $derived((mode === 'desktop' ? desktopLinks : pwaLinks).filter((link) =>
+    canAccessPath(link.href, $user, mode === 'desktop')
+  ));
+  function hrefFor(link: { href: string }): string {
+    return mode === 'desktop' ? `${link.href}?app=desktop` : link.href;
+  }
   $effect(() => {
     if (currentPath) menuOpen = false;
   });
@@ -43,10 +59,10 @@
 <a class="skip-link" href="#main-content">Saltar al contenido</a>
 <div class="app-shell">
   <aside class="sidebar" aria-label="Navegación principal">
-    <a class="brand" href="/" aria-label="VXP, ir al panel"><span class="brand-mark"><img src="/favicon.svg" alt="" /></span><strong>VXP</strong></a>
+    <a class="brand" href={mode === 'desktop' ? '/?app=desktop' : '/'} aria-label="VXP, ir al panel"><span class="brand-mark"><img src="/favicon.svg" alt="" /></span><strong>VXP</strong></a>
     <nav class="side-nav">
       {#each visibleLinks as link}
-        <a href={link.href} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}>
+        <a href={hrefFor(link)} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}>
           <Icon name={link.icon} /><span>{link.label}</span>
         </a>
       {/each}
@@ -78,7 +94,7 @@
     {#if menuOpen}
       <nav id="mobile-navigation" class="mobile-nav" aria-label="Navegación móvil">
         {#each visibleLinks as link}
-          <a href={link.href} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
+          <a href={hrefFor(link)} class={currentPath === link.href ? 'active' : ''} aria-current={currentPath === link.href ? 'page' : undefined}><Icon name={link.icon} />{link.label}</a>
         {/each}
       </nav>
     {/if}

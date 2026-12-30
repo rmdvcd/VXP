@@ -21,6 +21,9 @@ pub struct Producto {
     local_id: LocalId,
     categoria: String,
     nombre: String,
+    /// SKU independiente; `None` en registros legacy sin ese metadato.
+    #[serde(default)]
+    sku: Option<String>,
     codigo_barras: Option<String>,
     precio_costo: Cup,
     precio_venta: Cup,
@@ -30,9 +33,7 @@ pub struct Producto {
 }
 
 impl Producto {
-    /// Construye un producto validado.
-    ///
-    /// Si `precio_venta < precio_costo`, **advierte sin bloquear** (`DB-02`).
+    /// Constructor legacy compatible. No infiere un SKU desde el código de barras.
     #[allow(clippy::too_many_arguments)]
     pub fn nuevo(
         id: EntidadId,
@@ -46,15 +47,50 @@ impl Producto {
         activo: bool,
         creado_en: Instante,
     ) -> AppResult<ResultadoConAvisos<Self>> {
+        Self::nuevo_con_sku(
+            id,
+            local_id,
+            categoria,
+            nombre,
+            None,
+            codigo_barras,
+            precio_costo,
+            precio_venta,
+            cantidad,
+            activo,
+            creado_en,
+        )
+    }
+
+    /// Construye un producto con identificadores explícitos e independientes.
+    ///
+    /// Si `precio_venta < precio_costo`, **advierte sin bloquear** (`DB-02`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn nuevo_con_sku(
+        id: EntidadId,
+        local_id: LocalId,
+        categoria: &str,
+        nombre: &str,
+        sku: Option<&str>,
+        codigo_barras: Option<&str>,
+        precio_costo: Cup,
+        precio_venta: Cup,
+        cantidad: Cantidad,
+        activo: bool,
+        creado_en: Instante,
+    ) -> AppResult<ResultadoConAvisos<Self>> {
         if precio_costo.es_negativo() || precio_venta.es_negativo() {
             return Err(VXPMError::ImporteNegativo);
         }
-        let cantidad_valida = cantidad.exigir_entera()?.exigir_no_negativa()?;
+        // La escala 3 permite fracciones exactas; no se redondea ni se exige
+        // que el valor sea un entero de unidades.
+        let cantidad_valida = cantidad.exigir_no_negativa()?;
         let producto = Self {
             id,
             local_id,
             categoria: texto_requerido(categoria, "categoría", MAX_CATEGORIA)?,
             nombre: texto_requerido(nombre, "nombre del producto", MAX_NOMBRE)?,
+            sku: texto_opcional(sku, "SKU", MAX_CODIGO_BARRAS)?,
             codigo_barras: texto_opcional(codigo_barras, "código de barras", MAX_CODIGO_BARRAS)?,
             precio_costo,
             precio_venta,
@@ -94,6 +130,12 @@ impl Producto {
     #[must_use]
     pub fn nombre(&self) -> &str {
         &self.nombre
+    }
+
+    /// SKU independiente; no se deriva del código de barras.
+    #[must_use]
+    pub fn sku(&self) -> Option<&str> {
+        self.sku.as_deref()
     }
 
     /// Código de barras opcional (EAN/UPC/interno).

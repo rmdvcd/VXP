@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 
@@ -12,7 +12,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
-use vxp_core::model::Role;
+use vxp_web_core::model::{Permission, Role};
 
 use crate::{
     db::Database,
@@ -25,6 +25,50 @@ pub struct AuthUser {
     pub id: String,
     pub username: String,
     pub role: Role,
+    pub permissions: BTreeSet<Permission>,
+}
+
+impl AuthUser {
+    pub fn has_permission(&self, permission: Permission) -> bool {
+        self.permissions.contains(&permission)
+    }
+}
+
+/// Resuelve los permisos efectivos. El override es JSON porque SQLite no
+/// ofrece una columna booleana por módulo y así `[]` distingue "ninguno" de
+/// la ausencia de override (`NULL`), que hereda el rol.
+pub fn permissions_for(role: Role, overrides: Option<&str>) -> AppResult<BTreeSet<Permission>> {
+    let Some(raw) = overrides else {
+        return Ok(role.permissions());
+    };
+    let values: Vec<String> = serde_json::from_str(raw)
+        .map_err(|_| AppError::Internal("Los permisos del usuario no son válidos".into()))?;
+    let mut permissions = BTreeSet::new();
+    for value in values {
+        let permission = Permission::parse(&value).ok_or_else(|| {
+            AppError::Internal(format!("Permiso de usuario desconocido: {value}"))
+        })?;
+        permissions.insert(permission);
+    }
+    Ok(permissions)
+}
+
+/// Valida y normaliza una lista recibida de la API antes de persistirla.
+pub fn encode_permissions(values: &[String]) -> AppResult<String> {
+    let mut permissions = BTreeSet::new();
+    for value in values {
+        let permission = Permission::parse(value).ok_or_else(|| {
+            AppError::Validation(format!("Permiso no válido: {value}"))
+        })?;
+        permissions.insert(permission);
+    }
+    serde_json::to_string(
+        &permissions
+            .iter()
+            .map(|permission| permission.as_str())
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| AppError::Internal("No se pudieron serializar los permisos".into()))
 }
 
 /// Hash válido con los mismos parámetros que `hash_password`. Se usa para
@@ -232,7 +276,7 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
     let user = db
         .conn()
         .query_row(
-            "SELECT u.id, u.username, u.role
+            "SELECT u.id, u.username, u.role, u.permission_overrides
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active=1",
             rusqlite::params![token_hash, now],
@@ -241,6 +285,7 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             },
         )
@@ -248,36 +293,40 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
         .map_err(AppError::from)?;
 
     match user {
-        Some((id, username, role)) => Ok(AuthUser {
-            id,
-            username,
-            role: parse_role(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?,
-        }),
+        Some((id, username, role, overrides)) => {
+            let role = Role::parse(&role)
+                .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+            let permissions = permissions_for(role, overrides.as_deref())?;
+            Ok(AuthUser {
+                id,
+                username,
+                role,
+                permissions,
+            })
+        }
         None => Err(AppError::Unauthorized),
     }
 }
 
 pub fn authenticate_admin(db: &Database, authorization: Option<&str>) -> AppResult<AuthUser> {
     let user = authenticate(db, authorization)?;
-    require_role(&user, &[Role::Admin])?;
+    require_permission(&user, Permission::Administration)?;
     Ok(user)
 }
 
-pub fn require_role(user: &AuthUser, allowed: &[Role]) -> AppResult<()> {
-    if allowed.contains(&user.role) {
+pub fn require_permission(user: &AuthUser, permission: Permission) -> AppResult<()> {
+    if user.has_permission(permission) {
         Ok(())
     } else {
         Err(AppError::Forbidden)
     }
 }
 
-fn parse_role(value: &str) -> Option<Role> {
-    match value {
-        "admin" => Some(Role::Admin),
-        "manager" => Some(Role::Manager),
-        "operator" => Some(Role::Operator),
-        "reader" => Some(Role::Reader),
-        _ => None,
+pub fn require_any_permission(user: &AuthUser, allowed: &[Permission]) -> AppResult<()> {
+    if allowed.iter().any(|permission| user.has_permission(*permission)) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
     }
 }
 
@@ -335,6 +384,22 @@ mod tests {
         let session = create_session(&mut db, &user.id).unwrap();
         assert!(authenticate(&db, Some(&format!("Bearer {session}"))).is_ok());
         assert!(authenticate(&db, Some(&format!("Bearer {session}-invalido"))).is_err());
+    }
+
+    #[test]
+    fn permission_overrides_distinguish_inherit_empty_and_invalid() {
+        assert_eq!(
+            permissions_for(Role::Admin, None).unwrap(),
+            Permission::ALL.into_iter().collect::<BTreeSet<_>>()
+        );
+        assert!(permissions_for(Role::Admin, Some("[]")).unwrap().is_empty());
+        assert!(permissions_for(Role::Admin, Some("not-json")).is_err());
+        assert!(permissions_for(Role::Admin, Some("[\"unknown\"]")).is_err());
+        assert_eq!(
+            encode_permissions(&["sales".to_owned(), "sales".to_owned()]).unwrap(),
+            "[\"sales\"]"
+        );
+        assert!(encode_permissions(&["VENTAS".to_owned()]).is_err());
     }
 
     #[test]

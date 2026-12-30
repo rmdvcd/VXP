@@ -318,13 +318,13 @@ fun PantallaPagoElectronico(estado: EstadoAppUi, vm: AppViewModel, modifier: Mod
             titulo = "Pago electrónico",
             subtitulo = "Tarjetas (cifradas y enmascaradas), teléfonos y QR 100 % offline (Transfermóvil / EnZona)",
         )
-        if (!estado.esPrincipal) {
-            BannerEstado(TipoBanner.INFO, "Modo lectura", "Puedes mostrar los QR al cliente; solo Principal edita cuentas.")
+        if (!estado.puedeAdministrar) {
+            BannerEstado(TipoBanner.INFO, "Modo lectura", "Puedes mostrar los QR al cliente; solo un Principal con Administración edita cuentas.")
         }
         if (estado.esVistaConsolidada) {
             BannerEstado(TipoBanner.INFO, "Selecciona un local", "Cada local configura sus cuentas de cobro.")
         } else {
-            if (estado.esPrincipal) {
+            if (estado.puedeAdministrar) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -514,11 +514,11 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
         verticalArrangement = Arrangement.spacedBy(VXPMEspaciado.md),
     ) {
         CabeceraPantalla("Perfil", "Identidad del negocio y responsable en comprobantes locales")
-        if (!estado.esPrincipal) {
+        if (!estado.puedeAdministrar) {
             BannerEstado(
                 tipo = TipoBanner.INFO,
                 titulo = "Solo lectura",
-                mensaje = "Solo lectura en dispositivo secundario. Únicamente el principal puede editar el perfil.",
+                mensaje = "Únicamente un Principal con permiso de Administración puede editar el perfil.",
             )
         }
         Card(
@@ -534,7 +534,7 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
                     onValueChange = { negocio = it },
                     label = { Text(Textos.ui_ges_nombre_del_negocio.texto()) },
                     singleLine = true,
-                    enabled = estado.esPrincipal,
+                    enabled = estado.puedeAdministrar,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -542,7 +542,7 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
                     onValueChange = { nombre = it },
                     label = { Text(Textos.ui_ges_nombre.texto()) },
                     singleLine = true,
-                    enabled = estado.esPrincipal,
+                    enabled = estado.puedeAdministrar,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -550,7 +550,7 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
                     onValueChange = { apellidos = it },
                     label = { Text(Textos.ui_ges_apellidos.texto()) },
                     singleLine = true,
-                    enabled = estado.esPrincipal,
+                    enabled = estado.puedeAdministrar,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -558,7 +558,7 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
                     onValueChange = { ci = it },
                     label = { Text(Textos.ui_ges_carne_de_identidad_opcional.texto()) },
                     singleLine = true,
-                    enabled = estado.esPrincipal,
+                    enabled = estado.puedeAdministrar,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -566,10 +566,10 @@ fun PantallaPerfil(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = M
                     onValueChange = { telefono = it },
                     label = { Text(Textos.ui_ges_telefono_opcional.texto()) },
                     singleLine = true,
-                    enabled = estado.esPrincipal,
+                    enabled = estado.puedeAdministrar,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (estado.esPrincipal) {
+                if (estado.puedeAdministrar) {
                     Button(
                         onClick = {
                             if (nombre.isBlank() || negocio.isBlank()) {

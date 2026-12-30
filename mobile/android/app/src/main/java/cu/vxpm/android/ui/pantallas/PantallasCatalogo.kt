@@ -57,7 +57,6 @@ import cu.vxpm.android.util.formatearCup
 import cu.vxpm.android.util.formatearFechaHora
 import cu.vxpm.android.util.multiplicarCupPorMilesimas
 import cu.vxpm.android.util.parsearCantidadMilesimas
-import cu.vxpm.android.util.parsearCantidadUnidades
 import cu.vxpm.android.util.parsearCupEntero
 import cu.vxpm.designsystem.VXPMEspaciado
 import cu.vxpm.designsystem.VXPMTactil
@@ -67,6 +66,7 @@ fun PantallaProductos(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier 
     var mostrarForm by rememberSaveable { mutableStateOf(false) }
     var nombre by rememberSaveable { mutableStateOf("") }
     var categoria by rememberSaveable { mutableStateOf("General") }
+    var sku by rememberSaveable { mutableStateOf("") }
     var codigo by rememberSaveable { mutableStateOf("") }
     var costoTxt by rememberSaveable { mutableStateOf("") }
     var precioTxt by rememberSaveable { mutableStateOf("") }
@@ -120,6 +120,7 @@ fun PantallaProductos(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier 
                         Text(Textos.ui_cat_registrar_producto.texto(), style = MaterialTheme.typography.titleMedium)
                         OutlinedTextField(nombre, { nombre = it }, label = { Text(Textos.ui_ges_nombre.texto()) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(categoria, { categoria = it }, label = { Text(Textos.ui_cat_categoria.texto()) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(sku, { sku = it }, label = { Text("SKU (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(codigo, { codigo = it }, label = { Text(Textos.ui_cat_codigo_de_barras_opcional.texto()) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -143,7 +144,7 @@ fun PantallaProductos(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier 
                             cantTxt,
                             { cantTxt = it },
                             label = { Text(Textos.ui_cat_existencia_inicial.texto()) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -156,12 +157,16 @@ fun PantallaProductos(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier 
                         }
                         Button(
                             onClick = {
-                                val cant = parsearCantidadUnidades(cantTxt)
+                                val cant = parsearCantidadMilesimas(cantTxt)
                                 if (nombre.isBlank() || pv == null || pc == null || cant == null) {
-                                    vm.notificar(NivelToast.ERROR, "Datos inválidos", "Verifica nombre, costo, venta y cantidad.")
+                                    vm.notificar(NivelToast.ERROR, "Datos inválidos", "Verifica nombre, costo, venta y cantidad (hasta tres decimales).")
                                 } else {
-                                    vm.crearProducto(nombre, categoria, codigo.ifBlank { null }, pc, pv, cant)
+                                    vm.crearProductoConSku(
+                                        nombre, categoria, sku.ifBlank { null },
+                                        codigo.ifBlank { null }, pc, pv, cant,
+                                    )
                                     nombre = ""
+                                    sku = ""
                                     codigo = ""
                                     costoTxt = ""
                                     precioTxt = ""
@@ -198,7 +203,7 @@ fun PantallaProductos(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(p.nombre, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "${p.categoria} · Costo ${formatearCup(p.precioCostoCentavos)} · Stock ${formatearCantidad(p.cantidadMilesimas)}",
+                                    "${p.categoria}${p.sku?.let { " · SKU $it" }.orEmpty()}${p.codigoBarras?.let { " · $it" }.orEmpty()} · Costo ${formatearCup(p.precioCostoCentavos)} · Stock ${formatearCantidad(p.cantidadMilesimas)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

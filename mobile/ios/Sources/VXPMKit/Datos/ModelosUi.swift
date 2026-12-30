@@ -211,6 +211,8 @@ public struct InfoUi: Sendable, Hashable {
     public let rolPersistido: Bool
     public let accesoRevocado: Bool
     public let accesoRevocadoEnMs: Int64?
+    public let permisos: Set<String>
+    public let permisosError: String?
 
     public init(
         version: String,
@@ -224,7 +226,9 @@ public struct InfoUi: Sendable, Hashable {
         localAsignadoId: String? = nil,
         rolPersistido: Bool = false,
         accesoRevocado: Bool = false,
-        accesoRevocadoEnMs: Int64? = nil
+        accesoRevocadoEnMs: Int64? = nil,
+        permisos: Set<String>? = nil,
+        permisosError: String? = nil
     ) {
         self.version = version
         self.versionEsquema = versionEsquema
@@ -238,6 +242,21 @@ public struct InfoUi: Sendable, Hashable {
         self.rolPersistido = rolPersistido
         self.accesoRevocado = accesoRevocado
         self.accesoRevocadoEnMs = accesoRevocadoEnMs
+        self.permisos = permisos ?? (rol == .principal
+            ? Set(["administration", "management", "sales", "monitoring"])
+            : Set(["management", "sales", "monitoring"]))
+        self.permisosError = permisosError
+    }
+
+    /// Una lista con códigos desconocidos se trata como configuración corrupta.
+    public var permisosValidos: Bool {
+        permisosError == nil && permisos.allSatisfy {
+            ["administration", "management", "sales", "monitoring"].contains($0)
+        }
+    }
+
+    public var tienePermisosOperativos: Bool {
+        permisosValidos && !permisos.isEmpty
     }
 }
 
@@ -394,6 +413,8 @@ public struct ProductoUi: Sendable, Hashable, Identifiable {
     public let cantidadMilesimas: Int64
     public let activo: Bool
     public let creadoEnMs: Int64
+    /// SKU independiente; nil cuando el registro legacy no lo tiene.
+    public let sku: String?
 
     public init(
         id: String,
@@ -405,7 +426,8 @@ public struct ProductoUi: Sendable, Hashable, Identifiable {
         precioVentaCentavos: Int64,
         cantidadMilesimas: Int64,
         activo: Bool,
-        creadoEnMs: Int64
+        creadoEnMs: Int64,
+        sku: String? = nil
     ) {
         self.id = id
         self.localId = localId
@@ -417,6 +439,7 @@ public struct ProductoUi: Sendable, Hashable, Identifiable {
         self.cantidadMilesimas = cantidadMilesimas
         self.activo = activo
         self.creadoEnMs = creadoEnMs
+        self.sku = sku
     }
 }
 

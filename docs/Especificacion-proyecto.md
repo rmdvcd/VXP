@@ -14,7 +14,7 @@ Objetivos:
 - Ejecutar web y backend con una configuración local sencilla.
 - Conservar caché, cola offline y exportaciones cuando el servidor no está disponible.
 - Evitar actualizaciones perdidas mediante revisiones optimistas.
-- Ofrecer VXP-M como extensión móvil aislada, sin afirmar equivalencia con `vxp-core` mientras esa adaptación no exista.
+- Ofrecer VXP-M como extensión móvil aislada, sin afirmar equivalencia completa con `vxp-core` mientras falten las migraciones de dominio y datos.
 
 ## 2. Roles y permisos
 
@@ -38,7 +38,7 @@ La autenticación pertenece a una sesión de usuario. En Desktop, `primary`/`sec
 | VXP-M | `mobile/android`, `mobile/ios` y `mobile/rust`: Android/iOS, UniFFI y recursos generados. |
 | Desarrollo | `scripts/dev-api.mjs`: API temporal en memoria, no persistencia de producción. |
 
-VXP-M no importa Web-Desktop, Tauri, CLI ni el puente PWA/WASM de la fuente. El servicio relay no se incorporó y el transporte relay heredado está deshabilitado; solo se permiten Wi-Fi/LAN y hotspot. No se publican APK/IPA ni se incluyen VPS, base en la nube o publicación en tiendas. El FFI móvil conserva su fachada heredada hasta definir la equivalencia con `vxp-core`.
+VXP-M no importa Web-Desktop, Tauri, CLI ni el puente PWA/WASM de la fuente. El servicio relay no se incorporó y el transporte relay heredado está deshabilitado; solo se permiten Wi-Fi/LAN y hotspot. No se publican APK/IPA ni se incluyen VPS, base en la nube o publicación en tiendas. El FFI móvil conserva su fachada heredada; los permisos y defaults de rol ya comparten el contrato de `vxp-core`, pero la equivalencia completa de modelos y datos sigue pendiente.
 
 ## 4. Reglas de negocio
 
@@ -87,7 +87,8 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 - [x] Validación web del working tree (`check`, pruebas, cobertura, build, contrato, contraste y E2E) ejecutada el `2026-12-28`; no sustituye la validación del EXE.
 - [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de datos compartidos: no ejecutado en la pasada del árbol actual.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
-- [ ] Equivalencia verificada entre el FFI de VXP-M y `crates/vxp-core`, con migraciones de datos y contratos documentados.
+- [x] Contrato de permisos y defaults de rol compartido entre `vxpm-core` y `crates/vxp-core`, conservando la frontera UniFFI.
+- [ ] Equivalencia verificada de todos los modelos y datos entre el FFI de VXP-M y `crates/vxp-core`, con migraciones y contratos documentados.
 - [ ] Compilación y pruebas Rust, Gradle/Kotlin y Swift/Xcode ejecutadas en CI o hosts nativos.
 - [ ] Migración validada de respaldos a `.vxpm`, conservando copias de seguridad y verificación de integridad.
 

@@ -1,11 +1,18 @@
-use std::{cell::RefCell, collections::BTreeMap, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
-use vxp_core::{
+use vxp_web_core::{
     extra::SaleOptions,
-    model::{CoreError, NewProduct, Product, Sale, SaleLine, SaleLineInput},
+    model::{
+        subtotal_centavos, CoreError, NewProduct, Permission, Product, Role, Sale, SaleLine,
+        SaleLineInput,
+    },
 };
 
 use crate::error::{AppError, AppResult};
@@ -44,13 +51,13 @@ impl Database {
         Ok(branch_ids)
     }
 
-    pub fn list_branches(&self) -> AppResult<Vec<vxp_core::extra::Branch>> {
+    pub fn list_branches(&self) -> AppResult<Vec<vxp_web_core::extra::Branch>> {
         let mut statement = self
             .conn
             .prepare("SELECT id,name,active,created_at FROM branches ORDER BY created_at,id")?;
         let branches = statement
             .query_map([], |row| {
-                Ok(vxp_core::extra::Branch {
+                Ok(vxp_web_core::extra::Branch {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     active: row.get::<_, i64>(2)? != 0,
@@ -61,7 +68,7 @@ impl Database {
         Ok(branches)
     }
 
-    pub fn create_branch(&mut self, name: &str) -> AppResult<vxp_core::extra::Branch> {
+    pub fn create_branch(&mut self, name: &str) -> AppResult<vxp_web_core::extra::Branch> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 120 {
             return Err(AppError::Validation(
@@ -74,7 +81,7 @@ impl Database {
             "INSERT INTO branches(id,name,active,created_at) VALUES(?1,?2,1,?3)",
             params![id, name, created_at.timestamp_millis()],
         )?;
-        Ok(vxp_core::extra::Branch {
+        Ok(vxp_web_core::extra::Branch {
             id,
             name: name.to_owned(),
             active: true,
@@ -126,6 +133,16 @@ pub struct UserRecord {
     pub password_hash: String,
     pub role: String,
     pub active: bool,
+    /// `None` hereda el rol; Some("[]") representa explícitamente ningún módulo.
+    pub permission_overrides: Option<String>,
+}
+
+impl UserRecord {
+    pub fn permissions(&self) -> AppResult<BTreeSet<Permission>> {
+        let role = Role::parse(&self.role)
+            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        crate::auth::permissions_for(role, self.permission_overrides.as_deref())
+    }
 }
 
 pub(crate) fn db_revision(value: u64) -> AppResult<i64> {
@@ -177,8 +194,8 @@ fn canonical_product_raw_body(
         "sku",
         "name",
         "price_cents",
-        "stock_on_hand",
-        "low_stock_threshold",
+        "stock_on_hand_milesimas",
+        "low_stock_threshold_milesimas",
     ] {
         if !object.contains_key(required) {
             return None;
@@ -204,12 +221,13 @@ fn canonical_product_raw_body(
         }
         let typed_value = match key.as_str() {
             "sku" => serde_json::to_value(&input.sku).ok()?,
+            "codigo_barras" => serde_json::to_value(&input.codigo_barras).ok()?,
             "name" => serde_json::to_value(&input.name).ok()?,
             "category" => serde_json::to_value(&input.category).ok()?,
             "price_cents" => serde_json::to_value(input.price_cents).ok()?,
             "standard_cost_cents" => serde_json::to_value(input.standard_cost_cents).ok()?,
-            "stock_on_hand" => serde_json::to_value(input.stock_on_hand).ok()?,
-            "low_stock_threshold" => serde_json::to_value(input.low_stock_threshold).ok()?,
+            "stock_on_hand_milesimas" => serde_json::to_value(input.stock_on_hand).ok()?,
+            "low_stock_threshold_milesimas" => serde_json::to_value(input.low_stock_threshold).ok()?,
             _ => return None,
         };
         canonical.insert(key.clone(), typed_value);
@@ -517,7 +535,8 @@ impl Database {
                  password_hash TEXT NOT NULL,
                  role TEXT NOT NULL,
                  created_at INTEGER NOT NULL,
-                 active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+                 active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+                 permission_overrides TEXT
              );
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash TEXT PRIMARY KEY,
@@ -570,6 +589,7 @@ impl Database {
         )?;
         ensure_operation_receipt_columns(&self.conn)?;
         crate::migrations::ensure_user_active_column(&self.conn)?;
+        crate::migrations::ensure_user_permission_overrides_column(&self.conn)?;
         crate::extended::initialize(&self.conn)?;
         crate::migrations::migrate(&mut self.conn)?;
         Ok(())
@@ -595,25 +615,37 @@ impl Database {
         password_hash: String,
         role: &str,
     ) -> AppResult<UserRecord> {
+        self.create_user_with_permissions(username, password_hash, role, None)
+    }
+
+    pub fn create_user_with_permissions(
+        &mut self,
+        username: &str,
+        password_hash: String,
+        role: &str,
+        permission_overrides: Option<&str>,
+    ) -> AppResult<UserRecord> {
         let username = username.trim();
         if username.is_empty() || username.chars().count() > 64 {
             return Err(AppError::Validation(
                 "El usuario debe tener entre 1 y 64 caracteres".into(),
             ));
         }
-        if !matches!(role, "admin" | "manager" | "operator" | "reader") {
-            return Err(AppError::Validation("Rol no válido".into()));
-        }
+        let parsed_role = Role::parse(role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        // Validar también en la capa de persistencia: otros clientes pueden
+        // llamar directamente a Database sin pasar por los handlers HTTP.
+        crate::auth::permissions_for(parsed_role, permission_overrides)?;
         let user = UserRecord {
             id: uuid::Uuid::new_v4().to_string(),
             username: username.to_owned(),
             password_hash,
-            role: role.to_owned(),
+            role: role.trim().to_ascii_lowercase(),
             active: true,
+            permission_overrides: permission_overrides.map(str::to_owned),
         };
         self.conn.execute(
-            "INSERT INTO users (id, username, password_hash, role, created_at, active) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis(), 1],
+            "INSERT INTO users (id, username, password_hash, role, created_at, active, permission_overrides) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis(), 1, user.permission_overrides],
         )?;
         self.conn.execute(
             "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,'main')",
@@ -625,7 +657,7 @@ impl Database {
     pub fn find_user_by_username(&self, username: &str) -> AppResult<Option<UserRecord>> {
         self.conn
             .query_row(
-                "SELECT id, username, password_hash, role, active FROM users WHERE username = ?1",
+                "SELECT id, username, password_hash, role, active, permission_overrides FROM users WHERE username = ?1",
                 params![username],
                 user_from_row,
             )
@@ -639,7 +671,7 @@ impl Database {
 
     pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
         let mut statement = self.conn.prepare(
-            "SELECT id, username, password_hash, role, active FROM users ORDER BY username",
+            "SELECT id, username, password_hash, role, active, permission_overrides FROM users ORDER BY username",
         )?;
         let users = statement
             .query_map([], user_from_row)?
@@ -656,7 +688,7 @@ impl Database {
             .conn
             .query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))?;
         let mut statement = self.conn.prepare(
-            "SELECT id, username, password_hash, role, active FROM users
+            "SELECT id, username, password_hash, role, active, permission_overrides FROM users
              ORDER BY username LIMIT ?1 OFFSET ?2",
         )?;
         let users = statement
@@ -678,37 +710,61 @@ impl Database {
         active: Option<bool>,
         password_hash: Option<String>,
     ) -> AppResult<UserRecord> {
-        if role.is_none() && active.is_none() && password_hash.is_none() {
+        self.update_user_with_permissions(actor_id, id, role, active, password_hash, None)
+    }
+
+    /// `permission_overrides`: `None` conserva el valor actual, `Some(None)`
+    /// vuelve a heredar el rol y `Some(Some(json))` guarda un override.
+    pub fn update_user_with_permissions(
+        &mut self,
+        actor_id: &str,
+        id: &str,
+        role: Option<&str>,
+        active: Option<bool>,
+        password_hash: Option<String>,
+        permission_overrides: Option<Option<&str>>,
+    ) -> AppResult<UserRecord> {
+        if role.is_none()
+            && active.is_none()
+            && password_hash.is_none()
+            && permission_overrides.is_none()
+        {
             return Err(AppError::Validation(
-                "Indica rol, active o password para actualizar".into(),
+                "Indica rol, active, password o permisos para actualizar".into(),
             ));
         }
         let tx = self
             .conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let actor = find_user_by_id_conn(&tx, actor_id)?.ok_or(AppError::Unauthorized)?;
-        if actor.role != "admin" || !actor.active {
+        if !actor.active || !actor.permissions()?.contains(&Permission::Administration) {
             return Err(AppError::Forbidden);
         }
         let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
-        let new_role = role.unwrap_or(&target.role).to_owned();
-        if !matches!(
-            new_role.as_str(),
-            "admin" | "manager" | "operator" | "reader"
-        ) {
-            return Err(AppError::Validation("Rol no válido".into()));
-        }
+        let new_role = role.unwrap_or(&target.role).trim().to_ascii_lowercase();
+        let parsed_role = Role::parse(&new_role)
+            .ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        let new_overrides = match permission_overrides {
+            Some(Some(raw)) => {
+                crate::auth::permissions_for(parsed_role, Some(raw))?;
+                Some(raw.to_owned())
+            }
+            Some(None) => None,
+            None => target.permission_overrides.clone(),
+        };
+        let new_permissions = crate::auth::permissions_for(parsed_role, new_overrides.as_deref())?;
         let new_active = active.unwrap_or(target.active);
         if target.id == actor_id && !new_active {
             return Err(AppError::Conflict(
                 "No puedes desactivar tu propio usuario".into(),
             ));
         }
-        let removes_admin = target.role == "admin" && (new_role != "admin" || !new_active);
-        if removes_admin {
-            let removed_active_admin = if target.active { 1 } else { 0 };
-            let remaining_active_admins = count_active_admins_conn(&tx)? - removed_active_admin;
-            if remaining_active_admins <= 0 {
+        let removes_administrator = target.active
+            && target.permissions()?.contains(&Permission::Administration)
+            && (!new_active || !new_permissions.contains(&Permission::Administration));
+        if removes_administrator {
+            let remaining_active_administrators = count_active_administrators_conn(&tx)? - 1;
+            if remaining_active_administrators == 0 {
                 return Err(AppError::Conflict(
                     "Debe quedar al menos un administrador activo".into(),
                 ));
@@ -722,8 +778,8 @@ impl Database {
             )?;
         }
         tx.execute(
-            "UPDATE users SET role=?1, active=?2 WHERE id=?3",
-            params![new_role, new_active, id],
+            "UPDATE users SET role=?1, active=?2, permission_overrides=?3 WHERE id=?4",
+            params![new_role, new_active, new_overrides, id],
         )?;
         if !new_active || password_changed {
             tx.execute("DELETE FROM sessions WHERE user_id=?1", params![id])?;
@@ -757,7 +813,7 @@ impl Database {
         )?;
         let mut statement = self.conn.prepare(
             "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
-             low_stock_threshold, active, revision, updated_at FROM products
+             low_stock_threshold, active, revision, updated_at, codigo_barras FROM products
              WHERE active=1 AND branch_id=?3 ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2",
         )?;
         let products = statement
@@ -826,8 +882,8 @@ impl Database {
         tx.execute(
             "INSERT INTO products
              (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,
-              low_stock_threshold,active,revision,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+              low_stock_threshold,active,revision,updated_at,codigo_barras)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![
                 product.id,
                 product.branch_id,
@@ -842,6 +898,7 @@ impl Database {
                 if product.active { 1 } else { 0 },
                 db_revision(product.revision)?,
                 product.updated_at.timestamp_millis(),
+                product.codigo_barras,
             ],
         )?;
         store_operation_receipt(&tx, operation_key, &request, &product)?;
@@ -912,7 +969,7 @@ impl Database {
         product.update_details(input)?;
         tx.execute(
             "UPDATE products SET sku=?2, name=?3, category=?4, price_cents=?5,
-             standard_cost_cents=?6, low_stock_threshold=?7, revision=?8, updated_at=?9
+             standard_cost_cents=?6, low_stock_threshold=?7, revision=?8, updated_at=?9, codigo_barras=?12
              WHERE id=?1 AND branch_id=?10 AND revision=?11",
             params![
                 product.id,
@@ -926,6 +983,7 @@ impl Database {
                 product.updated_at.timestamp_millis(),
                 active_branch,
                 db_revision(expected_revision)?,
+                product.codigo_barras,
             ],
         )?;
         store_operation_receipt(&tx, operation_key, &request, &product)?;
@@ -1224,10 +1282,9 @@ impl Database {
             line.unit_price_cents = product.price_cents;
             line.product_name = Some(product.name.clone());
             line.product_sku = Some(product.sku.clone());
-            line.line_total_cents = product
-                .price_cents
-                .checked_mul(line.quantity)
-                .ok_or(CoreError::Overflow)?;
+            line.product_codigo_barras = product.codigo_barras.clone();
+            line.line_total_cents = subtotal_centavos(product.price_cents, line.quantity)
+                .map_err(|_| CoreError::Overflow)?;
             subtotal_cents = subtotal_cents
                 .checked_add(line.line_total_cents)
                 .ok_or(CoreError::Overflow)?;
@@ -1317,8 +1374,8 @@ impl Database {
         for line in &sale.lines {
             tx.execute(
                 "INSERT INTO sale_items
-                 (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                 (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents,product_codigo_barras)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![
                     line.id,
                     sale.id,
@@ -1328,6 +1385,7 @@ impl Database {
                     line.quantity,
                     line.unit_price_cents,
                     line.line_total_cents,
+                    line.product_codigo_barras,
                 ],
             )?;
         }
@@ -1448,7 +1506,8 @@ impl Database {
             })?;
             for value in rows {
                 let (price, stock) = value?;
-                let line_value = price.checked_mul(stock).ok_or(CoreError::Overflow)?;
+                let line_value = subtotal_centavos(price, stock)
+                    .map_err(|_| CoreError::Overflow)?;
                 inventory_value_cents = inventory_value_cents
                     .checked_add(line_value)
                     .ok_or(CoreError::Overflow)?;
@@ -1497,12 +1556,13 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
         password_hash: row.get(2)?,
         role: row.get(3)?,
         active: row.get::<_, i64>(4)? != 0,
+        permission_overrides: row.get(5)?,
     })
 }
 
 fn find_user_by_id_conn(conn: &Connection, id: &str) -> AppResult<Option<UserRecord>> {
     conn.query_row(
-        "SELECT id, username, password_hash, role, active FROM users WHERE id=?1",
+        "SELECT id, username, password_hash, role, active, permission_overrides FROM users WHERE id=?1",
         params![id],
         user_from_row,
     )
@@ -1510,12 +1570,20 @@ fn find_user_by_id_conn(conn: &Connection, id: &str) -> AppResult<Option<UserRec
     .map_err(AppError::from)
 }
 
-fn count_active_admins_conn(conn: &Connection) -> AppResult<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE role='admin' AND active=1",
-        [],
-        |row| row.get(0),
-    )?)
+fn count_active_administrators_conn(conn: &Connection) -> AppResult<i64> {
+    let mut statement = conn.prepare(
+        "SELECT id, username, password_hash, role, active, permission_overrides FROM users WHERE active=1",
+    )?;
+    let users = statement
+        .query_map([], user_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut count = 0_i64;
+    for user in users {
+        if user.permissions()?.contains(&Permission::Administration) {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 pub(crate) fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
@@ -1533,13 +1601,14 @@ pub(crate) fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
         active: row.get::<_, i64>(10)? != 0,
         revision: row.get::<_, i64>(11)? as u64,
         updated_at: timestamp_from_db(row.get(12)?),
+        codigo_barras: row.get(13)?,
     })
 }
 
 pub(crate) fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     conn.query_row(
         "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
-         low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1 AND active=1",
+         low_stock_threshold, active, revision, updated_at, codigo_barras FROM products WHERE id=?1 AND active=1",
         params![id],
         product_from_row,
     )
@@ -1550,7 +1619,7 @@ pub(crate) fn get_product_conn(conn: &Connection, id: &str) -> AppResult<Option<
 pub(crate) fn get_product_any_conn(conn: &Connection, id: &str) -> AppResult<Option<Product>> {
     conn.query_row(
         "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
-         low_stock_threshold, active, revision, updated_at FROM products WHERE id=?1",
+         low_stock_threshold, active, revision, updated_at, codigo_barras FROM products WHERE id=?1",
         params![id],
         product_from_row,
     )
@@ -1569,11 +1638,11 @@ pub(crate) fn list_all_products_conn(conn: &Connection) -> AppResult<Vec<Product
 fn list_products_where(conn: &Connection, active_only: bool) -> AppResult<Vec<Product>> {
     let sql = if active_only {
         "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
-         low_stock_threshold, active, revision, updated_at FROM products
+         low_stock_threshold, active, revision, updated_at, codigo_barras FROM products
          WHERE active=1 ORDER BY name COLLATE NOCASE"
     } else {
         "SELECT id, branch_id, sku, name, category, price_cents, standard_cost_cents, stock_on_hand, stock_reserved,
-         low_stock_threshold, active, revision, updated_at FROM products
+         low_stock_threshold, active, revision, updated_at, codigo_barras FROM products
          ORDER BY name COLLATE NOCASE"
     };
     let mut statement = conn.prepare(sql)?;
@@ -1601,7 +1670,7 @@ pub(crate) fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let mut statement = conn.prepare(
-        "SELECT id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents
+        "SELECT id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents,product_codigo_barras
          FROM sale_items WHERE sale_id=?1 ORDER BY rowid",
     )?;
     let lines = statement
@@ -1614,6 +1683,7 @@ pub(crate) fn get_sale_conn(conn: &Connection, id: &str) -> AppResult<Sale> {
                 quantity: row.get(4)?,
                 unit_price_cents: row.get(5)?,
                 line_total_cents: row.get(6)?,
+                product_codigo_barras: row.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1638,15 +1708,21 @@ mod tests {
     use super::*;
     use crate::auth::hash_password;
 
+    fn q(unidades: i64) -> i64 {
+        unidades.checked_mul(1_000).unwrap()
+    }
+
     fn input(sku: &str, stock: i64) -> NewProduct {
+        // `stock` ya está expresado en milésimas de unidad.
         NewProduct {
             sku: sku.into(),
+            codigo_barras: None,
             name: format!("Producto {sku}"),
             category: Some("Prueba".into()),
             price_cents: 1_000,
             standard_cost_cents: 0,
             stock_on_hand: stock,
-            low_stock_threshold: 2,
+            low_stock_threshold: q(2),
         }
     }
 
@@ -1716,6 +1792,81 @@ mod tests {
     }
 
     #[test]
+    fn migration_conserva_tablas_y_filas_de_compras_legacy() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE purchase_orders (id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL);
+             CREATE TABLE purchase_order_items (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, quantity INTEGER NOT NULL);
+             INSERT INTO suppliers VALUES('supplier-1','Proveedor heredado');
+             INSERT INTO purchase_orders VALUES('order-1','supplier-1');
+             INSERT INTO purchase_order_items VALUES('item-1','order-1',7);",
+        )
+        .unwrap();
+        let mut db = Database {
+            conn,
+            active_branch_id: RefCell::new("main".into()),
+        };
+        db.initialize().unwrap();
+        for (table, expected) in [
+            ("suppliers", "Proveedor heredado"),
+            ("purchase_orders", "order-1"),
+            ("purchase_order_items", "item-1"),
+        ] {
+            let value: String = db
+                .conn()
+                .query_row(&format!("SELECT * FROM {table} LIMIT 1"), [], |row| {
+                    row.get(if table == "suppliers" { 1 } else { 0 })
+                })
+                .unwrap();
+            assert_eq!(value, expected);
+        }
+        let quantity: i64 = db
+            .conn()
+            .query_row("SELECT quantity FROM purchase_order_items", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(quantity, 7);
+    }
+
+    #[test]
+    fn v5_database_repairs_missing_additive_v4_schema() {
+        let mut db = Database::in_memory().unwrap();
+        db.conn()
+            .execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 DELETE FROM user_branch_assignments;
+                 DROP TABLE branches;
+                 PRAGMA user_version=5;",
+            )
+            .unwrap();
+
+        crate::migrations::migrate(db.conn_mut()).unwrap();
+
+        let version = db
+            .conn()
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+            .unwrap();
+        assert_eq!(version, 5);
+        assert_eq!(
+            db.conn()
+                .query_row("SELECT COUNT(*) FROM branches WHERE id='main'", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+        let columns = db
+            .conn()
+            .prepare("PRAGMA table_info(users)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(columns.iter().any(|name| name == "permission_overrides"));
+    }
+
+    #[test]
     fn user_updates_protect_last_admin_and_invalidate_sessions() {
         let mut db = Database::in_memory().unwrap();
         let first = db.create_user("first", "hash-1".into(), "admin").unwrap();
@@ -1771,7 +1922,7 @@ mod tests {
         let mut db = Database::in_memory().unwrap();
         let mut products = Vec::new();
         for sku in ["P-1", "P-2", "P-3"] {
-            products.push(db.create_product(input(sku, 5), None).unwrap());
+            products.push(db.create_product(input(sku, q(5)), None).unwrap());
         }
         let (first, total) = db.list_products_page(2, 0).unwrap();
         assert_eq!(first.len(), 2);
@@ -1784,7 +1935,7 @@ mod tests {
         db.create_sale(
             vec![SaleLineInput {
                 product_id: products[0].id.clone(),
-                quantity: 1,
+                quantity: q(1),
                 unit_price_cents: 1_000,
             }],
             None,
@@ -1808,12 +1959,12 @@ mod tests {
     #[test]
     fn product_and_sale_flow_is_transactional() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("A-1", 5), None).unwrap();
+        let product = db.create_product(input("A-1", q(5)), None).unwrap();
         let sale = db
             .create_sale(
                 vec![SaleLineInput {
                     product_id: product.id.clone(),
-                    quantity: 2,
+                    quantity: q(2),
                     unit_price_cents: 1_000,
                 }],
                 None,
@@ -1822,14 +1973,14 @@ mod tests {
         assert_eq!(sale.total_cents, 2_000);
         assert_eq!(
             db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
-            3
+            q(3)
         );
         assert_eq!(db.summary().unwrap().sales_today, 1);
         assert!(db
             .create_sale(
                 vec![SaleLineInput {
                     product_id: product.id.clone(),
-                    quantity: 99,
+                    quantity: q(99),
                     unit_price_cents: 1_000,
                 }],
                 None,
@@ -1840,33 +1991,34 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .stock_on_hand,
-            3
+            q(3)
         );
     }
 
     #[test]
     fn revisions_prevent_lost_updates() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("B-1", 5), None).unwrap();
-        db.adjust_stock(&product.id, 1, "Entrada", 1, None).unwrap();
-        assert!(db.adjust_stock(&product.id, 1, "Entrada", 1, None).is_err());
+        let product = db.create_product(input("B-1", q(5)), None).unwrap();
+        db.adjust_stock(&product.id, q(1), "Entrada", 1, None).unwrap();
+        assert!(db.adjust_stock(&product.id, q(1), "Entrada", 1, None).is_err());
     }
 
     #[test]
     fn product_details_update_preserves_inventory_and_checks_revision() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("C-1", 5), None).unwrap();
+        let product = db.create_product(input("C-1", q(5)), None).unwrap();
         let updated = db
             .update_product(
                 &product.id,
                 NewProduct {
                     sku: "c-1".into(),
+                    codigo_barras: None,
                     name: "Nombre actualizado".into(),
                     category: Some("Actualizada".into()),
                     price_cents: 1_250,
                     standard_cost_cents: 0,
-                    stock_on_hand: 5,
-                    low_stock_threshold: 4,
+                    stock_on_hand: q(5),
+                    low_stock_threshold: q(4),
                 },
                 product.revision,
                 None,
@@ -1875,10 +2027,10 @@ mod tests {
         assert_eq!(updated.sku, "C-1");
         assert_eq!(updated.name, "Nombre actualizado");
         assert_eq!(updated.price_cents, 1_250);
-        assert_eq!(updated.stock_on_hand, 5);
+        assert_eq!(updated.stock_on_hand, q(5));
         assert_eq!(updated.revision, 2);
         assert!(db
-            .update_product(&product.id, input("C-1", 5), product.revision, None)
+            .update_product(&product.id, input("C-1", q(5)), product.revision, None)
             .is_err());
     }
 
@@ -1903,13 +2055,13 @@ mod tests {
     #[test]
     fn stock_adjustment_requires_a_reason() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("D-1", 5), None).unwrap();
+        let product = db.create_product(input("D-1", q(5)), None).unwrap();
         assert!(db
-            .adjust_stock(&product.id, 1, "  ", product.revision, None)
+            .adjust_stock(&product.id, q(1), "  ", product.revision, None)
             .is_err());
         assert_eq!(
             db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
-            5
+            q(5)
         );
     }
 
@@ -1917,13 +2069,13 @@ mod tests {
     fn idempotent_product_retry_returns_the_original_record() {
         let mut db = Database::in_memory().unwrap();
         let first = db
-            .create_product(input("E-1", 5), Some("product-operation"))
+            .create_product(input("E-1", q(5)), Some("product-operation"))
             .unwrap();
         let retry = db
-            .create_product(input("E-1", 5), Some("product-operation"))
+            .create_product(input("E-1", q(5)), Some("product-operation"))
             .unwrap();
         assert_eq!(first.id, retry.id);
-        let conflict = db.create_product(input("OTHER", 99), Some("product-operation"));
+        let conflict = db.create_product(input("OTHER", q(99)), Some("product-operation"));
         assert!(matches!(conflict, Err(AppError::Conflict(_))));
         assert_eq!(db.list_products().unwrap().len(), 1);
     }
@@ -1931,7 +2083,7 @@ mod tests {
     #[test]
     fn idempotent_delete_retry_does_not_require_the_product_again() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("E-2", 5), None).unwrap();
+        let product = db.create_product(input("E-2", q(5)), None).unwrap();
         assert!(db
             .delete_product(&product.id, product.revision, Some("delete-operation"))
             .unwrap());
@@ -1944,11 +2096,11 @@ mod tests {
     #[test]
     fn idempotent_sale_retry_does_not_apply_stock_twice() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("F-1", 5), None).unwrap();
+        let product = db.create_product(input("F-1", q(5)), None).unwrap();
         let lines = || {
             vec![SaleLineInput {
                 product_id: product.id.clone(),
-                quantity: 2,
+                quantity: q(2),
                 unit_price_cents: 1_000,
             }]
         };
@@ -1958,7 +2110,7 @@ mod tests {
         assert_eq!(db.list_sales().unwrap().len(), 1);
         assert_eq!(
             db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
-            3
+            q(3)
         );
     }
 
@@ -1966,12 +2118,12 @@ mod tests {
     fn idempotency_key_cannot_be_reused_for_another_operation() {
         let mut db = Database::in_memory().unwrap();
         let product = db
-            .create_product(input("I-1", 5), Some("shared-operation"))
+            .create_product(input("I-1", q(5)), Some("shared-operation"))
             .unwrap();
         let conflict = db.create_sale(
             vec![SaleLineInput {
                 product_id: product.id.clone(),
-                quantity: 1,
+                quantity: q(1),
                 unit_price_cents: 1_000,
             }],
             Some("shared-operation"),
@@ -1980,13 +2132,13 @@ mod tests {
         assert!(db.list_sales().unwrap().is_empty());
         assert_eq!(
             db.get_product(&product.id).unwrap().unwrap().stock_on_hand,
-            5
+            q(5)
         );
     }
 
     #[test]
     fn canonical_product_body_preserves_optional_fields() {
-        let input = input("R-0", 5);
+        let input = input("R-0", q(5));
         let mut raw_body = serde_json::to_value(&input).unwrap();
         raw_body.as_object_mut().unwrap().remove("category");
         let canonical = canonical_product_raw_body(&raw_body, &input, None).unwrap();
@@ -2001,7 +2153,7 @@ mod tests {
     #[test]
     fn raw_body_change_conflicts_even_with_same_typed_input() {
         let mut db = Database::in_memory().unwrap();
-        let input = input("R-1", 5);
+        let input = input("R-1", q(5));
         let mut raw_body = serde_json::to_value(&input).unwrap();
         raw_body
             .as_object_mut()
@@ -2023,7 +2175,7 @@ mod tests {
     #[test]
     fn legacy_receipt_with_request_body_is_reused() {
         let mut db = Database::in_memory().unwrap();
-        let input = input("L-1", 5);
+        let input = input("L-1", q(5));
         let expected = Product::new(input.clone()).unwrap();
         db.conn()
             .execute(
@@ -2062,7 +2214,7 @@ mod tests {
             active_branch_id: RefCell::new("main".into()),
         };
         db.initialize().unwrap();
-        let result = db.create_product(input("L-2", 5), Some("user-1:legacy"));
+        let result = db.create_product(input("L-2", q(5)), Some("user-1:legacy"));
         assert!(matches!(result, Err(AppError::Conflict(_))));
         assert!(db.list_products().unwrap().is_empty());
     }
@@ -2103,7 +2255,7 @@ mod tests {
     #[test]
     fn summary_rejects_arithmetic_overflow() {
         let mut db = Database::in_memory().unwrap();
-        let mut product_input = input("H-1", 2);
+        let mut product_input = input("H-1", q(2));
         product_input.price_cents = i64::MAX;
         db.create_product(product_input, None).unwrap();
         assert!(matches!(db.summary(), Err(AppError::Validation(_))));
@@ -2112,11 +2264,11 @@ mod tests {
     #[test]
     fn mixed_legacy_and_detailed_consumptions_restore_each_sale_once() {
         let mut db = Database::in_memory().unwrap();
-        let product = db.create_product(input("MIX-1", 20), None).unwrap();
+        let product = db.create_product(input("MIX-1", q(20)), None).unwrap();
         let reservation = db
             .create_reservation(
                 &product.id,
-                7,
+                q(7),
                 Some(product.revision),
                 None,
                 &serde_json::json!({}),
@@ -2127,7 +2279,7 @@ mod tests {
             .create_sale(
                 vec![SaleLineInput {
                     product_id: product.id.clone(),
-                    quantity: 3,
+                    quantity: q(3),
                     unit_price_cents: 1,
                 }],
                 None,
@@ -2137,7 +2289,7 @@ mod tests {
             .create_sale(
                 vec![SaleLineInput {
                     product_id: product.id.clone(),
-                    quantity: 2,
+                    quantity: q(2),
                     unit_price_cents: 1,
                 }],
                 None,
@@ -2171,14 +2323,14 @@ mod tests {
         )
         .unwrap();
         let current = db.get_product(&product.id).unwrap().unwrap();
-        assert_eq!((current.stock_on_hand, current.stock_reserved), (18, 5));
+        assert_eq!((current.stock_on_hand, current.stock_reserved), (q(18), q(5)));
         let current_reservation = db
             .list_reservations()
             .unwrap()
             .into_iter()
             .find(|item| item.id == reservation.id)
             .unwrap();
-        assert_eq!(current_reservation.consumed_quantity, 2);
+        assert_eq!(current_reservation.consumed_quantity, q(2));
         assert_eq!(current_reservation.status, "active");
         assert_eq!(current_reservation.sale_id, None);
         assert_eq!(
@@ -2188,7 +2340,7 @@ mod tests {
                 .filter(|item| item.reservation_id == reservation.id)
                 .map(|item| (item.sale_id.clone(), item.quantity))
                 .collect::<Vec<_>>(),
-            vec![(detailed_sale.id.clone(), 2)]
+            vec![(detailed_sale.id.clone(), q(2))]
         );
 
         db.cancel_sale(
@@ -2201,7 +2353,7 @@ mod tests {
         )
         .unwrap();
         let current = db.get_product(&product.id).unwrap().unwrap();
-        assert_eq!((current.stock_on_hand, current.stock_reserved), (20, 7));
+        assert_eq!((current.stock_on_hand, current.stock_reserved), (q(20), q(7)));
         let current_reservation = db
             .list_reservations()
             .unwrap()
@@ -2212,6 +2364,74 @@ mod tests {
         assert_eq!(current_reservation.status, "active");
         assert_eq!(current_reservation.sale_id, None);
         assert!(db.list_reservation_consumptions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn user_permission_reset_and_empty_override_are_distinct() {
+        let mut db = Database::in_memory().unwrap();
+        let actor = db
+            .create_user("actor", hash_password("una-clave-segura-de-prueba").unwrap(), "admin")
+            .unwrap();
+        let target = db
+            .create_user_with_permissions(
+                "target",
+                hash_password("una-clave-segura-de-prueba").unwrap(),
+                "operator",
+                Some("[\"sales\"]"),
+            )
+            .unwrap();
+        let inherited = db
+            .update_user_with_permissions(
+                &actor.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(None),
+            )
+            .unwrap();
+        assert_eq!(inherited.permission_overrides, None);
+        assert_eq!(
+            inherited.permissions().unwrap(),
+            Role::Operator.permissions()
+        );
+
+        let empty = db
+            .update_user_with_permissions(
+                &actor.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(Some("[]")),
+            )
+            .unwrap();
+        assert_eq!(empty.permission_overrides.as_deref(), Some("[]"));
+        assert!(empty.permissions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cannot_remove_the_last_active_administrator() {
+        let mut db = Database::in_memory().unwrap();
+        let actor = db
+            .create_user("actor", hash_password("una-clave-segura-de-prueba").unwrap(), "admin")
+            .unwrap();
+        let result = db.update_user_with_permissions(
+            &actor.id,
+            &actor.id,
+            Some("reader"),
+            None,
+            None,
+            Some(Some("[]")),
+        );
+        assert!(matches!(result, Err(AppError::Conflict(_))));
+        assert!(db
+            .find_user_by_id(&actor.id)
+            .unwrap()
+            .unwrap()
+            .permissions()
+            .unwrap()
+            .contains(&Permission::Administration));
     }
 
     #[test]

@@ -4,6 +4,8 @@ import VXPMKit
 
 public actor RepositorioNucleoFalso: PuenteNucleo {
     public var infoEstado: InfoUi
+    public var permisos: Set<String> = ["administration", "management", "sales", "monitoring"]
+    public var permisosError: String?
     public var licenciaEstado: LicenciaUi
     public var locales: [LocalUi] = []
     public var localActivo: SeleccionLocalUi = .todosLosLocales
@@ -38,7 +40,9 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             cerrado: false,
             zonaHoraria: "America/Havana",
             modoDesarrolloDisponible: true,
-            resumenDispositivo: "ios-sim-01a2b3c4"
+            resumenDispositivo: "ios-sim-01a2b3c4",
+            permisos: permisos,
+            permisosError: permisosError
         )
         if sembrarLocal {
             let local = LocalUi(
@@ -118,6 +122,14 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
 
     public func infoNucleo() async throws -> InfoUi { infoEstado }
 
+    public func aplicarSubtoken(subtoken: String, clavePublicaPrincipalHex: String) async throws -> InfoUi {
+        throw ExcepcionNucleoUi(error: ErrorUi(
+            code: "MVX-LIC-008",
+            categoria: "seguridad",
+            mensaje: "El doble de pruebas no verifica SubToken"
+        ))
+    }
+
     public func cambiarRolYModo(nuevoModo: ModoUsoUi, nuevoRol: RolUi, localAsignadoId: String?) async throws -> InfoUi {
         if nuevoModo == .monoUsuario && nuevoRol == .secundaria {
             throw ExcepcionNucleoUi(error: ErrorUi(
@@ -142,6 +154,8 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             zonaHoraria: infoEstado.zonaHoraria,
             modoDesarrolloDisponible: infoEstado.modoDesarrolloDisponible,
             resumenDispositivo: infoEstado.resumenDispositivo,
+            permisos: permisos,
+            permisosError: permisosError,
             localAsignadoId: nuevoRol == .secundaria ? localAsignadoId : nil,
             rolPersistido: true,
             accesoRevocado: false,
@@ -164,6 +178,8 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             zonaHoraria: infoEstado.zonaHoraria,
             modoDesarrolloDisponible: infoEstado.modoDesarrolloDisponible,
             resumenDispositivo: infoEstado.resumenDispositivo,
+            permisos: permisos,
+            permisosError: permisosError,
             localAsignadoId: nil,
             rolPersistido: true,
             accesoRevocado: false,
@@ -221,6 +237,8 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             zonaHoraria: infoEstado.zonaHoraria,
             modoDesarrolloDisponible: infoEstado.modoDesarrolloDisponible,
             resumenDispositivo: infoEstado.resumenDispositivo,
+            permisos: permisos,
+            permisosError: permisosError,
             localAsignadoId: destino,
             rolPersistido: true,
             accesoRevocado: false,
@@ -338,6 +356,8 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             zonaHoraria: infoEstado.zonaHoraria,
             modoDesarrolloDisponible: infoEstado.modoDesarrolloDisponible,
             resumenDispositivo: infoEstado.resumenDispositivo,
+            permisos: permisos,
+            permisosError: permisosError,
             localAsignadoId: infoEstado.localAsignadoId,
             rolPersistido: true,
             accesoRevocado: true,
@@ -458,6 +478,28 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
         precioVentaCentavos: Int64,
         cantidadMilesimas: Int64
     ) async throws -> ResultadoProductoUi {
+        try await crearProductoConSku(
+            localId: localId,
+            categoria: categoria,
+            nombre: nombre,
+            sku: nil,
+            codigoBarras: codigoBarras,
+            precioCostoCentavos: precioCostoCentavos,
+            precioVentaCentavos: precioVentaCentavos,
+            cantidadMilesimas: cantidadMilesimas
+        )
+    }
+
+    public func crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
+        codigoBarras: String?,
+        precioCostoCentavos: Int64,
+        precioVentaCentavos: Int64,
+        cantidadMilesimas: Int64
+    ) async throws -> ResultadoProductoUi {
         guard !nombre.isEmpty else {
             throw ExcepcionNucleoUi(error: ErrorUi(code: "MVX-VAL-002", categoria: "validacion", mensaje: "Nombre requerido"))
         }
@@ -466,6 +508,7 @@ public actor RepositorioNucleoFalso: PuenteNucleo {
             localId: localId,
             categoria: categoria.isEmpty ? "General" : categoria,
             nombre: nombre,
+            sku: sku,
             codigoBarras: codigoBarras,
             precioCostoCentavos: precioCostoCentavos,
             precioVentaCentavos: precioVentaCentavos,

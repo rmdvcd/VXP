@@ -1,11 +1,14 @@
 //! Migraciones SQLite versionadas. La versión 1 es el esquema histórico sin
 //! `user_version`; la versión 2 añade STRICT y CHECK sin descartar datos.
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::error::{AppError, AppResult};
 
-pub(crate) const SCHEMA_VERSION: u32 = 4;
+pub(crate) const SCHEMA_VERSION: u32 = 7;
+
+const QUANTITY_SCALE_KEY: &str = "quantity_scale";
+const QUANTITY_SCALE_MILESIMAS: &str = "3";
 
 /// Añade el estado de usuario sin perder las sesiones ni los registros de una
 /// base de la versión 2. El valor por defecto marca activos los usuarios legacy.
@@ -17,6 +20,23 @@ pub(crate) fn ensure_user_active_column(conn: &Connection) -> AppResult<()> {
     if !columns.iter().any(|name| name == "active") {
         conn.execute(
             "ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+/// `NULL` significa heredar los permisos del rol. No se rellena con valores
+/// predeterminados para que una migración no convierta accidentalmente un
+/// override explícito vacío en permisos amplios.
+pub(crate) fn ensure_user_permission_overrides_column(conn: &Connection) -> AppResult<()> {
+    let mut statement = conn.prepare("PRAGMA table_info(users)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(|name| name == "permission_overrides") {
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN permission_overrides TEXT",
             [],
         )?;
     }
@@ -39,10 +59,55 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str)
 }
 
 fn rebuild_table(tx: &Transaction, table: &str, definition: &str, columns: &str) -> AppResult<()> {
+    // Copiar una lista parcial borraría columnas aditivas. Toda reconstrucción
+    // exige un esquema conocido; una base desconocida se detiene con rollback.
+    rebuild_table_inner(tx, table, definition, columns, true)
+}
+
+fn rebuild_table_checked(
+    tx: &Transaction,
+    table: &str,
+    definition: &str,
+    columns: &str,
+) -> AppResult<()> {
+    rebuild_table_inner(tx, table, definition, columns, true)
+}
+
+fn rebuild_table_inner(
+    tx: &Transaction,
+    table: &str,
+    definition: &str,
+    columns: &str,
+    verify_columns: bool,
+) -> AppResult<()> {
     let temporary = format!("{table}__vxp_v2");
+    if verify_columns {
+        let expected: Vec<&str> = columns.split(',').map(str::trim).collect();
+        let mut statement = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+        let actual = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(unexpected) = actual
+            .iter()
+            .find(|column| !expected.contains(&column.as_str()))
+        {
+            return Err(AppError::Internal(format!(
+                "La tabla {table} contiene la columna no reconocida {unexpected}; la migración se abortó sin descartarla"
+            )));
+        }
+    }
+    let temporary_exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        params![temporary],
+        |row| row.get(0),
+    )?;
+    if temporary_exists {
+        return Err(AppError::Internal(format!(
+            "Existe el temporal {temporary}; no se sobrescribirá"
+        )));
+    }
     tx.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {temporary};
-         CREATE TABLE {temporary} {definition} STRICT;
+        "CREATE TABLE {temporary} {definition} STRICT;
          INSERT INTO {temporary} ({columns}) SELECT {columns} FROM {table};
          DROP TABLE {table};
          ALTER TABLE {temporary} RENAME TO {table};"
@@ -78,6 +143,8 @@ pub(crate) fn ensure_integrity(conn: &Connection) -> AppResult<()> {
 
 fn migrate_v3_inner(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_user_active_column(&tx)?;
+    ensure_user_permission_overrides_column(&tx)?;
 
     // Primero los hijos y después los padres. Foreign keys está OFF fuera de
     // esta transacción; se valida antes de hacer commit.
@@ -156,9 +223,10 @@ fn migrate_v3_inner(conn: &mut Connection) -> AppResult<()> {
             password_hash TEXT NOT NULL,
             role TEXT NOT NULL CHECK(role IN ('admin','manager','operator','reader')),
             created_at INTEGER NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+            permission_overrides TEXT
         )"#,
-        "id,username,password_hash,role,created_at,active",
+        "id,username,password_hash,role,created_at,active,permission_overrides",
     )?;
     rebuild_table(
         &tx,
@@ -246,6 +314,9 @@ fn migrate_v3_inner(conn: &mut Connection) -> AppResult<()> {
 }
 
 fn migrate_v4_inner(conn: &mut Connection) -> AppResult<()> {
+    // Este pase es aditivo e idempotente. Se ejecuta también en bases que ya
+    // declaran v5 para reparar instalaciones creadas por versiones interim.
+    let declared_version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS branches (
@@ -361,9 +432,8 @@ fn migrate_v4_inner(conn: &mut Connection) -> AppResult<()> {
          WHERE NOT EXISTS (
              SELECT 1 FROM user_branch_assignments a WHERE a.user_id=u.id
          );
-         DROP TABLE IF EXISTS purchase_order_items;
-         DROP TABLE IF EXISTS purchase_orders;
-         DROP TABLE IF EXISTS suppliers;
+         -- Las tablas de compras/supervisores son datos heredados, no residuos:
+         -- se conservan aunque el dominio actual no las exponga por API.
          CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
          CREATE INDEX IF NOT EXISTS idx_products_branch ON products(branch_id);
          CREATE INDEX IF NOT EXISTS idx_products_branch_sku ON products(branch_id,sku);
@@ -387,7 +457,222 @@ fn migrate_v4_inner(conn: &mut Connection) -> AppResult<()> {
         "INTEGER NOT NULL DEFAULT 0 CHECK(consumed_quantity >= 0 AND consumed_quantity <= quantity)",
     )?;
     ensure_integrity(&tx)?;
-    tx.execute_batch("PRAGMA user_version=4;")?;
+    if declared_version < 4 {
+        tx.execute_batch("PRAGMA user_version=4;")?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn ensure_schema_metadata(tx: &Transaction) -> AppResult<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_metadata (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
+         ) STRICT;",
+    )?;
+    Ok(())
+}
+
+fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        params![table],
+        |row| row.get(0),
+    )?)
+}
+
+/// Una base MIPVentaX/VXP-M ya usa otro dominio y escala. No la mezclemos con
+/// el esquema del servidor ni la convirtamos por similitud de nombres.
+fn ensure_not_mixed_legacy_schema(conn: &Connection) -> AppResult<()> {
+    for table in ["producto", "venta", "detalle_venta"] {
+        if table_exists(conn, table)? {
+            return Err(AppError::Internal(format!(
+                "La base contiene la tabla legacy {table}; Use el importador explícito de MIPVentaX/VXP-M y no la abra como base del servidor"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn declared_quantity_scale(tx: &Transaction) -> AppResult<Option<String>> {
+    ensure_schema_metadata(tx)?;
+    Ok(tx
+        .query_row(
+            "SELECT value FROM schema_metadata WHERE key=?1",
+            params![QUANTITY_SCALE_KEY],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn convertir_columna_a_milesimas(
+    tx: &Transaction,
+    table: &str,
+    column: &str,
+) -> AppResult<()> {
+    let mut statement = tx.prepare(&format!("SELECT rowid,{column} FROM {table}"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (rowid, unidades) in rows {
+        let milesimas = unidades.checked_mul(i64::from(vxp_contracts::FACTOR_CANTIDAD)).ok_or_else(|| {
+            AppError::Internal(format!(
+                "La cantidad de {table}.{column} en rowid {rowid} desborda la escala 3"
+            ))
+        })?;
+        tx.execute(
+            &format!("UPDATE {table} SET {column}=?1 WHERE rowid=?2"),
+            params![milesimas, rowid],
+        )?;
+    }
+    Ok(())
+}
+
+fn validar_lineas_venta(
+    tx: &Transaction,
+    quantities_are_milesimas: bool,
+) -> AppResult<()> {
+    let mut statement = tx.prepare(
+        "SELECT id,quantity,unit_price_cents,line_total_cents FROM sale_items",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, quantity, unit_price, stored_total) in rows {
+        let expected = if quantities_are_milesimas {
+            vxp_web_core::model::subtotal_centavos(unit_price, quantity)
+                .map_err(|_| AppError::Internal(format!("Subtotal inválido en sale_items {id}")))?
+        } else {
+            quantity.checked_mul(unit_price).ok_or_else(|| {
+                AppError::Internal(format!("Subtotal legacy desbordado en sale_items {id}"))
+            })?
+        };
+        if expected != stored_total {
+            return Err(AppError::Internal(format!(
+                "El subtotal de sale_items {id} no coincide con cantidad y precio; no se migrará"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn migrate_v6_inner(conn: &mut Connection) -> AppResult<()> {
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+    if version >= 6 {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema_metadata(&tx)?;
+    if let Some(scale) = declared_quantity_scale(&tx)? {
+        return Err(AppError::Internal(format!(
+            "La base declara escala de cantidades {scale} con user_version {version}; no se convertirá dos veces"
+        )));
+    }
+
+    // Validar antes de tocar cualquier fila. Las columnas físicas conservan
+    // sus nombres, pero desde v6 todas estas cantidades son milésimas.
+    validar_lineas_venta(&tx, false)?;
+    for (table, column) in [
+        ("products", "stock_on_hand"),
+        ("products", "stock_reserved"),
+        ("products", "low_stock_threshold"),
+        ("stock_movements", "quantity_delta"),
+        ("stock_reservations", "quantity"),
+        ("stock_reservations", "consumed_quantity"),
+        ("reservation_sale_consumptions", "quantity"),
+        ("stock_transfers", "quantity"),
+    ] {
+        convertir_columna_a_milesimas(&tx, table, column)?;
+    }
+
+    // La antigua CHECK de sale_items impide actualizar quantity sin cambiar
+    // line_total_cents. Se quita solo dentro de esta transacción y se restaura
+    // con la fórmula exacta de milésimas después de validar cada fila.
+    rebuild_table_checked(
+        &tx,
+        "sale_items",
+        r#"(
+            id TEXT PRIMARY KEY,
+            sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+            product_id TEXT NOT NULL REFERENCES products(id),
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
+            line_total_cents INTEGER NOT NULL,
+            product_name TEXT,
+            product_sku TEXT
+        )"#,
+        "id,sale_id,product_id,quantity,unit_price_cents,line_total_cents,product_name,product_sku",
+    )?;
+    convertir_columna_a_milesimas(&tx, "sale_items", "quantity")?;
+    validar_lineas_venta(&tx, true)?;
+    rebuild_table_checked(
+        &tx,
+        "sale_items",
+        r#"(
+            id TEXT PRIMARY KEY,
+            sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+            product_id TEXT NOT NULL REFERENCES products(id),
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
+            line_total_cents INTEGER NOT NULL CHECK(
+                line_total_cents >= 0 AND line_total_cents =
+                (quantity * unit_price_cents + 500) / 1000
+            ),
+            product_name TEXT,
+            product_sku TEXT
+        )"#,
+        "id,sale_id,product_id,quantity,unit_price_cents,line_total_cents,product_name,product_sku",
+    )?;
+
+    tx.execute(
+        "INSERT INTO schema_metadata(key,value) VALUES(?1,?2)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![QUANTITY_SCALE_KEY, QUANTITY_SCALE_MILESIMAS],
+    )?;
+    ensure_integrity(&tx)?;
+    tx.execute_batch("PRAGMA user_version=6;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn migrate_v7_inner(conn: &mut Connection) -> AppResult<()> {
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+    if version >= 7 {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema_metadata(&tx)?;
+    if declared_quantity_scale(&tx)?.as_deref() != Some(QUANTITY_SCALE_MILESIMAS) {
+        return Err(AppError::Internal(
+            "No se puede añadir identificadores sin confirmar la escala 3 de las cantidades".into(),
+        ));
+    }
+    // NULL significa "no consta". En particular, no copiamos sku a
+    // codigo_barras ni viceversa: la correspondencia debe ser explícita.
+    ensure_column(&tx, "products", "codigo_barras", "TEXT")?;
+    ensure_column(&tx, "sale_items", "product_codigo_barras", "TEXT")?;
+    tx.execute_batch("PRAGMA user_version=7;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn migrate_v5_inner(conn: &mut Connection) -> AppResult<()> {
+    let declared_version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_user_permission_overrides_column(&tx)?;
+    if declared_version < 5 {
+        tx.execute_batch("PRAGMA user_version=5;")?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -399,15 +684,21 @@ pub(crate) fn migrate(conn: &mut Connection) -> AppResult<()> {
             "La versión de esquema {version} es posterior a la soportada"
         )));
     }
+    ensure_not_mixed_legacy_schema(conn)?;
     // SQLite no permite cambiar foreign_keys dentro de una transacción.
     conn.execute_batch("PRAGMA foreign_keys=OFF;")?;
     let result = (|| -> AppResult<()> {
         if version < 3 {
             migrate_v3_inner(conn)?;
         }
-        // Es aditiva e idempotente; se ejecuta también si una instalación
-        // anterior ya tenía marcada una versión posterior.
+        // Los pases aditivos se ejecutan siempre: una base puede llevar la
+        // versión marcada aunque le falte una columna o tabla de una versión
+        // interim. v4/v5 no downgradean una versión declarada posterior; v6
+        // convierte cantidades a escala 3 una sola vez y fija la versión final.
         migrate_v4_inner(conn)?;
+        migrate_v5_inner(conn)?;
+        migrate_v6_inner(conn)?;
+        migrate_v7_inner(conn)?;
         Ok(())
     })();
     let restore = conn.execute_batch("PRAGMA foreign_keys=ON;");

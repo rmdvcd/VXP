@@ -74,11 +74,12 @@ fn local_y_estado_activo() {
 fn producto_advierte_si_venta_menor_que_costo_sin_bloquear() {
     let reloj = reloj_demo();
     let local_id = LocalId::nuevo();
-    let res = Producto::nuevo(
+    let res = Producto::nuevo_con_sku(
         EntidadId::nuevo(),
         local_id.clone(),
         "Bebidas",
         "Café expreso",
+        Some("CAFE-001"),
         Some("7701234567890"),
         Cup::of_pesos(80).unwrap(),
         Cup::of_pesos(60).unwrap(),
@@ -100,6 +101,7 @@ fn producto_advierte_si_venta_menor_que_costo_sin_bloquear() {
     assert_eq!(p.local_id(), &local_id);
     assert_eq!(p.categoria(), "Bebidas");
     assert_eq!(p.nombre(), "Café expreso");
+    assert_eq!(p.sku(), Some("CAFE-001"));
     assert_eq!(p.codigo_barras(), Some("7701234567890"));
     assert_eq!(p.precio_costo(), Cup::of_pesos(80).unwrap());
     assert_eq!(p.precio_venta(), Cup::of_pesos(60).unwrap());
@@ -140,21 +142,20 @@ fn producto_advierte_si_venta_menor_que_costo_sin_bloquear() {
         ),
         Err(VXPMError::CantidadNegativa)
     );
-    assert!(matches!(
-        Producto::nuevo(
-            EntidadId::nuevo(),
-            LocalId::nuevo(),
-            "Bebidas",
-            "Agua",
-            None,
-            Cup::CERO,
-            Cup::of_pesos(50).unwrap(),
-            Cantidad::desde_milesimas(1_500),
-            true,
-            reloj.ahora(),
-        ),
-        Err(VXPMError::CantidadInvalida { .. })
-    ));
+    let fraccion = Producto::nuevo(
+        EntidadId::nuevo(),
+        LocalId::nuevo(),
+        "Bebidas",
+        "Agua",
+        None,
+        Cup::CERO,
+        Cup::of_pesos(50).unwrap(),
+        Cantidad::desde_milesimas(1_500),
+        true,
+        reloj.ahora(),
+    )
+    .unwrap();
+    assert_eq!(fraccion.valor.cantidad().milesimas(), 1_500);
 }
 
 #[test]
@@ -360,18 +361,18 @@ fn venta_efectivo_y_transferencia_inmutables() {
     assert_eq!(d1.costo_unitario(), Cup::of_pesos(70).unwrap());
     assert_eq!(d1.subtotal(), Cup::of_pesos(280).unwrap());
 
-    assert!(matches!(
-        DetalleVenta::nuevo(
-            EntidadId::nuevo(),
-            "Jugo natural",
-            "Bebidas",
-            Cantidad::parsear("1.5").unwrap(),
-            Cup::of_pesos(100).unwrap(),
-            Cup::of_pesos(100).unwrap(),
-            Cup::of_pesos(40).unwrap(),
-        ),
-        Err(VXPMError::CantidadInvalida { .. })
-    ));
+    let fraccion = DetalleVenta::nuevo(
+        EntidadId::nuevo(),
+        "Jugo natural",
+        "Bebidas",
+        Cantidad::parsear("1.5").unwrap(),
+        Cup::of_pesos(100).unwrap(),
+        Cup::of_pesos(100).unwrap(),
+        Cup::of_pesos(40).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fraccion.cantidad().milesimas(), 1_500);
+    assert_eq!(fraccion.subtotal(), Cup::of_pesos(150).unwrap());
 
     // Precio negativo rechazado en detalle.
     assert_eq!(

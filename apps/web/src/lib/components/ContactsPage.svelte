@@ -32,7 +32,7 @@
 
   let title = 'Clientes';
   let singular = 'cliente';
-  let canWrite = $derived(canManageCatalog($user?.role));
+  let canWrite = $derived(canManageCatalog($user));
 
   function emptyForm(): ContactInput {
     return { name: '', email: '', phone: '' };

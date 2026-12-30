@@ -4,13 +4,25 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { adjustStock, createProduct, deleteProduct, listProductsPage, updateProduct } from '#lib/api.ts';
-  import { canManageCatalog, canManageSales } from '#lib/authz.ts';
-  import { availableStock, errorMessage, formatMoney, isLowStock } from '#lib/format.ts';
+  import { canManageCatalog, canManageInventory } from '#lib/authz.ts';
+  import { availableStock, errorMessage, formatMoney, formatQuantity, isLowStock } from '#lib/format.ts';
+  import { parseQuantity, quantityForInput } from '#lib/quantity.ts';
   import { user } from '#lib/session.ts';
   import type { Product, ProductInput } from '#lib/types.ts';
   import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
+
+  interface ProductForm {
+    sku: string;
+    codigoBarras: string;
+    name: string;
+    category: string;
+    price_cents: number;
+    stockOnHand: number | string;
+    lowStockThreshold: number | string;
+    expected_revision?: number;
+  }
 
   let products: Product[] = $state([]);
   let totalProducts: number | null = $state(null);
@@ -27,15 +39,18 @@
   let removing = $state(false);
   let stockDelta = $state(1);
   let stockReason = $state('Ajuste manual');
-  let form = $state(emptyForm());
+  let form = $state<ProductForm>(emptyForm());
 
   let filtered = $derived(products);
   let hasMore = $derived(totalProducts === null ? products.length >= 50 : products.length < totalProducts);
-  let canEdit = $derived(canManageCatalog($user?.role));
-  let canAdjust = $derived(canManageSales($user?.role));
+  let canEdit = $derived(canManageCatalog($user));
+  let canAdjust = $derived(canManageInventory($user));
 
-  function emptyForm(): ProductInput {
-    return { sku: '', name: '', category: '', price_cents: 0, stock_on_hand: 0, low_stock_threshold: 3 };
+  function emptyForm(): ProductForm {
+    return {
+      sku: '', codigoBarras: '', name: '', category: '', price_cents: 0,
+      stockOnHand: 0, lowStockThreshold: 3
+    };
   }
 
   onMount(() => {
@@ -89,7 +104,16 @@
   function openEdit(product: Product): void {
     if (!canEdit) return;
     editing = product;
-    form = { sku: product.sku, name: product.name, category: product.category || '', price_cents: product.price_cents, stock_on_hand: product.stock_on_hand, low_stock_threshold: product.low_stock_threshold, expected_revision: product.revision };
+    form = {
+      sku: product.sku,
+      codigoBarras: product.codigo_barras ?? '',
+      name: product.name,
+      category: product.category || '',
+      price_cents: product.price_cents,
+      stockOnHand: quantityForInput(product.stock_on_hand_milesimas),
+      lowStockThreshold: quantityForInput(product.low_stock_threshold_milesimas),
+      expected_revision: product.revision
+    };
     error = '';
     showForm = true;
   }
@@ -106,7 +130,20 @@
     saving = true;
     error = '';
     try {
-      const input: ProductInput = { ...form, price_cents: Number(form.price_cents), stock_on_hand: Number(form.stock_on_hand), low_stock_threshold: Number(form.low_stock_threshold) };
+      const input: ProductInput = {
+        sku: form.sku,
+        codigo_barras: form.codigoBarras.trim() || null,
+        name: form.name,
+        category: form.category.trim() || null,
+        price_cents: Number(form.price_cents),
+        stock_on_hand_milesimas: parseQuantity(form.stockOnHand),
+        low_stock_threshold_milesimas: parseQuantity(form.lowStockThreshold),
+        expected_revision: form.expected_revision
+      };
+      if (!input.sku.trim() || !input.name.trim() || !Number.isSafeInteger(input.price_cents) || input.price_cents < 0 ||
+        input.stock_on_hand_milesimas < 0 || input.low_stock_threshold_milesimas < 0) {
+        throw new Error('Los datos del producto no son válidos.');
+      }
       if (editing) await updateProduct(editing.id, input);
       else await createProduct(input);
       showForm = false;
@@ -123,7 +160,13 @@
     saving = true;
     error = '';
     try {
-      await adjustStock(stockProduct.id, { delta: Number(stockDelta), reason: stockReason, expected_revision: stockProduct.revision });
+      const delta = parseQuantity(stockDelta);
+      if (delta === 0) throw new Error('La cantidad del ajuste no puede ser cero.');
+      await adjustStock(stockProduct.id, {
+        delta_milesimas: delta,
+        reason: stockReason,
+        expected_revision: stockProduct.revision
+      });
       stockProduct = null;
       await load();
     } catch (cause) {
@@ -177,16 +220,16 @@
 
 {#if error && !showForm && !stockProduct && !productToRemove}<p class="form-error" role="alert">{error}</p>{/if}
 <section class="vxp-card">
-  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} oninput={scheduleSearch} placeholder="Buscar productos" aria-label="Buscar por nombre, SKU o categoría" /></div><span class="badge badge-primary">{totalProducts ?? filtered.length} resultados</span></div>
+  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} oninput={scheduleSearch} placeholder="Buscar por nombre, SKU, código de barras o categoría" aria-label="Buscar por nombre, SKU, código de barras o categoría" /></div><span class="badge badge-primary">{totalProducts ?? filtered.length} resultados</span></div>
   {#if loading}
     <div class="vxp-stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
   {:else if filtered.length}
     <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Existencias</th><th>Estado</th>{#if canEdit || canAdjust}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead><tbody>
       {#each filtered as product (product.id)}
         <tr>
-          <td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}{product.category ? ` · ${product.category}` : ''}</small></td>
+          <td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}{product.codigo_barras ? ` · ${product.codigo_barras}` : ''}{product.category ? ` · ${product.category}` : ''}</small></td>
           <td data-label="Precio">{formatMoney(product.price_cents)}</td>
-          <td data-label="Existencias"><strong>{availableStock(product)} uds.</strong><small>{product.stock_reserved} reservadas</small></td>
+          <td data-label="Existencias"><strong>{formatQuantity(availableStock(product))} uds.</strong><small>{formatQuantity(product.stock_reserved_milesimas)} reservadas</small></td>
           <td data-label="Estado"><span class="badge {isLowStock(product) ? 'badge-warning' : 'badge-success'}">{isLowStock(product) ? 'Stock bajo' : 'Disponible'}</span></td>
           {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" onclick={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" onclick={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" onclick={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
         </tr>
@@ -206,10 +249,11 @@
       <div class="form-grid">
         <div class="field"><label for="product-name">Nombre</label><input id="product-name" bind:value={form.name} required placeholder="Ej. Café molido" /></div>
         <div class="field"><label for="product-sku">SKU</label><input id="product-sku" bind:value={form.sku} required placeholder="Ej. CAFE-001" /></div>
-        <div class="field field-full"><label for="product-category">Categoría <span class="muted">(opcional)</span></label><input id="product-category" bind:value={form.category} placeholder="Ej. Bebidas" /></div>
+        <div class="field"><label for="product-category">Categoría <span class="muted">(opcional)</span></label><input id="product-category" bind:value={form.category} placeholder="Ej. Bebidas" /></div>
+        <div class="field"><label for="product-barcode">Código de barras <span class="muted">(opcional)</span></label><input id="product-barcode" bind:value={form.codigoBarras} placeholder="Ej. 7501234567890" /></div>
         <div class="field"><label for="product-price">Precio (centavos)</label><input id="product-price" type="number" min="0" step="1" bind:value={form.price_cents} required /><span class="field-hint">Ej. 1250 = $12.50</span></div>
-        <div class="field"><label for="product-stock">Existencias iniciales</label><input id="product-stock" type="number" min="0" step="1" bind:value={form.stock_on_hand} required disabled={Boolean(editing)} /></div>
-        <div class="field"><label for="product-threshold">Alerta de stock</label><input id="product-threshold" type="number" min="0" step="1" bind:value={form.low_stock_threshold} required /></div>
+        <div class="field"><label for="product-stock">Existencias iniciales</label><input id="product-stock" type="number" min="0" step="0.001" bind:value={form.stockOnHand} required disabled={Boolean(editing)} /><span class="field-hint">Admite hasta tres decimales</span></div>
+        <div class="field"><label for="product-threshold">Alerta de stock</label><input id="product-threshold" type="number" min="0" step="0.001" bind:value={form.lowStockThreshold} required /></div>
       </div>
       <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeForm}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : editing ? 'Guardar cambios' : 'Crear producto'}</button></div>
     </form>
@@ -221,8 +265,8 @@
     <div class="vxp-modal-header"><div><h2 id="stock-title">Ajustar {stockProduct.name}</h2></div><button class="icon-button" type="button" aria-label="Cerrar" disabled={saving} onclick={closeStock}><Icon name="close" /></button></div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <form onsubmit={preventDefault(submitStock)}>
-      <p class="small">Existencias actuales: <strong>{stockProduct.stock_on_hand}</strong>. Usa un número negativo para salidas o positivo para entradas.</p>
-      <div class="form-grid"><div class="field"><label for="stock-delta">Cantidad</label><input id="stock-delta" type="number" step="1" bind:value={stockDelta} required /></div><div class="field"><label for="stock-reason">Motivo</label><input id="stock-reason" bind:value={stockReason} required /></div></div>
+      <p class="small">Existencias actuales: <strong>{formatQuantity(stockProduct.stock_on_hand_milesimas)}</strong>. Usa un número negativo para salidas o positivo para entradas.</p>
+      <div class="form-grid"><div class="field"><label for="stock-delta">Cantidad</label><input id="stock-delta" type="number" step="0.001" bind:value={stockDelta} required /></div><div class="field"><label for="stock-reason">Motivo</label><input id="stock-reason" bind:value={stockReason} required /></div></div>
       <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeStock}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving || stockDelta === 0}>{saving ? 'Registrando…' : 'Registrar movimiento'}</button></div>
     </form>
   </Modal>

@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use vxpm_core::{
     AppResult, Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, Hex, Instante, LocalId,
-    VXPMError, ModoUso, OperacionId, Rol, SystemClock, ZONA_HORARIA_CUBA,
+    normalizar_permisos, permiso_habilitado, permisos_por_rol, PermisoOperativo, VXPMError,
+    ModoUso, OperacionId, Rol, SystemClock, ZONA_HORARIA_CUBA,
 };
-use vxpm_crypto::{llenar_aleatorio, ParametrosKdf};
+use vxpm_crypto::{llenar_aleatorio, ClavePublicaEd25519, ParametrosKdf};
 use vxpm_data::{BaseDatos, ClaveBaseDatos, LONGITUD_CLAVE_BD, VERSION_ESQUEMA_ACTUAL};
 use vxpm_domain::model::{
     AccionAuditoria, ClienteFijo, ComandoSync, ConteoCaja, DatosTransferencia, DenominacionCup,
@@ -24,7 +25,8 @@ use vxpm_domain::model::{
 use vxpm_domain::usecase::AdvertenciaDominio;
 use vxpm_licencia::{
     extraer_codigo_desde_entrada, modo_desarrollo_disponible, DestinoRaiz, DeviceId,
-    LicenseManager, LicenseState, MotivoRechazo, RegistroTrial, TrustDirectory,
+    LicenseManager, LicenseState, MotivoRechazo, RegistroTrial, SubToken, TrustDirectory,
+    VerificadorPermisoSecundaria,
 };
 use vxpm_multilocal::{
     Consolidado, ContextoDispositivo, LocalActivo, LocalManager, ResumenLocal,
@@ -49,7 +51,7 @@ use vxpm_sync::{
 };
 
 use crate::dto::{
-    AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
+    AplicarSubTokenEntrada, AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
     ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto, ConfigurarSyncEntrada, ConflictoSyncDto,
     ConsolidadoDto, CrearClienteEntrada, CrearInsumoEntrada, CrearProductoEntrada,
     CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto, DetalleVentaDto,
@@ -71,6 +73,7 @@ const CLAVE_CFG_ROL: &str = "dispositivo_rol";
 const CLAVE_CFG_MODO: &str = "dispositivo_modo_uso";
 const CLAVE_CFG_LOCAL_ASIG: &str = "dispositivo_local_asignado_id";
 const CLAVE_CFG_REVOCADO_EN: &str = "dispositivo_acceso_revocado_en_ms";
+const CLAVE_CFG_PERMISOS: &str = "dispositivo_permisos_operativos_json";
 const CLAVE_CFG_NOMBRES_VINC: &str = "vinculacion_nombres_json";
 const MAX_NOMBRE_EMPLEADO: usize = 80;
 
@@ -163,6 +166,95 @@ impl EstadoInterno {
         Ok(())
     }
 
+    fn permisos_estado(&self) -> (Vec<String>, Option<String>) {
+        let rol = self.contexto.rol();
+        let raw = match self.bd.config().obtener(CLAVE_CFG_PERMISOS) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return (permisos_por_rol(rol), None),
+            Err(_) => {
+                return (
+                    Vec::new(),
+                    Some("No se pudieron leer los permisos del dispositivo.".to_owned()),
+                )
+            }
+        };
+        let normalizados = serde_json::from_str::<Vec<String>>(&raw)
+            .map_err(|_| VXPMError::Interno)
+            .and_then(|valores| normalizar_permisos(&valores));
+        match normalizados {
+            Ok(permisos) => (permisos, None),
+            Err(_) => (
+                Vec::new(),
+                Some(
+                    "La asignación de permisos está dañada; vuelve a vincular el dispositivo."
+                        .to_owned(),
+                ),
+            ),
+        }
+    }
+
+    fn permisos_efectivos(&self) -> Vec<String> {
+        self.permisos_estado().0
+    }
+
+    fn guardar_permisos_verificados(&self, valores: &[String]) -> AppResult<()> {
+        let normalizados = normalizar_permisos(valores)?;
+        let json = serde_json::to_string(&normalizados).map_err(|_| VXPMError::Interno)?;
+        self.bd
+            .config()
+            .establecer(CLAVE_CFG_PERMISOS, &json)
+    }
+
+    fn aplicar_subtoken_verificado(&self, entrada: AplicarSubTokenEntrada) -> AppResult<()> {
+        if self.contexto.rol() != Rol::Secundaria {
+            return Err(VXPMError::PermisoDenegado {
+                rol: self.contexto.rol().etiqueta().to_owned(),
+            });
+        }
+        let token = SubToken::decodificar(&entrada.subtoken)?;
+        let bytes: [u8; 32] = Hex::decodificar_fijo(&entrada.clave_publica_principal_hex)?;
+        let clave_principal = ClavePublicaEd25519::desde_bytes(bytes)?;
+        let ContextoDispositivo::Secundaria { local_asignado } = &self.contexto else {
+            return Err(VXPMError::LocalNoAsignado);
+        };
+        let verificado = VerificadorPermisoSecundaria::verificar(
+            &token,
+            &clave_principal,
+            self.licencias.device_id(),
+            local_asignado,
+            self.licencias.directorio(),
+            self.reloj.como_clock(),
+        )?;
+        self.guardar_permisos_verificados(&verificado.permisos)
+    }
+
+    fn exigir_alguno(&self, permitidos: &[PermisoOperativo]) -> AppResult<()> {
+        let efectivos = self.permisos_efectivos();
+        if permitidos
+            .iter()
+            .any(|permiso| permiso_habilitado(self.contexto.rol(), &efectivos, *permiso))
+        {
+            Ok(())
+        } else {
+            Err(VXPMError::PermisoDenegado {
+                rol: self.contexto.rol().etiqueta().to_owned(),
+            })
+        }
+    }
+
+    fn exigir_permiso(&self, permiso: PermisoOperativo) -> AppResult<()> {
+        self.exigir_alguno(&[permiso])
+    }
+
+    /// El estado global de sincronización pertenece al Principal. Una
+    /// Secundaria ya queda acotada por `local_asignado_id`.
+    fn exigir_sync_global(&self) -> AppResult<()> {
+        if self.contexto.rol() == Rol::Principal {
+            self.exigir_permiso(PermisoOperativo::Administration)?;
+        }
+        Ok(())
+    }
+
     fn etiqueta_licencia(&mut self) -> &'static str {
         match self.licencias.estado_actual(self.reloj.como_clock()) {
             LicenseState::Trial { .. } => "prueba",
@@ -176,6 +268,7 @@ impl EstadoInterno {
     }
 
     fn info_dto(&self, cerrado: bool) -> InfoNucleoDto {
+        let (permisos, permisos_error) = self.permisos_estado();
         InfoNucleoDto {
             version: VERSION_APP.to_owned(),
             version_esquema: VERSION_ESQUEMA_ACTUAL,
@@ -194,6 +287,8 @@ impl EstadoInterno {
             } else {
                 None
             },
+            permisos,
+            permisos_error,
         }
     }
 
@@ -524,6 +619,20 @@ impl VXPMCore {
     {
         self.con_estado(move |st| {
             st.exigir_no_revocado()?;
+            st.exigir_alguno(&PermisoOperativo::ALL)?;
+            op(st)
+        })
+        .await
+    }
+
+    async fn con_estado_administrativo<T, F>(&self, op: F) -> FfiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut EstadoInterno) -> AppResult<T> + Send + 'static,
+    {
+        self.con_estado(move |st| {
+            st.exigir_no_revocado()?;
+            st.exigir_permiso(PermisoOperativo::Administration)?;
             op(st)
         })
         .await
@@ -722,6 +831,22 @@ impl VXPMCore {
         self.con_estado(move |st| Ok(st.info_dto(cerrado))).await
     }
 
+    /// Verifica y persiste los módulos concedidos por un `SubToken` del principal.
+    /// Ninguna lista de permisos enviada por la UI se acepta como autorización.
+    pub async fn aplicar_subtoken(
+        &self,
+        entrada: AplicarSubTokenEntrada,
+    ) -> FfiResult<InfoNucleoDto> {
+        self.con_estado(move |st| {
+            st.exigir_no_revocado()?;
+            // Esta es la vía de reparación: se permite aunque el override
+            // almacenado esté vacío o dañado, pero el token debe verificar.
+            st.aplicar_subtoken_verificado(entrada)?;
+            Ok(st.info_dto(false))
+        })
+        .await
+    }
+
     /// Configura y persiste el rol/modo en el primer arranque o actualiza el modo del `Principal`
     /// (`ARQ-11`, `ARQ-12`, `ARQ-13`, `USR-05`).
     ///
@@ -761,10 +886,15 @@ impl VXPMCore {
             {
                 return Err(VXPMError::RevincularRequerida);
             }
+            let contexto_previo = st.contexto.clone();
+            let modo_previo = st.modo_uso;
             let (nuevo_ctx, modo) =
                 st.resolver_contexto_destino(nuevo_modo, nuevo_rol, local_asignado_id, None)?;
             st.contexto = nuevo_ctx;
             st.modo_uso = modo;
+            if st.contexto != contexto_previo || st.modo_uso != modo_previo {
+                st.bd.config().eliminar(CLAVE_CFG_PERMISOS)?;
+            }
             st.rol_persistido = true;
             if st.contexto.rol() == Rol::Principal {
                 st.acceso_revocado_en = None;
@@ -787,7 +917,7 @@ impl VXPMCore {
     pub async fn migrar_a_multiusuario(&self) -> FfiResult<InfoNucleoDto> {
         let rol_cache = Arc::clone(&self.rol_cache);
         let modo_cache = Arc::clone(&self.modo_cache);
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let antes = if st.modo_uso == ModoUso::MonoUsuario {
                 "{\"modo\":\"MONO_USUARIO\",\"rol\":\"PRINCIPAL\"}"
@@ -845,6 +975,7 @@ impl VXPMCore {
             st.modo_uso = modo;
             st.rol_persistido = true;
             st.acceso_revocado_en = None;
+            st.bd.config().eliminar(CLAVE_CFG_PERMISOS)?;
             st.persistir_estado_dispositivo()?;
             st.sincronizar_perfil_rol_modo()?;
             let ent_id = EntidadId::nuevo();
@@ -876,7 +1007,7 @@ impl VXPMCore {
         &self,
         entrada: VincularSecundariaEntrada,
     ) -> FfiResult<VinculacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             if st.modo_uso != ModoUso::Multiusuario {
                 return Err(VXPMError::ModoMultiusuarioRequerido);
@@ -943,7 +1074,7 @@ impl VXPMCore {
         local_id: Option<String>,
         solo_activas: bool,
     ) -> FfiResult<Vec<VinculacionDto>> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let recortado = local_id.as_deref().map(str::trim);
             let filtro = recortado.filter(|s| !s.is_empty());
@@ -971,7 +1102,7 @@ impl VXPMCore {
         dispositivo_id: String,
         nuevo_local_id: String,
     ) -> FfiResult<VinculacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             if st.modo_uso != ModoUso::Multiusuario {
                 return Err(VXPMError::ModoMultiusuarioRequerido);
@@ -1015,7 +1146,7 @@ impl VXPMCore {
         local_id: String,
         dispositivo_id: String,
     ) -> FfiResult<VinculacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let loc_id = LocalId::parsear(local_id)?;
             let disp_id = DispositivoId::parsear(dispositivo_id)?;
@@ -1103,7 +1234,7 @@ impl VXPMCore {
         nombre: String,
         direccion: Option<String>,
     ) -> FfiResult<LocalDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             let loc = st.gestor_locales().crear_local(
                 &nombre,
                 direccion.as_deref(),
@@ -1121,7 +1252,7 @@ impl VXPMCore {
         nuevo_nombre: String,
         nueva_direccion: Option<String>,
     ) -> FfiResult<LocalDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             let id = LocalId::parsear(local_id)?;
             let loc =
                 st.gestor_locales()
@@ -1133,7 +1264,7 @@ impl VXPMCore {
 
     /// Desactiva un local garantizando mínimo 1 activo (**solo `Principal`**, `LOC-01`).
     pub async fn desactivar_local(&self, local_id: String) -> FfiResult<()> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             let id = LocalId::parsear(local_id)?;
             st.gestor_locales().desactivar_local(&id)
         })
@@ -1142,7 +1273,7 @@ impl VXPMCore {
 
     /// Lista los locales visibles según el rol del dispositivo (`LOC-02`, `LOC-05`).
     pub async fn listar_locales(&self, solo_activos: bool) -> FfiResult<Vec<LocalDto>> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
             let lista = st.gestor_locales().listar_visibles(solo_activos)?;
             Ok(lista.iter().map(local_a_dto).collect())
         })
@@ -1151,7 +1282,7 @@ impl VXPMCore {
 
     /// Obtiene el [`LocalActivoDto`] persistido (`LOC-03`, `LOC-05`).
     pub async fn obtener_local_activo(&self) -> FfiResult<LocalActivoDto> {
-        self.con_estado(|st| {
+        self.con_estado_operativo(|st| {
             let sel = st.gestor_locales().obtener_local_activo()?;
             Ok(match sel {
                 LocalActivo::Unico(id) => LocalActivoDto::Unico {
@@ -1165,7 +1296,7 @@ impl VXPMCore {
 
     /// Cambia y persiste el [`LocalActivoDto`] (**solo `Principal`**, `LOC-03`).
     pub async fn seleccionar_local_activo(&self, seleccion: LocalActivoDto) -> FfiResult<()> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
             let sel = match seleccion {
                 LocalActivoDto::Unico { local_id } => {
                     LocalActivo::Unico(LocalId::parsear(local_id)?)
@@ -1185,6 +1316,7 @@ impl VXPMCore {
         hasta_ms: i64,
     ) -> FfiResult<ResumenLocalDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[PermisoOperativo::Sales, PermisoOperativo::Monitoring])?;
             let id = LocalId::parsear(local_id)?;
             let desde = Instante::desde_epoch_ms(desde_ms)?;
             let hasta = Instante::desde_epoch_ms(hasta_ms)?;
@@ -1201,7 +1333,8 @@ impl VXPMCore {
         hasta_ms: i64,
         solo_activos: bool,
     ) -> FfiResult<ConsolidadoDto> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Monitoring)?;
             let desde = Instante::desde_epoch_ms(desde_ms)?;
             let hasta = Instante::desde_epoch_ms(hasta_ms)?;
             let c = st
@@ -1220,13 +1353,15 @@ impl VXPMCore {
         entrada: CrearProductoEntrada,
     ) -> FfiResult<ResultadoProductoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Management)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
-            let res = Producto::nuevo(
+            let res = Producto::nuevo_con_sku(
                 EntidadId::nuevo(),
                 loc_id.clone(),
                 &entrada.categoria,
                 &entrada.nombre,
+                entrada.sku.as_deref(),
                 entrada.codigo_barras.as_deref(),
                 Cup::desde_centavos(entrada.precio_costo_centavos),
                 Cup::desde_centavos(entrada.precio_venta_centavos),
@@ -1276,6 +1411,11 @@ impl VXPMCore {
         solo_activos: bool,
     ) -> FfiResult<Vec<ProductoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+                PermisoOperativo::Monitoring,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.productos().listar(&loc_id, solo_activos)?;
@@ -1292,7 +1432,9 @@ impl VXPMCore {
         nuevo_precio_centavos: i64,
     ) -> FfiResult<ResultadoProductoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Management)?;
             let loc_id = LocalId::parsear(local_id)?;
+            st.contexto.exigir_acceso_local(&loc_id)?;
             let prod_id = EntidadId::parsear(producto_id)?;
             let (prod, adv) = st.gestor_locales().cambiar_precio_en_local(
                 &loc_id,
@@ -1331,6 +1473,11 @@ impl VXPMCore {
         producto_id: String,
     ) -> FfiResult<Vec<PrecioHistoricoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+                PermisoOperativo::Monitoring,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let prod_id = EntidadId::parsear(producto_id)?;
@@ -1343,6 +1490,7 @@ impl VXPMCore {
     /// Crea un insumo (`MOD-05`).
     pub async fn crear_insumo(&self, entrada: CrearInsumoEntrada) -> FfiResult<InsumoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Management)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let unidad = parsear_unidad(&entrada.unidad)?;
@@ -1377,6 +1525,11 @@ impl VXPMCore {
         solo_activos: bool,
     ) -> FfiResult<Vec<InsumoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+                PermisoOperativo::Monitoring,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.insumos().listar(&loc_id, solo_activos)?;
@@ -1388,6 +1541,7 @@ impl VXPMCore {
     /// Crea un servicio (`MOD-06`).
     pub async fn crear_servicio(&self, entrada: CrearServicioEntrada) -> FfiResult<ServicioDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Management)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let srv = Servicio::nuevo(
@@ -1419,6 +1573,11 @@ impl VXPMCore {
         solo_activos: bool,
     ) -> FfiResult<Vec<ServicioDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+                PermisoOperativo::Monitoring,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.servicios().listar(&loc_id, solo_activos)?;
@@ -1432,6 +1591,7 @@ impl VXPMCore {
     /// Abre un turno independiente en `entrada.local_id` (permitido a `Principal` y `Secundaria` en su local).
     pub async fn abrir_turno(&self, entrada: AbrirTurnoEntrada) -> FfiResult<TurnoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Sales)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let turno = Turno::abrir(
@@ -1467,6 +1627,7 @@ impl VXPMCore {
     /// Obtiene el turno abierto o pendiente de confirmación de `local_id`.
     pub async fn obtener_turno_abierto(&self, local_id: String) -> FfiResult<Option<TurnoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[PermisoOperativo::Sales, PermisoOperativo::Monitoring])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             st.bd
@@ -1482,6 +1643,7 @@ impl VXPMCore {
     /// Lista los turnos de `local_id`.
     pub async fn listar_turnos(&self, local_id: String) -> FfiResult<Vec<TurnoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[PermisoOperativo::Sales, PermisoOperativo::Monitoring])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let turnos = st.bd.turnos().listar(&loc_id)?;
@@ -1493,6 +1655,7 @@ impl VXPMCore {
     /// Cierra un turno (`Principal`) o solicita cierre *offline* pendiente de confirmación (`Secundaria`, `USR-08`).
     pub async fn cerrar_turno(&self, entrada: CerrarTurnoEntrada) -> FfiResult<TurnoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Sales)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let turno_id = EntidadId::parsear(entrada.turno_id)?;
@@ -1554,6 +1717,7 @@ impl VXPMCore {
     #[allow(clippy::too_many_lines)]
     pub async fn registrar_venta(&self, entrada: RegistrarVentaEntrada) -> FfiResult<VentaDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Sales)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let op_id = OperacionId::parsear(entrada.operacion_id)?;
@@ -1611,11 +1775,12 @@ impl VXPMCore {
                         precio_u,
                         prod.precio_costo(),
                     )?);
-                    let prod_act = Producto::nuevo(
+                    let prod_act = Producto::nuevo_con_sku(
                         prod.id().clone(),
                         prod.local_id().clone(),
                         prod.categoria(),
                         prod.nombre(),
+                        prod.sku(),
                         prod.codigo_barras(),
                         prod.precio_costo(),
                         prod.precio_venta(),
@@ -1694,6 +1859,7 @@ impl VXPMCore {
         hasta_ms: i64,
     ) -> FfiResult<Vec<VentaDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[PermisoOperativo::Sales, PermisoOperativo::Monitoring])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let desde = Instante::desde_epoch_ms(desde_ms)?;
@@ -1709,6 +1875,7 @@ impl VXPMCore {
     /// Crea un cliente fijo validando carné de identidad cubano de 11 dígitos.
     pub async fn crear_cliente(&self, entrada: CrearClienteEntrada) -> FfiResult<ClienteFijoDto> {
         self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Management)?;
             let loc_id = LocalId::parsear(entrada.local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let cli = ClienteFijo::nuevo(
@@ -1741,6 +1908,11 @@ impl VXPMCore {
         solo_activos: bool,
     ) -> FfiResult<Vec<ClienteFijoDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+                PermisoOperativo::Monitoring,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.clientes().listar(&loc_id, solo_activos)?;
@@ -1753,13 +1925,13 @@ impl VXPMCore {
 
     /// Obtiene el perfil único del dispositivo.
     pub async fn obtener_perfil(&self) -> FfiResult<Option<PerfilDto>> {
-        self.con_estado(|st| Ok(st.bd.perfil().obtener_perfil()?.as_ref().map(perfil_a_dto)))
+        self.con_estado_operativo(|st| Ok(st.bd.perfil().obtener_perfil()?.as_ref().map(perfil_a_dto)))
             .await
     }
 
     /// Guarda o actualiza el perfil del negocio (**solo `Principal`**).
     pub async fn guardar_perfil(&self, entrada: PerfilDto) -> FfiResult<PerfilDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let perfil = Perfil::nuevo(
                 &entrada.nombre,
@@ -1792,7 +1964,7 @@ impl VXPMCore {
         numero: String,
         etiqueta: String,
     ) -> FfiResult<TarjetaCobroDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let loc_id = LocalId::parsear(local_id)?;
             let t = TarjetaCobro::nuevo(EntidadId::nuevo(), loc_id, &numero, &etiqueta)?;
@@ -1810,6 +1982,10 @@ impl VXPMCore {
     /// Lista tarjetas de cobro de `local_id` (enmascaradas).
     pub async fn listar_tarjetas_cobro(&self, local_id: String) -> FfiResult<Vec<TarjetaCobroDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.perfil().listar_tarjetas(&loc_id)?;
@@ -1833,7 +2009,7 @@ impl VXPMCore {
         numero: String,
         etiqueta: String,
     ) -> FfiResult<TelefonoCobroDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let loc_id = LocalId::parsear(local_id)?;
             let tel = TelefonoCobro::nuevo(EntidadId::nuevo(), loc_id, &numero, &etiqueta)?;
@@ -1854,6 +2030,10 @@ impl VXPMCore {
         local_id: String,
     ) -> FfiResult<Vec<TelefonoCobroDto>> {
         self.con_estado_operativo(move |st| {
+            st.exigir_alguno(&[
+                PermisoOperativo::Management,
+                PermisoOperativo::Sales,
+            ])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.perfil().listar_telefonos(&loc_id)?;
@@ -1883,7 +2063,7 @@ impl VXPMCore {
 
     /// Inicia el período de prueba de 15 días (**solo `Principal`**, `LIC-04`, `LIC-12`).
     pub async fn iniciar_trial(&self) -> FfiResult<EstadoLicenciaDto> {
-        self.con_estado(|st| {
+        self.con_estado_administrativo(|st| {
             st.contexto.exigir_principal()?;
             let trial_clon = st.licencias.iniciar_trial(st.reloj.como_clock())?.clone();
             let json = serde_json::to_string(&trial_clon).map_err(|_| VXPMError::Interno)?;
@@ -1897,7 +2077,7 @@ impl VXPMCore {
 
     /// Activa una licencia desde texto pegado, enlace o código QR (`GL1`/`GLS1`, **solo `Principal`**, `LIC-15`).
     pub async fn activar_licencia(&self, entrada: String) -> FfiResult<EstadoLicenciaDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let estado = st
                 .licencias
@@ -1925,7 +2105,8 @@ impl VXPMCore {
         nombre_sugerido: String,
         contrasena: String,
     ) -> FfiResult<RespaldoExportadoDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             let opciones = OpcionesExportacion {
                 politica: PoliticaContrasena::con_contrasena(contrasena),
                 parametros_kdf: st.parametros_kdf_respaldo,
@@ -1967,7 +2148,7 @@ impl VXPMCore {
             }
             .into());
         }
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let negocio_esperado = st.bd.config().obtener_id_negocio()?;
             let res = if let Some(ruta) = st.ruta_bd.clone() {
@@ -2038,7 +2219,8 @@ impl VXPMCore {
         ruta_destino: String,
         contrasena: String,
     ) -> FfiResult<ResultadoRespaldoDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             let destino = PathBuf::from(ruta_destino.trim());
             let nombre = destino
                 .file_name()
@@ -2068,6 +2250,12 @@ impl VXPMCore {
         ruta_origen: String,
         contrasena: Option<String>,
     ) -> FfiResult<ResultadoRespaldoDto> {
+        // Autoriza antes de leer un archivo externo; la importación repite el
+        // guard dentro de la transacción para cerrar la comprobación final.
+        self.con_estado_administrativo(|st| {
+            st.contexto.exigir_principal()
+        })
+        .await?;
         let ruta = PathBuf::from(ruta_origen.trim());
         let nombre = ruta
             .file_name()
@@ -2094,7 +2282,8 @@ impl VXPMCore {
 
     /// Lista registros inmutables de auditoría del local (`DB-17`).
     pub async fn listar_auditoria(&self, local_id: String) -> FfiResult<Vec<RegistroAuditoriaDto>> {
-        self.con_estado_operativo(move |st| {
+        self.con_estado_administrativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Administration)?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let regs = st.bd.auditoria().listar_por_local(&loc_id, 500)?;
@@ -2112,7 +2301,8 @@ impl VXPMCore {
         turno_id: String,
         confirmado_por: String,
     ) -> FfiResult<TurnoDto> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
+            st.exigir_permiso(PermisoOperativo::Sales)?;
             st.contexto.exigir_principal()?;
             let loc_id = LocalId::parsear(local_id)?;
             let tid = EntidadId::parsear(turno_id)?;
@@ -2155,7 +2345,8 @@ impl VXPMCore {
             .lock()
             .ok()
             .and_then(|g| g.as_ref().map(|h| h.direccion_tcp.clone()));
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
+            st.exigir_sync_global()?;
             let filtro = st.local_asignado_id().cloned();
             let snap = construir_estado_snapshot(
                 &st.bd,
@@ -2179,7 +2370,8 @@ impl VXPMCore {
             .lock()
             .ok()
             .and_then(|g| g.as_ref().map(|h| h.direccion_tcp.clone()));
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
+            st.exigir_sync_global()?;
             if entrada.transporte_preferido == ModoTransporteDto::RelayE2ee
                 || entrada.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
                 || entrada.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
@@ -2228,6 +2420,7 @@ impl VXPMCore {
                     .map_err(|_| VXPMError::PanicoInterno)?;
                 let st = guard.as_ref().ok_or(VXPMError::InstanciaCerrada)?;
                 st.contexto.exigir_principal()?;
+                st.exigir_permiso(PermisoOperativo::Administration)?;
                 if st.modo_uso != ModoUso::Multiusuario {
                     return Err(VXPMError::ModoMultiusuarioRequerido);
                 }
@@ -2349,6 +2542,8 @@ impl VXPMCore {
 
     /// Detiene el receptor TCP/UDP de sincronización si estaba activo (**idempotente**).
     pub async fn detener_servidor_sync(&self) -> FfiResult<EstadoSyncDto> {
+        self.con_estado_administrativo(|st| st.contexto.exigir_principal())
+            .await?;
         if let Ok(mut g) = self.servidor_sync.lock() {
             if let Some(h) = g.take() {
                 h.detener();
@@ -2368,7 +2563,7 @@ impl VXPMCore {
             .lock()
             .ok()
             .and_then(|g| g.as_ref().map(|h| (h.direccion_tcp.clone(), h.puerto_tcp)));
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             if st.modo_uso != ModoUso::Multiusuario {
                 return Err(VXPMError::ModoMultiusuarioRequerido);
@@ -2447,6 +2642,7 @@ impl VXPMCore {
             st.rol_persistido = true;
             st.acceso_revocado_en = None;
             let _ = st.bd.config().eliminar(CLAVE_CFG_REVOCADO_EN);
+            st.bd.config().eliminar(CLAVE_CFG_PERMISOS)?;
             st.persistir_estado_dispositivo()?;
             if let Ok(mut g) = rol_cache.lock() {
                 *g = RolDto::Secundaria;
@@ -2470,8 +2666,9 @@ impl VXPMCore {
         direccion_opcional: Option<String>,
         forzar_copia_base: bool,
     ) -> FfiResult<ResultadoSyncDto> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
             st.exigir_no_revocado()?;
+            st.exigir_sync_global()?;
             let emp_opt = obtener_emparejamiento(&st.bd)?;
             let emp = emp_opt.ok_or(VXPMError::SyncHandshakeFallido)?;
             let transporte = leer_transporte_preferido(&st.bd)?;
@@ -2524,6 +2721,7 @@ impl VXPMCore {
                         };
                         if previo.as_ref() != Some(&loc_act) {
                             st.rol_persistido = true;
+                            st.bd.config().eliminar(CLAVE_CFG_PERMISOS)?;
                             st.persistir_estado_dispositivo()?;
                             let ent_id = EntidadId::nuevo();
                             let prev_id = previo.map(|p| p.as_str().to_owned());
@@ -2567,6 +2765,7 @@ impl VXPMCore {
         puerto_udp: u16,
         timeout_ms: u32,
     ) -> FfiResult<Vec<AnuncioPrincipalDto>> {
+        self.con_estado_operativo(|_| Ok(())).await?;
         if self.cerrado.load(Ordering::SeqCst) {
             return Err(VXPMError::InstanciaCerrada.into());
         }
@@ -2587,7 +2786,7 @@ impl VXPMCore {
         &self,
         ssid_opcional: Option<String>,
     ) -> FfiResult<ConfigHotspotDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let negocio = st
                 .bd
@@ -2607,7 +2806,8 @@ impl VXPMCore {
         local_id: Option<String>,
         estado: Option<EstadoComandoSyncDto>,
     ) -> FfiResult<Vec<ComandoSyncDto>> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
+            st.exigir_sync_global()?;
             let loc_filtro = match (st.local_asignado_id(), local_id) {
                 (Some(asig), _) => Some(asig.clone()),
                 (None, Some(raw)) => Some(LocalId::parsear(raw)?),
@@ -2625,7 +2825,7 @@ impl VXPMCore {
         &self,
         solo_pendientes: bool,
     ) -> FfiResult<Vec<ConflictoSyncDto>> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let lista = listar_conflictos(&st.bd, solo_pendientes)?;
             Ok(lista.iter().map(conflicto_a_dto).collect())
@@ -2640,7 +2840,7 @@ impl VXPMCore {
         resolucion: ResolucionConflictoDto,
         autor: String,
     ) -> FfiResult<ConflictoSyncDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let ahora = st.reloj.como_clock().ahora();
             let res = resolver_conflicto(
@@ -2662,7 +2862,7 @@ impl VXPMCore {
         motivo: String,
         revocar_acceso: bool,
     ) -> FfiResult<()> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
             st.contexto.exigir_principal()?;
             let _ = DispositivoId::parsear(dispositivo_id.clone())?;
             programar_cierre_remoto(&st.bd, &dispositivo_id, &motivo, revocar_acceso)
@@ -2677,7 +2877,7 @@ impl VXPMCore {
         &self,
         manifiesto_json: Option<String>,
     ) -> FfiResult<InfoActualizacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_operativo(move |st| {
             if let Some(raw) = manifiesto_json.as_deref() {
                 let valor: serde_json::Value =
                     serde_json::from_str(raw).map_err(|_| VXPMError::Interno)?;
@@ -2722,7 +2922,8 @@ impl VXPMCore {
 
     /// Crea `RespaldoPrevio` automático (`SEC-09`) y prepara la actualización para reiniciar (`MOD-19`).
     pub async fn instalar_actualizacion(&self) -> FfiResult<InfoActualizacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             if !matches!(
                 st.actualizacion.estado,
                 EstadoActualizacionDto::Disponible | EstadoActualizacionDto::BloqueadaObligatoria
@@ -2760,7 +2961,8 @@ impl VXPMCore {
 
     /// Completa `ReinicioTrasActualizar` aplicando la nueva versión (`MOD-19`).
     pub async fn reiniciar_tras_actualizar(&self) -> FfiResult<InfoActualizacionDto> {
-        self.con_estado(move |st| {
+        self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             if st.actualizacion.estado != EstadoActualizacionDto::ListoParaReiniciar {
                 return Err(VXPMError::Interno);
             }
@@ -2955,6 +3157,7 @@ fn producto_a_dto(p: &Producto) -> ProductoDto {
         local_id: p.local_id().as_str().to_owned(),
         categoria: p.categoria().to_owned(),
         nombre: p.nombre().to_owned(),
+        sku: p.sku().map(str::to_owned),
         codigo_barras: p.codigo_barras().map(str::to_owned),
         precio_costo_centavos: p.precio_costo().centavos(),
         precio_venta_centavos: p.precio_venta().centavos(),

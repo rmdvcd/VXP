@@ -5,16 +5,17 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, Transact
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
-use vxp_core::{
+use vxp_web_core::{
     extra::{
         AdvancedReport, AuditEvent, Backup, BackupUser, Branch, Contact, ContactInput,
         OperationReceipt, ReportDay, ReportProduct, ReservationConsumption, SaleDetail,
         SaleMetadata, Settings, StockMovement, StockReservation, StockTransfer, Tombstone,
     },
-    model::{CoreError, Product, Sale},
+    model::{CoreError, Product, Role, Sale},
 };
 
 use crate::{
+    auth::permissions_for,
     db::{
         db_revision, get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
         operation_receipt, page_bound, page_total, raw_operation_request, store_operation_receipt,
@@ -891,7 +892,10 @@ impl Database {
         raw_body: &Value,
         actor_id: &str,
     ) -> AppResult<RestoreResult> {
-        if backup.format_version != 1 && backup.format_version != 2 {
+        if backup.format_version != 1
+            && backup.format_version != 2
+            && backup.format_version != crate::backup::BACKUP_FORMAT_VERSION
+        {
             return Err(AppError::Validation(
                 "La versión del respaldo no es compatible".into(),
             ));
@@ -954,14 +958,15 @@ impl Database {
                 for product in &backup.products {
                     tx.execute(
                         "INSERT INTO products
-                         (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                         (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at,codigo_barras)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                         params![
                             product.id, product.branch_id, product.sku, product.name,
                             product.category, product.price_cents, product.standard_cost_cents,
                             product.stock_on_hand, product.stock_reserved,
                             product.low_stock_threshold, if product.active { 1 } else { 0 },
-                            db_revision(product.revision)?, product.updated_at.timestamp_millis()
+                            db_revision(product.revision)?, product.updated_at.timestamp_millis(),
+                            product.codigo_barras
                         ],
                     )?;
                 }
@@ -985,10 +990,11 @@ impl Database {
                     for line in &sale.lines {
                         tx.execute(
                             "INSERT INTO sale_items
-                             (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
-                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                             (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents,product_codigo_barras)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                             params![line.id, sale.id, line.product_id, line.product_name, line.product_sku,
-                                line.quantity, line.unit_price_cents, line.line_total_cents],
+                                line.quantity, line.unit_price_cents, line.line_total_cents,
+                                line.product_codigo_barras],
                         )?;
                     }
                     let metadata = &detail.metadata;
@@ -1078,13 +1084,20 @@ impl Database {
 
                 if !backup.users.is_empty() {
                     for user in &backup.users {
+                        let role = Role::parse(&user.role)
+                            .ok_or_else(|| AppError::Validation("Rol no válido en el respaldo".into()))?;
+                        if let Some(raw) = user.permission_overrides.as_deref() {
+                            permissions_for(role, Some(raw))?;
+                        }
                         tx.execute(
-                            "INSERT INTO users(id,username,password_hash,role,active,created_at)
-                             VALUES(?1,?2,?3,?4,?5,?6)
+                            "INSERT INTO users(id,username,password_hash,role,active,created_at,permission_overrides)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7)
                              ON CONFLICT(id) DO UPDATE SET username=excluded.username,password_hash=excluded.password_hash,
-                             role=excluded.role,active=excluded.active,created_at=excluded.created_at",
+                             role=excluded.role,active=excluded.active,created_at=excluded.created_at,
+                             permission_overrides=excluded.permission_overrides",
                             params![user.id, user.username, user.password_hash, user.role,
-                                if user.active { 1 } else { 0 }, user.created_at.timestamp_millis()],
+                                if user.active { 1 } else { 0 }, user.created_at.timestamp_millis(),
+                                user.permission_overrides],
                         )?;
                         tx.execute(
                             "DELETE FROM user_branch_assignments WHERE user_id=?1",
@@ -1249,7 +1262,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut statement = conn.prepare(
-        "SELECT id,username,password_hash,role,active,created_at FROM users ORDER BY created_at,id",
+        "SELECT id,username,password_hash,role,active,created_at,permission_overrides FROM users ORDER BY created_at,id",
     )?;
     let mut users = statement
         .query_map([], |row| {
@@ -1261,6 +1274,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
                 active: row.get::<_, i64>(4)? != 0,
                 created_at: timestamp(row.get(5)?),
                 branch_ids: Vec::new(),
+                permission_overrides: row.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1319,7 +1333,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
         .optional()?
         .unwrap_or_default();
     Ok(Backup {
-        format_version: 2,
+        format_version: crate::backup::BACKUP_FORMAT_VERSION,
         created_at: Utc::now(),
         products: list_all_products_conn(conn)?,
         sales: all_sale_details(conn)?,

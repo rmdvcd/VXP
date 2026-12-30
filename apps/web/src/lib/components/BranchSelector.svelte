@@ -4,6 +4,7 @@
   import { errorMessage } from '#lib/format.ts';
   import { announceBranchChange } from '#lib/branchEvents.ts';
   import { user } from '#lib/session.ts';
+  import { canManageUsers, canReadCommercial } from '#lib/authz.ts';
   import type { Branch } from '#lib/types.ts';
 
   let branches: Branch[] = $state([]);
@@ -14,7 +15,7 @@
 
   let available = $derived(branches.filter((branch) => {
     const assigned = $user?.branch_ids;
-    return branch.active && ($user?.role === 'admin' || (assigned ? assigned.includes(branch.id) : branch.id === 'main'));
+    return branch.active && (canManageUsers($user) || (assigned ? assigned.includes(branch.id) : branch.id === 'main'));
   }));
 
   onMount(() => { void load(); });
@@ -27,7 +28,7 @@
       branches = Array.isArray(response.branches) ? response.branches : [];
       const allowed = branches.filter((branch) => {
         const assigned = $user?.branch_ids;
-        return branch.active && ($user?.role === 'admin' || (assigned ? assigned.includes(branch.id) : branch.id === 'main'));
+        return branch.active && (canManageUsers($user) || (assigned ? assigned.includes(branch.id) : branch.id === 'main'));
       });
       if (!allowed.some((branch) => branch.id === selected)) {
         const preferred = response.active_branch_id && allowed.some((branch) => branch.id === response.active_branch_id)
@@ -56,7 +57,8 @@
       selected = branch;
       announceBranchChange(branch);
       // Cada sucursal tiene su propia cola; nunca se reenvía a otra sucursal.
-      await syncPendingOperations(true);
+      // Un usuario sin permisos comerciales no debe disparar refreshes 403.
+      if (canReadCommercial($user)) await syncPendingOperations(true);
     } catch (cause) {
       error = errorMessage(cause);
     } finally { changing = false; }

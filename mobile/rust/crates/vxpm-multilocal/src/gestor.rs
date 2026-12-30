@@ -201,11 +201,12 @@ impl<'a> LocalManager<'a> {
             .ok_or_else(|| VXPMError::NoEncontrado {
                 entidad: "producto".to_owned(),
             })?;
-        let res = Producto::nuevo(
+        let res = Producto::nuevo_con_sku(
             existente.id().clone(),
             existente.local_id().clone(),
             existente.categoria(),
             existente.nombre(),
+            existente.sku(),
             existente.codigo_barras(),
             existente.precio_costo(),
             nuevo_precio,

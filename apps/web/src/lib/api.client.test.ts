@@ -38,12 +38,12 @@ const session: AuthResponse = {
 
 const productInput: ProductInput = {
   sku: 'A-1', name: 'Producto', category: 'Prueba', price_cents: 1000,
-  stock_on_hand: 5, low_stock_threshold: 2
+  stock_on_hand_milesimas: 5000, low_stock_threshold_milesimas: 2000
 };
 
 const product = {
   id: 'product-1', sku: 'A-1', name: 'Producto', category: 'Prueba', price_cents: 1000,
-  stock_on_hand: 5, stock_reserved: 0, low_stock_threshold: 2, active: true, revision: 1,
+  stock_on_hand_milesimas: 5000, stock_reserved_milesimas: 0, low_stock_threshold_milesimas: 2000, active: true, revision: 1,
   updated_at: '2026-12-18T12:00:00Z'
 };
 
@@ -112,8 +112,8 @@ describe('API client', () => {
       () => listProducts('café'), () => getProduct('product-1'), () => createProduct(productInput),
       () => updateProduct('product-1', { ...productInput, expected_revision: 1 }),
       () => deleteProduct('product-1', 1),
-      () => adjustStock('product-1', { delta: -1, reason: 'Venta', expected_revision: 1 }),
-      () => listSales(), () => createSale([{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]),
+      () => adjustStock('product-1', { delta_milesimas: -1000, reason: 'Venta', expected_revision: 1 }),
+      () => listSales(), () => createSale([{ product_id: 'product-1', quantity_milesimas: 1000, unit_price_cents: 1000 }]),
       () => getSummary(), () => getLowStock(), () => getSyncChanges(123), () => logout()
     ];
     for (const request of requests) await request();
@@ -128,7 +128,7 @@ describe('API client', () => {
     });
     const saleRequest = fetchMock.mock.calls.find(([url, options]) => url === '/api/sales' && options?.method === 'POST');
     expect(JSON.parse(String(saleRequest?.[1]?.body))).toEqual({
-      lines: [{ product_id: 'product-1', quantity: 1, unit_price_cents: 1000 }]
+      lines: [{ product_id: 'product-1', quantity_milesimas: 1000, unit_price_cents: 1000 }]
     });
     expect(saleRequest?.[1]?.headers.get('Idempotency-Key')).toBeTruthy();
   });
@@ -161,11 +161,11 @@ describe('API client', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([product]));
     await listProducts();
     fetchMock.mockRejectedValue(new TypeError('offline'));
-    const sale = await createSale([{ product_id: product.id, quantity: 2, unit_price_cents: 1000 }]);
+    const sale = await createSale([{ product_id: product.id, quantity_milesimas: 2000, unit_price_cents: 1000 }]);
     expect(sale.total_cents).toBe(2000);
     expect(pendingOfflineCount()).toBe(1);
     const queuedOperation = JSON.parse(localStorage.getItem('vxp.offline.queue') || '[]')[0];
-    expect((await listProducts())[0].stock_on_hand).toBe(3);
+    expect((await listProducts())[0].stock_on_hand_milesimas).toBe(3000);
 
     fetchMock.mockReset();
     fetchMock.mockResolvedValueOnce(jsonResponse(sale, 201));
@@ -179,7 +179,7 @@ describe('API client', () => {
     saveSession(session);
     fetchMock.mockRejectedValue(new TypeError('offline'));
     const created = await createProduct(productInput);
-    await createSale([{ product_id: created.id, quantity: 1, unit_price_cents: 1000 }]);
+    await createSale([{ product_id: created.id, quantity_milesimas: 1000, unit_price_cents: 1000 }]);
     expect(pendingOfflineCount()).toBe(2);
 
     fetchMock.mockReset();
@@ -216,7 +216,7 @@ describe('API client', () => {
     await getSummary();
     fetchMock.mockRejectedValue(new TypeError('offline'));
 
-    await createSale([{ product_id: product.id, quantity: 2, unit_price_cents: 1000 }]);
+    await createSale([{ product_id: product.id, quantity_milesimas: 2000, unit_price_cents: 1000 }]);
     expect(await getSummary()).toMatchObject({
       products: 1, sales_today: 1, revenue_today_cents: 2000,
       inventory_value_cents: 3000
@@ -245,7 +245,7 @@ describe('API client', () => {
     fetchMock.mockRejectedValue(new TypeError('offline'));
     await expect(createSale([{
       product_id: product.id,
-      quantity: Number.MAX_SAFE_INTEGER,
+      quantity_milesimas: Number.MAX_SAFE_INTEGER,
       unit_price_cents: Number.MAX_SAFE_INTEGER
     }])).rejects.toThrow('rango numérico');
     expect(pendingOfflineCount()).toBe(0);
@@ -262,7 +262,7 @@ describe('API client', () => {
     });
     try {
       fetchMock.mockRejectedValue(new TypeError('offline'));
-      await expect(createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]))
+      await expect(createSale([{ product_id: product.id, quantity_milesimas: 1000, unit_price_cents: 1000 }]))
         .resolves.toMatchObject({ total_cents: 1000 });
       expect(pendingOfflineCount()).toBe(1);
       fetchMock.mockResolvedValueOnce(jsonResponse([product]));
@@ -281,7 +281,7 @@ describe('API client', () => {
       return originalSetItem.call(this, key, value);
     });
     try {
-      await expect(createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]))
+      await expect(createSale([{ product_id: product.id, quantity_milesimas: 1000, unit_price_cents: 1000 }]))
         .rejects.toMatchObject({ status: 0 });
       expect(pendingOfflineCount()).toBe(0);
     } finally {
@@ -294,7 +294,7 @@ describe('API client', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([product]));
     await listProducts();
     fetchMock.mockRejectedValue(new TypeError('offline'));
-    await createSale([{ product_id: product.id, quantity: 1, unit_price_cents: 1000 }]);
+    await createSale([{ product_id: product.id, quantity_milesimas: 1000, unit_price_cents: 1000 }]);
 
     let resolveRequest!: (response: Response) => void;
     fetchMock.mockReset();
@@ -339,6 +339,24 @@ describe('API client', () => {
     expect(resolveProductId('other-operation', 'branch-b')).toBe('server-other');
     expect(pendingOperations('main')).toEqual([]);
     expect(pendingOperations('branch-b')).toEqual([]);
+  });
+
+  it('conserva la sucursal al fallar una petición después de cambiar el selector', async () => {
+    saveSession(session);
+    setActiveBranch('main');
+    let rejectRequest!: (reason?: unknown) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((_resolve, reject) => {
+      rejectRequest = reject;
+    }));
+
+    const pending = createProduct(productInput);
+    setActiveBranch('branch-b');
+    rejectRequest(new TypeError('offline'));
+    const created = await pending;
+
+    expect(created.branch_id).toBe('main');
+    expect(pendingOperations('main')).toHaveLength(1);
+    expect(pendingOperations('branch-b')).toHaveLength(0);
   });
 
   it('requests an authoritative full snapshot with all_now', async () => {

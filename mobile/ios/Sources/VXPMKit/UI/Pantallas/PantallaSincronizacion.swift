@@ -55,7 +55,7 @@ public struct PantallaSincronizacion: View {
                         .foregroundStyle(paleta.textoSecundario)
                 }
 
-                if estado.esPrincipal && !esMultiusuario {
+                if estado.puedeAdministrar && !esMultiusuario {
                     TarjetaSeccion(
                         titulo: "Activa el modo varios dispositivos",
                         subtitulo: "Migra sin perder datos para vincular cajas secundarias."
