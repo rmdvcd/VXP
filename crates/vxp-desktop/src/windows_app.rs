@@ -198,6 +198,12 @@ fn local_window_url(address: SocketAddr) -> String {
     format!("http://{}", SocketAddr::new(ip, address.port()))
 }
 
+/// Desktop abre el modo de gestión; la misma URL sin ese parámetro sigue
+/// siendo la PWA de ventas/monitoreo para navegadores y clientes móviles.
+fn desktop_window_url(base_url: &str) -> String {
+    format!("{base_url}/?app=desktop")
+}
+
 fn content_type(name: &str) -> &'static str {
     match Path::new(name)
         .extension()
@@ -456,7 +462,7 @@ async fn desktop_start(
         ..DesktopConfig::default()
     };
     let running = start_server(config).await?;
-    let window_url = running.window_url.clone();
+    let window_url = desktop_window_url(&running.window_url);
     state
         .servers
         .lock()
@@ -467,7 +473,7 @@ async fn desktop_start(
 
 fn build_setup_window(app: &tauri::AppHandle) -> Result<(), String> {
     tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-        .title("VXP Portable")
+        .title("VXP Desktop")
         .inner_size(720.0, 560.0)
         .min_inner_size(520.0, 480.0)
         .build()
@@ -484,7 +490,7 @@ fn build_external_window(
         .parse()
         .map_err(|error| format!("URL de la ventana no válida: {error}"))?;
     tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
-        .title(format!("VXP · {}", role.label()))
+        .title(format!("VXP Desktop · {}", role.label()))
         .inner_size(1100.0, 760.0)
         .min_inner_size(720.0, 560.0)
         .build()
@@ -504,7 +510,7 @@ pub fn main() {
                     tauri::async_runtime::spawn(async move {
                         match start_server(config).await {
                             Ok(running) => {
-                                let window_url = running.window_url.clone();
+                                let window_url = desktop_window_url(&running.window_url);
                                 let role = running.role;
                                 let state = app_handle.state::<DesktopState>();
                                 let registered = state
@@ -660,8 +666,8 @@ mod tests {
                 "sku": "DESKTOP-1",
                 "name": "Producto desktop",
                 "price_cents": 1250,
-                "stock_on_hand": 4,
-                "low_stock_threshold": 1
+                "stock_on_hand_milesimas": 4_000,
+                "low_stock_threshold_milesimas": 1_000
             }))
             .send()
             .await
@@ -670,6 +676,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(created["sku"], "DESKTOP-1");
+        assert_eq!(created["stock_on_hand_milesimas"].as_i64(), Some(4_000));
 
         let products: Value = client
             .get(format!("{}/api/products", secondary.window_url))

@@ -62,6 +62,8 @@ class RepositorioNucleoFalso(
     var rolPersistido: Boolean = false
     var localAsignadoId: String? = null
     var accesoRevocadoEnMs: Long? = null
+    var permisos: Set<String> = setOf("administration", "management", "sales", "monitoring")
+    var permisosError: String? = null
     var licencia: LicenciaUi = licenciaInicial
     val locales = mutableListOf(
         LocalUi("loc-1", "Cafetería Centro", "Calle 23 #412, Vedado", true, ahoraMs - 600L * 86_400_000L),
@@ -152,6 +154,15 @@ class RepositorioNucleoFalso(
         rolPersistido = rolPersistido,
         accesoRevocado = rol == RolUi.SECUNDARIA && accesoRevocadoEnMs != null,
         accesoRevocadoEnMs = if (rol == RolUi.SECUNDARIA) accesoRevocadoEnMs else null,
+        permisos = permisos,
+        permisosError = permisosError,
+    )
+
+    override suspend fun aplicarSubtoken(
+        subtoken: String,
+        clavePublicaPrincipalHex: String,
+    ): InfoUi = throw ExcepcionNucleoUi(
+        ErrorUi("MVX-LIC-008", "seguridad", "El doble de pruebas no verifica SubToken")
     )
 
     override suspend fun cambiarRolYModo(nuevoModo: ModoUsoUi, nuevoRol: RolUi, localAsignadoId: String?): InfoUi {
@@ -373,8 +384,27 @@ class RepositorioNucleoFalso(
         precioCostoCentavos: Long,
         precioVentaCentavos: Long,
         cantidadMilesimas: Long,
+    ): ResultadoProductoUi = crearProductoConSku(
+        localId, categoria, nombre, null, codigoBarras,
+        precioCostoCentavos, precioVentaCentavos, cantidadMilesimas,
+    )
+
+    override suspend fun crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
+        codigoBarras: String?,
+        precioCostoCentavos: Long,
+        precioVentaCentavos: Long,
+        cantidadMilesimas: Long,
     ): ResultadoProductoUi {
-        val p = ProductoUi(nextId("prod"), localId, categoria, nombre, codigoBarras, precioCostoCentavos, precioVentaCentavos, cantidadMilesimas, true, ahoraMs)
+        val p = ProductoUi(
+            id = nextId("prod"), localId = localId, categoria = categoria, nombre = nombre,
+            sku = sku, codigoBarras = codigoBarras, precioCostoCentavos = precioCostoCentavos,
+            precioVentaCentavos = precioVentaCentavos, cantidadMilesimas = cantidadMilesimas,
+            activo = true, creadoEnMs = ahoraMs,
+        )
         productos.add(p)
         val adv = if (precioVentaCentavos < precioCostoCentavos) listOf("Precio de venta menor que el costo") else emptyList()
         return ResultadoProductoUi(p, adv)

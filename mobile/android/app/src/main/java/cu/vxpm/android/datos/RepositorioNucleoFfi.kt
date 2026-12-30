@@ -32,6 +32,7 @@ import cu.vxpm.core.LocalActivoDto
 import cu.vxpm.core.LocalDto
 import cu.vxpm.core.MetodoPagoDto
 import cu.vxpm.core.VXPMCore
+import cu.vxpm.core.AplicarSubTokenEntrada
 import cu.vxpm.core.VXPMException
 import cu.vxpm.core.ModoTransporteDto
 import cu.vxpm.core.ModoUsoDto
@@ -91,6 +92,15 @@ class RepositorioNucleoFfi(
     }
 
     override suspend fun infoNucleo(): InfoUi = ejecutar { core.infoNucleo().aUi() }
+
+    override suspend fun aplicarSubtoken(
+        subtoken: String,
+        clavePublicaPrincipalHex: String,
+    ): InfoUi = ejecutar {
+        core.aplicarSubtoken(
+            AplicarSubTokenEntrada(subtoken, clavePublicaPrincipalHex),
+        ).aUi()
+    }
 
     override suspend fun cambiarRolYModo(
         nuevoModo: ModoUsoUi,
@@ -211,12 +221,33 @@ class RepositorioNucleoFfi(
         precioCostoCentavos: Long,
         precioVentaCentavos: Long,
         cantidadMilesimas: Long,
+    ): ResultadoProductoUi = crearProductoConSku(
+        localId = localId,
+        categoria = categoria,
+        nombre = nombre,
+        sku = null,
+        codigoBarras = codigoBarras,
+        precioCostoCentavos = precioCostoCentavos,
+        precioVentaCentavos = precioVentaCentavos,
+        cantidadMilesimas = cantidadMilesimas,
+    )
+
+    override suspend fun crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
+        codigoBarras: String?,
+        precioCostoCentavos: Long,
+        precioVentaCentavos: Long,
+        cantidadMilesimas: Long,
     ): ResultadoProductoUi = ejecutar {
         core.crearProducto(
             CrearProductoEntrada(
                 localId = localId,
                 categoria = categoria,
                 nombre = nombre,
+                sku = sku,
                 codigoBarras = codigoBarras,
                 precioCostoCentavos = precioCostoCentavos,
                 precioVentaCentavos = precioVentaCentavos,
@@ -546,6 +577,8 @@ private fun InfoNucleoDto.aUi() = InfoUi(
     rolPersistido = rolPersistido,
     accesoRevocado = accesoRevocado,
     accesoRevocadoEnMs = accesoRevocadoEnMs,
+    permisos = permisos.toSet(),
+    permisosError = permisosError,
 )
 
 private fun VinculacionDto.aUi() = VinculacionUi(
@@ -607,6 +640,7 @@ private fun ProductoDto.aUi() = ProductoUi(
     localId = localId,
     categoria = categoria,
     nombre = nombre,
+    sku = sku,
     codigoBarras = codigoBarras,
     precioCostoCentavos = precioCostoCentavos,
     precioVentaCentavos = precioVentaCentavos,

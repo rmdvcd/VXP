@@ -72,13 +72,15 @@ export function formatDay(value: string): string {
   }
 }
 
-export function availableStock(product: { stock_on_hand: number; stock_reserved: number }): number {
-  return product.stock_on_hand - product.stock_reserved;
+export function availableStock(product: { stock_on_hand_milesimas: number; stock_reserved_milesimas: number }): number {
+  return product.stock_on_hand_milesimas - product.stock_reserved_milesimas;
 }
 
-export function isLowStock(product: { stock_on_hand: number; stock_reserved: number; low_stock_threshold: number }): boolean {
-  return availableStock(product) <= product.low_stock_threshold;
+export function isLowStock(product: { stock_on_hand_milesimas: number; stock_reserved_milesimas: number; low_stock_threshold_milesimas: number }): boolean {
+  return availableStock(product) <= product.low_stock_threshold_milesimas;
 }
+
+export { formatQuantity } from './quantity';
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Ocurrió un error inesperado';

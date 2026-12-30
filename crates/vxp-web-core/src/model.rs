@@ -32,44 +32,7 @@ pub enum CoreError {
     RevisionConflict { expected: u64, actual: u64 },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Admin,
-    Manager,
-    Operator,
-    Reader,
-}
-
-impl Role {
-    pub fn can_manage_catalog(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
-    }
-
-    pub fn can_manage_stock(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager | Self::Operator)
-    }
-
-    pub fn can_manage_sales(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager | Self::Operator)
-    }
-
-    pub fn can_manage_customers(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
-    }
-
-    pub fn can_cancel_sales(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
-    }
-
-    pub fn can_manage_users(self) -> bool {
-        matches!(self, Self::Admin)
-    }
-
-    pub fn can_write(self) -> bool {
-        self != Self::Reader
-    }
-}
+pub use vxp_contracts::{subtotal_centavos, Permission, Role};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Product {
@@ -77,13 +40,20 @@ pub struct Product {
     #[serde(default = "default_branch_id")]
     pub branch_id: String,
     pub sku: String,
+    /// Código de barras independiente; `None` significa que no consta.
+    #[serde(default)]
+    pub codigo_barras: Option<String>,
     pub name: String,
     pub category: Option<String>,
     pub price_cents: i64,
     #[serde(default)]
     pub standard_cost_cents: i64,
+    /// Existencias en milésimas (`1.000 = 1 unidad`).
+    #[serde(rename = "stock_on_hand_milesimas")]
     pub stock_on_hand: i64,
+    #[serde(rename = "stock_reserved_milesimas")]
     pub stock_reserved: i64,
+    #[serde(rename = "low_stock_threshold_milesimas")]
     pub low_stock_threshold: i64,
     pub active: bool,
     pub revision: u64,
@@ -93,12 +63,16 @@ pub struct Product {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NewProduct {
     pub sku: String,
+    #[serde(default)]
+    pub codigo_barras: Option<String>,
     pub name: String,
     pub category: Option<String>,
     pub price_cents: i64,
     #[serde(default)]
     pub standard_cost_cents: i64,
+    #[serde(rename = "stock_on_hand_milesimas")]
     pub stock_on_hand: i64,
+    #[serde(rename = "low_stock_threshold_milesimas")]
     pub low_stock_threshold: i64,
 }
 
@@ -123,6 +97,7 @@ impl Product {
             id: Uuid::new_v4().to_string(),
             branch_id: default_branch_id(),
             sku,
+            codigo_barras: normalize_codigo_barras(input.codigo_barras.as_deref()),
             name,
             category: input.category.and_then(|value| {
                 let value = value.trim();
@@ -190,6 +165,7 @@ impl Product {
     pub fn update_details(&mut self, input: NewProduct) -> Result<(), CoreError> {
         let replacement = Self::new(input)?;
         self.sku = replacement.sku;
+        self.codigo_barras = replacement.codigo_barras;
         self.name = replacement.name;
         self.category = replacement.category;
         self.price_cents = replacement.price_cents;
@@ -212,6 +188,7 @@ impl Product {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SaleLineInput {
     pub product_id: String,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
     // Se conserva por compatibilidad; el servidor siempre usa el precio del catálogo.
     pub unit_price_cents: i64,
@@ -225,6 +202,9 @@ pub struct SaleLine {
     pub product_name: Option<String>,
     #[serde(default)]
     pub product_sku: Option<String>,
+    #[serde(default)]
+    pub product_codigo_barras: Option<String>,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
     pub unit_price_cents: i64,
     pub line_total_cents: i64,
@@ -259,10 +239,8 @@ impl Sale {
                 if line.unit_price_cents < 0 {
                     return Err(CoreError::NegativePrice);
                 }
-                let line_total = line
-                    .unit_price_cents
-                    .checked_mul(line.quantity)
-                    .ok_or(CoreError::Overflow)?;
+                let line_total = subtotal_centavos(line.unit_price_cents, line.quantity)
+                    .map_err(|_| CoreError::Overflow)?;
                 total_cents = total_cents
                     .checked_add(line_total)
                     .ok_or(CoreError::Overflow)?;
@@ -271,6 +249,7 @@ impl Sale {
                     product_id: line.product_id,
                     product_name: None,
                     product_sku: None,
+                    product_codigo_barras: None,
                     quantity: line.quantity,
                     unit_price_cents: line.unit_price_cents,
                     line_total_cents: line_total,
@@ -293,6 +272,15 @@ pub fn normalize_sku(value: &str) -> String {
     value.trim().to_uppercase()
 }
 
+/// Conserva el código de barras como identificador independiente. No se deriva
+/// de `sku`; una cadena vacía se representa como ausencia explícita.
+pub fn normalize_codigo_barras(value: Option<&str>) -> Option<String> {
+    value.and_then(|value| {
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,12 +288,13 @@ mod tests {
     fn product() -> Product {
         Product::new(NewProduct {
             sku: " ab-001 ".into(),
+            codigo_barras: Some(" 000123456 ".into()),
             name: "  Producto de prueba  ".into(),
             category: Some(" General ".into()),
             price_cents: 1_250,
             standard_cost_cents: 700,
-            stock_on_hand: 10,
-            low_stock_threshold: 3,
+            stock_on_hand: 10_000,
+            low_stock_threshold: 3_000,
         })
         .unwrap()
     }
@@ -314,11 +303,13 @@ mod tests {
     fn normalizes_and_validates_products() {
         let product = product();
         assert_eq!(product.sku, "AB-001");
+        assert_eq!(product.codigo_barras.as_deref(), Some("000123456"));
         assert_eq!(product.name, "Producto de prueba");
-        assert_eq!(product.available_stock(), 10);
+        assert_eq!(product.available_stock(), 10_000);
         assert!(!product.is_low_stock());
         assert!(Product::new(NewProduct {
             sku: " ".into(),
+            codigo_barras: None,
             name: "X".into(),
             category: None,
             price_cents: 0,
@@ -332,20 +323,20 @@ mod tests {
     #[test]
     fn stock_cannot_become_negative() {
         let mut product = product();
-        product.apply_stock_delta(-4).unwrap();
-        assert_eq!(product.stock_on_hand, 6);
-        assert!(product.apply_stock_delta(-7).is_err());
-        assert_eq!(product.stock_on_hand, 6);
+        product.apply_stock_delta(-4_000).unwrap();
+        assert_eq!(product.stock_on_hand, 6_000);
+        assert!(product.apply_stock_delta(-7_000).is_err());
+        assert_eq!(product.stock_on_hand, 6_000);
     }
 
     #[test]
-    fn reservations_reduce_available_stock() {
+    fn reservations_reduce_available_stock_in_milesimas() {
         let mut product = product();
-        product.reserve(4).unwrap();
-        assert_eq!(product.available_stock(), 6);
-        assert!(product.reserve(7).is_err());
-        product.release_reservation(2).unwrap();
-        assert_eq!(product.available_stock(), 8);
+        product.reserve(4_000).unwrap();
+        assert_eq!(product.available_stock(), 6_000);
+        assert!(product.reserve(7_000).is_err());
+        product.release_reservation(2_000).unwrap();
+        assert_eq!(product.available_stock(), 8_000);
     }
 
     #[test]
@@ -353,12 +344,12 @@ mod tests {
         let sale = Sale::new(vec![
             SaleLineInput {
                 product_id: "one".into(),
-                quantity: 2,
+                quantity: 2_000,
                 unit_price_cents: 500,
             },
             SaleLineInput {
                 product_id: "two".into(),
-                quantity: 1,
+                quantity: 1_000,
                 unit_price_cents: 250,
             },
         ])
@@ -374,10 +365,31 @@ mod tests {
         .is_err());
         assert!(Sale::new(vec![SaleLineInput {
             product_id: " ".into(),
-            quantity: 1,
+            quantity: 1_000,
             unit_price_cents: 500,
         }])
         .is_err());
+    }
+
+    #[test]
+    fn sales_keep_fractions_and_round_only_the_subtotal() {
+        let sale = Sale::new(vec![SaleLineInput {
+            product_id: "fraccion".into(),
+            quantity: 1_250,
+            unit_price_cents: 100,
+        }])
+        .unwrap();
+        assert_eq!(sale.lines[0].quantity, 1_250);
+        assert_eq!(sale.lines[0].line_total_cents, 125);
+        assert_eq!(sale.total_cents, 125);
+
+        let redondeo = Sale::new(vec![SaleLineInput {
+            product_id: "redondeo".into(),
+            quantity: 5,
+            unit_price_cents: 100,
+        }])
+        .unwrap();
+        assert_eq!(redondeo.total_cents, 1);
     }
 
     #[test]
@@ -386,6 +398,26 @@ mod tests {
         assert!(!Role::Manager.can_manage_users());
         assert!(Role::Operator.can_manage_sales());
         assert!(!Role::Reader.can_write());
+
+        assert_eq!(Role::Admin.permissions(), Permission::ALL.into_iter().collect());
+        assert_eq!(
+            Role::Manager.permissions(),
+            [Permission::Management, Permission::Sales, Permission::Monitoring]
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(
+            Role::Operator.permissions(),
+            [Permission::Sales, Permission::Monitoring].into_iter().collect()
+        );
+        assert_eq!(
+            Role::Reader.permissions(),
+            [Permission::Monitoring].into_iter().collect()
+        );
+        assert_eq!(Permission::parse("sales"), Some(Permission::Sales));
+        assert_eq!(Permission::parse("VENTAS"), None);
+        assert_eq!(Permission::parse("desconocido"), None);
+        assert_eq!(Role::parse("manager"), Some(Role::Manager));
     }
 
     #[test]

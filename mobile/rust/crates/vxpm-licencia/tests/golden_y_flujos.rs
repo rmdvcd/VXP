@@ -456,6 +456,8 @@ fn subtoken_secundaria_y_redeem_offline() {
         &reloj,
     )
     .unwrap();
+    assert_eq!(ok.permisos, vec!["sales".to_owned()]);
+    assert!(ok.tiene_permiso("sales"));
     assert!(ok.tiene_permiso("VENDER"));
     assert!(!ok.tiene_permiso("LICENCIA"));
 

@@ -354,7 +354,8 @@ pub struct PayloadSubToken {
     pub emitido_en: Instante,
     /// Instante UTC de vencimiento.
     pub vence_en: Instante,
-    /// Lista de códigos de permiso concedidos (ej. `"VENDER"`, `"TURNO"`, `"STOCK"`).
+    /// Módulos concedidos. Se aceptan aliases legacy, pero la verificación los
+    /// normaliza a `administration`, `management`, `sales` o `monitoring`.
     pub permisos: Vec<String>,
 }
 

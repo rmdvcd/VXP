@@ -29,6 +29,7 @@ public struct PantallaInventario: View {
             if q.isEmpty { return true }
             return prod.nombre.lowercased().contains(q)
                 || prod.categoria.lowercased().contains(q)
+                || (prod.sku?.lowercased().contains(q) ?? false)
                 || (prod.codigoBarras?.lowercased().contains(q) ?? false)
         }
     }
@@ -89,7 +90,7 @@ public struct PantallaInventario: View {
                                     Text(prod.nombre)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(paleta.textoPrimario)
-                                    Text("\(prod.categoria)\(prod.codigoBarras.map { " · \($0)" } ?? "")")
+                                    Text("\(prod.categoria)\(prod.sku.map { " · SKU \($0)" } ?? "")\(prod.codigoBarras.map { " · \($0)" } ?? "")")
                                         .font(.caption)
                                         .foregroundStyle(paleta.textoSecundario)
                                     Text("Costo: \(FormatoCup.formatear(prod.precioCostoCentavos)) · Venta: \(FormatoCup.formatear(prod.precioVentaCentavos))")
@@ -133,6 +134,7 @@ private struct SheetNuevoProducto: View {
 
     @State private var nombre = ""
     @State private var categoria = "General"
+    @State private var sku = ""
     @State private var codigoBarras = ""
     @State private var costoTexto = ""
     @State private var ventaTexto = ""
@@ -151,10 +153,11 @@ private struct SheetNuevoProducto: View {
                 VStack(spacing: VXPMEspaciado.sm) {
                     CampoTextoEstilizado("Nombre", placeholder: "Ej. Café Cubita 250g", texto: $nombre, identificador: "prod-nombre")
                     CampoTextoEstilizado("Categoría", placeholder: "Ej. Bebidas", texto: $categoria, identificador: "prod-categoria")
-                    CampoTextoEstilizado("Código de barras (opcional)", placeholder: "Ej. CAF-001", texto: $codigoBarras)
+                    CampoTextoEstilizado("SKU (opcional)", placeholder: "Ej. CAF-001", texto: $sku, identificador: "prod-sku")
+                    CampoTextoEstilizado("Código de barras (opcional)", placeholder: "Ej. 7501234567890", texto: $codigoBarras)
                     CampoTextoEstilizado("Precio de costo", placeholder: "50.00", texto: $costoTexto, decimal: true, identificador: "prod-costo")
                     CampoTextoEstilizado("Precio de venta", placeholder: "120.00", texto: $ventaTexto, decimal: true, identificador: "prod-venta")
-                    CampoTextoEstilizado("Existencia inicial (unidades enteras)", placeholder: "10", texto: $cantidadTexto, decimal: false, identificador: "prod-cantidad")
+                    CampoTextoEstilizado("Existencia inicial (hasta tres decimales)", placeholder: "10", texto: $cantidadTexto, decimal: true, identificador: "prod-cantidad")
 
                     if let aviso = alertaMargenNegativo {
                         BannerAviso(titulo: "Margen negativo", detalle: aviso, icono: .advertencia, tono: .advertencia)
@@ -162,9 +165,10 @@ private struct SheetNuevoProducto: View {
 
                     BotonPrimario(Textos.t("accion_guardar"), icono: .confirmar, cargando: estado.mutando) {
                         Task {
-                            if await estado.crearProducto(
+                            if await estado.crearProductoConSku(
                                 categoria: categoria,
                                 nombre: nombre,
+                                sku: sku,
                                 codigoBarras: codigoBarras,
                                 costoTexto: costoTexto,
                                 ventaTexto: ventaTexto,

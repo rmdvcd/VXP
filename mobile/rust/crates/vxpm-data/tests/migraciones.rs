@@ -9,7 +9,6 @@ use vxpm_core::{Clock, FixedClock, LocalId, VXPMError};
 use vxpm_data::migraciones::MIGRACIONES;
 use vxpm_data::{BaseDatos, ClaveBaseDatos, Migracion, VERSION_ESQUEMA_ACTUAL};
 use vxpm_domain::model::Local;
-use tempfile::tempdir;
 
 fn reloj_fijo() -> FixedClock {
     FixedClock::desde_epoch_ms(1_796_572_800_000).unwrap()
@@ -41,70 +40,98 @@ fn migracion_idempotente_incremental_y_rollback_atomico() {
     let reloj = reloj_fijo();
     let t0 = reloj.ahora();
     let clave = ClaveBaseDatos::generar().unwrap();
-
-    // 1) v0 -> v1 en archivo + reapertura idempotente.
-    let dir = tempdir().unwrap();
-    let ruta = dir.path().join("mig.db");
     let local = Local::nuevo(LocalId::nuevo(), "Local Único", Some("Centro"), true, t0).unwrap();
-    {
-        let bd = BaseDatos::abrir_archivo_con_reloj(&ruta, &clave, &reloj).unwrap();
-        assert_eq!(bd.estado_pragmas().unwrap().user_version, 1);
-        assert_eq!(bd.historial_migraciones().unwrap().len(), 1);
-        bd.locales().crear(&local).unwrap();
-    }
-    {
-        let bd = BaseDatos::abrir_archivo_con_reloj(&ruta, &clave, &reloj).unwrap();
-        assert_eq!(bd.estado_pragmas().unwrap().user_version, 1);
-        assert_eq!(bd.historial_migraciones().unwrap().len(), 1);
-        assert_eq!(
-            bd.locales().obtener(local.id()).unwrap(),
-            Some(local.clone())
-        );
-    }
 
-    // 2) v1 -> v2 incremental preservando datos intactos.
-    let mut bd = BaseDatos::abrir_en_memoria_con_migraciones(&clave, MIGRACIONES, &reloj).unwrap();
+    // Empieza con una lista explícita v1 para probar el avance real v1 -> v2.
+    let v1 = [MIGRACIONES[0]];
+    let mut bd = BaseDatos::abrir_en_memoria_con_migraciones(&clave, &v1, &reloj).unwrap();
+    assert_eq!(bd.estado_pragmas().unwrap().user_version, 1);
     bd.locales().crear(&local).unwrap();
+    assert_eq!(bd.config().obtener("cantidad_escala").unwrap(), None);
 
-    let mig_v2 = Migracion {
-        version: 2,
-        descripcion: "Agregar nota opcional en local",
-        sql: "ALTER TABLE local ADD COLUMN nota TEXT;",
-    };
-    let v1_v2 = [MIGRACIONES[0], mig_v2];
-    let nueva_ver = bd
-        .aplicar_migraciones_personalizadas(&v1_v2, &reloj)
-        .unwrap();
-    assert_eq!(nueva_ver, 2);
-    assert_eq!(bd.estado_pragmas().unwrap().user_version, 2);
+    let version = bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj).unwrap();
+    assert_eq!(version, 2);
+    assert_eq!(bd.estado_pragmas().unwrap().user_version, VERSION_ESQUEMA_ACTUAL);
     assert_eq!(bd.historial_migraciones().unwrap().len(), 2);
-    assert_eq!(
-        bd.locales().obtener(local.id()).unwrap(),
-        Some(local.clone())
-    );
+    assert_eq!(bd.config().obtener("cantidad_escala").unwrap().as_deref(), Some("3"));
+    assert_eq!(bd.config().obtener("cantidad_factor").unwrap().as_deref(), Some("1000"));
+    assert_eq!(bd.config().obtener("identificadores_independientes").unwrap().as_deref(), Some("sku,codigo_barras"));
+    assert_eq!(bd.locales().obtener(local.id()).unwrap(), Some(local.clone()));
 
-    // Re-aplicar v1_v2 es idempotente.
-    assert_eq!(
-        bd.aplicar_migraciones_personalizadas(&v1_v2, &reloj)
-            .unwrap(),
-        2
-    );
+    // El índice de SKU se aplica por local, conserva los NULL legacy y evita
+    // duplicados que el repositorio no puede resolver de forma determinista.
+    let producto = vxpm_domain::model::Producto::nuevo_con_sku(
+        vxpm_core::EntidadId::nuevo(),
+        local.id().clone(),
+        "Café",
+        "Producto",
+        Some("CAFE-001"),
+        Some("7501234567890"),
+        vxpm_core::Cup::desde_centavos(100),
+        vxpm_core::Cup::desde_centavos(200),
+        vxpm_core::Cantidad::desde_milesimas(1_250),
+        true,
+        t0,
+    )
+    .unwrap()
+    .valor;
+    bd.productos().crear(&producto).unwrap();
+    let duplicado = vxpm_domain::model::Producto::nuevo_con_sku(
+        vxpm_core::EntidadId::nuevo(),
+        local.id().clone(),
+        "Café",
+        "Producto duplicado",
+        Some("CAFE-001"),
+        Some("9999999999999"),
+        vxpm_core::Cup::desde_centavos(100),
+        vxpm_core::Cup::desde_centavos(200),
+        vxpm_core::Cantidad::desde_milesimas(2_000),
+        true,
+        t0,
+    )
+    .unwrap()
+    .valor;
+    assert!(matches!(
+        bd.productos().crear(&duplicado),
+        Err(VXPMError::RegistroDuplicado { .. })
+    ));
+    let sin_sku = vxpm_domain::model::Producto::nuevo_con_sku(
+        vxpm_core::EntidadId::nuevo(),
+        local.id().clone(),
+        "Café",
+        "Registro legacy",
+        None,
+        None,
+        vxpm_core::Cup::desde_centavos(100),
+        vxpm_core::Cup::desde_centavos(200),
+        vxpm_core::Cantidad::desde_milesimas(2_000),
+        true,
+        t0,
+    )
+    .unwrap()
+    .valor;
+    bd.productos().crear(&sin_sku).unwrap();
+    bd.productos().actualizar(&sin_sku).unwrap();
 
-    // 3) Migración v3 fallida revierte atómicamente (user_version sigue en 2).
+    // Re-aplicar el catálogo es idempotente y no duplica metadatos.
+    assert_eq!(bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj).unwrap(), 2);
+    assert_eq!(bd.historial_migraciones().unwrap().len(), 2);
+
+    // Una migración posterior fallida revierte atómicamente.
     let mig_v3_rota = Migracion {
         version: 3,
         descripcion: "Migración defectuosa de prueba",
         sql: "ALTER TABLE local ADD COLUMN extra TEXT; SELECT * FROM tabla_inexistente;",
     };
-    let v1_v2_v3 = [MIGRACIONES[0], mig_v2, mig_v3_rota];
+    let con_v3 = [MIGRACIONES[0], MIGRACIONES[1], mig_v3_rota];
     assert_eq!(
-        bd.aplicar_migraciones_personalizadas(&v1_v2_v3, &reloj),
+        bd.aplicar_migraciones_personalizadas(&con_v3, &reloj),
         Err(VXPMError::BaseDatosMigracion { version: 3 })
     );
     assert_eq!(bd.estado_pragmas().unwrap().user_version, 2);
-    assert_eq!(bd.locales().obtener(local.id()).unwrap(), Some(local));
+    assert_eq!(bd.locales().obtener(local.id()).unwrap(), Some(local.clone()));
 
-    // 4) Alterar el SQL de una migración ya aplicada falla por verificación SHA-256.
+    // Alterar el SQL de una migración ya aplicada falla por verificación SHA-256.
     let mig_v2_alterada = Migracion {
         version: 2,
         descripcion: "Alterada",
@@ -115,9 +142,9 @@ fn migracion_idempotente_incremental_y_rollback_atomico() {
         Err(VXPMError::BaseDatosMigracion { version: 2 })
     );
 
-    // 5) Abrir una BD v2 con un binario que solo soporta v1 devuelve BaseDatosVersionFutura.
+    // Una base v2 no se abre con un catálogo que solo soporta v1.
     assert_eq!(
-        bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj),
+        bd.aplicar_migraciones_personalizadas(&v1, &reloj),
         Err(VXPMError::BaseDatosVersionFutura {
             encontrada: 2,
             soportada: 1,

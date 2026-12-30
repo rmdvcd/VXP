@@ -13,18 +13,24 @@ import {
   buildSeedBackup,
   makeSecondaryUsers
 } from './seed-data.mjs';
+import { normalizeBackup } from './backup-contract.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Hash Argon2id de la contraseña demo pública; no es una credencial de producción.
 const DEMO_ARGON2_HASH = '$argon2id$v=19$m=4096,t=3,p=1$CHUGgfma4hKetDXWWoa4Rw$YsHbssc5P/a4oD6BN/24xZR5kUDsUbAvWEtS1ruTHGc';
 
-// El archivo de demostración ya usa el esquema v4. No se crean tablas legacy:
-// el servidor puede abrirlo directamente y las migraciones posteriores son
-// aditivas e idempotentes.
+// El archivo de demostración ya usa el esquema v7 y escala 3. Las columnas
+// SQL conservan sus nombres legacy, pero schema_metadata evita una segunda
+// conversión al abrirlo con el servidor.
 const schema = `
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
-PRAGMA user_version = 4;
+PRAGMA user_version = 7;
+CREATE TABLE schema_metadata (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+INSERT INTO schema_metadata(key,value) VALUES('quantity_scale','3');
 CREATE TABLE branches (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -37,7 +43,8 @@ CREATE TABLE users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('admin','manager','operator','reader')),
   created_at INTEGER NOT NULL,
-  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  permission_overrides TEXT
 ) STRICT;
 CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,
@@ -63,6 +70,7 @@ CREATE TABLE products (
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
   revision INTEGER NOT NULL CHECK(revision >= 0),
   updated_at INTEGER NOT NULL,
+  codigo_barras TEXT,
   UNIQUE(branch_id,sku)
 ) STRICT;
 CREATE TABLE stock_movements (
@@ -86,10 +94,12 @@ CREATE TABLE sale_items (
   product_id TEXT NOT NULL REFERENCES products(id),
   product_name TEXT,
   product_sku TEXT,
+  product_codigo_barras TEXT,
   quantity INTEGER NOT NULL CHECK(quantity > 0),
   unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
   line_total_cents INTEGER NOT NULL CHECK(
-    line_total_cents >= 0 AND line_total_cents = quantity * unit_price_cents
+    line_total_cents >= 0 AND line_total_cents =
+    (quantity * unit_price_cents + 500) / 1000
   )
 ) STRICT;
 CREATE TABLE customers (
@@ -159,10 +169,12 @@ CREATE TABLE operation_receipts (
 ) STRICT;
 CREATE TABLE settings (
   id INTEGER PRIMARY KEY CHECK(id=1),
-  currency TEXT NOT NULL,
-  locale TEXT NOT NULL,
-  time_zone TEXT NOT NULL,
-  utc_offset_minutes INTEGER NOT NULL DEFAULT 0
+  currency TEXT NOT NULL CHECK(length(trim(currency)) > 0),
+  locale TEXT NOT NULL CHECK(length(trim(locale)) > 0),
+  time_zone TEXT NOT NULL CHECK(length(trim(time_zone)) > 0),
+  utc_offset_minutes INTEGER NOT NULL DEFAULT 0 CHECK(
+    utc_offset_minutes BETWEEN -840 AND 840
+  )
 ) STRICT;
 CREATE TABLE audit_events (
   id TEXT PRIMARY KEY,
@@ -220,7 +232,7 @@ function insertUsers(db, backup, secondaryCount, passwordHash) {
       branchIds: ['main']
     }))
   ];
-  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active) VALUES(?,?,?,?,?,1)');
+  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active,permission_overrides) VALUES(?,?,?,?,?,1,NULL)');
   for (const user of users) {
     statement.run(user.id, user.username, passwordHash, user.role, milliseconds(backup.created_at));
   }
@@ -229,8 +241,8 @@ function insertUsers(db, backup, secondaryCount, passwordHash) {
   const existing = new Set(users.map((user) => user.id));
   for (const user of backup.users || []) {
     if (existing.has(user.id)) continue;
-    db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active) VALUES(?,?,?,?,?,?)')
-      .run(user.id, user.username, user.password_hash, user.role, milliseconds(user.created_at), boolean(user.active));
+    db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active,permission_overrides) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id, user.username, user.password_hash, user.role, milliseconds(user.created_at), boolean(user.active), user.permission_overrides ?? null);
     users.push({ ...user, branchIds: user.branch_ids || ['main'] });
     existing.add(user.id);
   }
@@ -266,13 +278,13 @@ function importBackup(db, backup, users) {
   };
   const productIds = new Set(backup.products.map((product) => product.id));
   const productStatement = db.prepare(`INSERT INTO products
-    (id,branch_id,sku,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    (id,branch_id,sku,codigo_barras,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   for (const product of backup.products) {
     productStatement.run(
-      product.id, requireBranch(product.branch_id, `producto ${product.id}`), product.sku, product.name,
+      product.id, requireBranch(product.branch_id, `producto ${product.id}`), product.sku, product.codigo_barras ?? null, product.name,
       product.category ?? null, product.price_cents, product.standard_cost_cents ?? 0,
-      product.stock_on_hand, product.stock_reserved ?? 0, product.low_stock_threshold,
+      product.stock_on_hand_milesimas, product.stock_reserved_milesimas ?? 0, product.low_stock_threshold_milesimas,
       boolean(product.active), product.revision, milliseconds(product.updated_at)
     );
   }
@@ -289,8 +301,8 @@ function importBackup(db, backup, users) {
 
   const saleStatement = db.prepare('INSERT INTO sales(id,branch_id,total_cents,revision,created_at) VALUES(?,?,?,?,?)');
   const saleItemStatement = db.prepare(`INSERT INTO sale_items
-    (id,sale_id,product_id,product_name,product_sku,quantity,unit_price_cents,line_total_cents)
-    VALUES(?,?,?,?,?,?,?,?)`);
+    (id,sale_id,product_id,product_name,product_sku,product_codigo_barras,quantity,unit_price_cents,line_total_cents)
+    VALUES(?,?,?,?,?,?,?,?,?)`);
   const metadataStatement = db.prepare(`INSERT INTO sale_metadata
     (sale_id,status,customer_id,customer_name,payment_method,notes,discount_cents,tax_cents,revision,updated_at,cancelled_at,cancellation_reason)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -300,7 +312,7 @@ function importBackup(db, backup, users) {
     for (const line of sale.lines) {
       if (!productIds.has(line.product_id)) throw new Error(`Línea huérfana en venta ${sale.id}`);
       saleItemStatement.run(line.id, sale.id, line.product_id, line.product_name ?? null,
-        line.product_sku ?? null, line.quantity, line.unit_price_cents, line.line_total_cents);
+        line.product_sku ?? null, line.product_codigo_barras ?? null, line.quantity_milesimas, line.unit_price_cents, line.line_total_cents);
     }
     metadataStatement.run(
       sale.id, metadata.status, metadata.customer_id ?? null, metadata.customer_name ?? null,
@@ -314,7 +326,7 @@ function importBackup(db, backup, users) {
     (id,product_id,branch_id,quantity_delta,reason,created_at) VALUES(?,?,?,?,?,?)`);
   for (const movement of backup.stock_movements || []) {
     movementStatement.run(movement.id, movement.product_id,
-      requireBranch(movement.branch_id, `movimiento ${movement.id}`), movement.quantity_delta,
+      requireBranch(movement.branch_id, `movimiento ${movement.id}`), movement.quantity_delta_milesimas,
       movement.reason, milliseconds(movement.created_at));
   }
 
@@ -323,14 +335,14 @@ function importBackup(db, backup, users) {
     VALUES(?,?,?,?,?,?,?,?,?)`);
   for (const reservation of backup.reservations || []) {
     reservationStatement.run(reservation.id, reservation.product_id,
-      requireBranch(reservation.branch_id, `reserva ${reservation.id}`), reservation.quantity,
-      reservation.consumed_quantity ?? 0, reservation.status, reservation.sale_id ?? null,
+      requireBranch(reservation.branch_id, `reserva ${reservation.id}`), reservation.quantity_milesimas,
+      reservation.consumed_quantity_milesimas ?? 0, reservation.status, reservation.sale_id ?? null,
       milliseconds(reservation.created_at), milliseconds(reservation.updated_at));
   }
   const consumptionStatement = db.prepare(`INSERT OR IGNORE INTO reservation_sale_consumptions
     (reservation_id,sale_id,quantity) VALUES(?,?,?)`);
   for (const consumption of backup.reservation_consumptions || []) {
-    consumptionStatement.run(consumption.reservation_id, consumption.sale_id, consumption.quantity);
+    consumptionStatement.run(consumption.reservation_id, consumption.sale_id, consumption.quantity_milesimas);
   }
   // Los respaldos anteriores solo guardaban el último sale_id y el total
   // agregado. El detalle por venta es autoritativo; si queda un residuo y
@@ -344,7 +356,7 @@ function importBackup(db, backup, users) {
     ON CONFLICT(reservation_id,sale_id) DO UPDATE SET
       quantity=reservation_sale_consumptions.quantity+excluded.quantity`);
   for (const reservation of backup.reservations || []) {
-    const consumed = reservation.consumed_quantity ?? 0;
+    const consumed = reservation.consumed_quantity_milesimas ?? 0;
     const detailedTotal = consumptionTotalStatement.get(reservation.id).total;
     const legacyQuantity = consumed - detailedTotal;
     if (!Number.isSafeInteger(consumed) || !Number.isSafeInteger(detailedTotal) ||
@@ -364,7 +376,7 @@ function importBackup(db, backup, users) {
   for (const transfer of backup.transfers || []) {
     transferStatement.run(transfer.id, transfer.product_id,
       requireBranch(transfer.from_branch_id, `transferencia ${transfer.id}`),
-      requireBranch(transfer.to_branch_id, `transferencia ${transfer.id}`), transfer.quantity,
+      requireBranch(transfer.to_branch_id, `transferencia ${transfer.id}`), transfer.quantity_milesimas,
       transfer.status, milliseconds(transfer.created_at), nullableDate(transfer.completed_at));
   }
 
@@ -391,9 +403,12 @@ function count(db, table) {
 }
 
 export async function createSqliteSeed({ backup, output, secondaryCount = DEFAULT_SECONDARY_COUNT, passwordHash = DEMO_ARGON2_HASH, replace = false }) {
-  if (!backup || ![1, 2].includes(backup.format_version) || !Array.isArray(backup.products) || !Array.isArray(backup.sales)) {
-    throw new Error('Se necesita un Backup VXP versión 1 o 2 válido');
+  if (!backup || !Array.isArray(backup.products) || !Array.isArray(backup.sales)) {
+    throw new Error('Se necesita un Backup VXP versión 1, 2 o 3 válido');
   }
+  // v1/v2 guardaban unidades y nombres legacy. La normalización es explícita:
+  // multiplica por 1000 con comprobación y rechaza cualquier mezcla ambigua.
+  backup = normalizeBackup(backup);
   if (!backup.settings || !Array.isArray(backup.customers || [])) {
     throw new Error('El respaldo no contiene clientes o configuración válidos');
   }

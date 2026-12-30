@@ -15,6 +15,7 @@ public struct LineaVentaReq: Sendable, Hashable {
 
 public protocol PuenteNucleo: Sendable {
     func infoNucleo() async throws -> InfoUi
+    func aplicarSubtoken(subtoken: String, clavePublicaPrincipalHex: String) async throws -> InfoUi
     func cambiarRolYModo(nuevoModo: ModoUsoUi, nuevoRol: RolUi, localAsignadoId: String?) async throws -> InfoUi
     func migrarAMultiusuario() async throws -> InfoUi
     func revincularDispositivo(
@@ -51,6 +52,16 @@ public protocol PuenteNucleo: Sendable {
         localId: String,
         categoria: String,
         nombre: String,
+        codigoBarras: String?,
+        precioCostoCentavos: Int64,
+        precioVentaCentavos: Int64,
+        cantidadMilesimas: Int64
+    ) async throws -> ResultadoProductoUi
+    func crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
         codigoBarras: String?,
         precioCostoCentavos: Int64,
         precioVentaCentavos: Int64,

@@ -127,7 +127,7 @@ fun PantallaSincronizacion(
             )
         }
 
-        if (estado.esPrincipal && !esMultiusuario) {
+        if (estado.puedeAdministrar && !esMultiusuario) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(VXPMEspaciado.md),

@@ -1,4 +1,11 @@
 import type { Branch, Contact, Product, ProductInput, Sale, SaleDetail, SaleLineInput, Settings, StockReservation, StockTransfer, Summary, SyncChanges } from './types';
+import { subtotalCents as calculateSubtotalCents } from './quantity';
+import {
+  normalizeApiValue,
+  normalizeOfflineCache,
+  normalizePendingOperation,
+  normalizeSyncChanges
+} from './legacy';
 
 export interface PendingOperation {
   id: string;
@@ -23,7 +30,7 @@ export interface CachedPage {
 interface OfflineConsumption {
   reservation_id: string;
   sale_id: string;
-  quantity: number;
+  quantity_milesimas: number;
 }
 
 interface OfflineCache {
@@ -126,7 +133,11 @@ function write(key: string, value: unknown): void {
 function cache(branch = getActiveBranch()): OfflineCache {
   const stored = read<Partial<OfflineCache>>(cacheKey(branch), {});
   const value = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
-  const current: OfflineCache = { ...emptyCache(), ...value };
+  const normalized = normalizeOfflineCache(value);
+  if (normalized.changed) {
+    try { write(cacheKey(branch), normalized.value); } catch { /* la caché se reconstruirá al guardar */ }
+  }
+  const current: OfflineCache = { ...emptyCache(), ...(normalized.value as Partial<OfflineCache>) };
   if (!('summaryDirty' in value) && value.summary) current.summaryDirty = false;
   if (!('lowStockDirty' in value) && Array.isArray(value.lowStock)) current.lowStockDirty = false;
   // Los campos nuevos se infieren con cautela: una lista de contactos
@@ -153,8 +164,15 @@ function saveCache(value: OfflineCache, branch = getActiveBranch()): void {
 }
 
 export function pendingOperations(branch = getActiveBranch()): PendingOperation[] {
-  const value = read<PendingOperation[]>(queueKey(branch), []);
-  return Array.isArray(value) ? value : [];
+  const value = read<unknown>(queueKey(branch), []);
+  if (!Array.isArray(value)) return [];
+  return value.map((operation, index) => {
+    try {
+      return normalizePendingOperation(operation, branch) as unknown as PendingOperation;
+    } catch (error) {
+      throw new Error(`La operación offline ${index} no es compatible: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
 }
 
 export function pendingCount(branch = getActiveBranch()): number { return pendingOperations(branch).length; }
@@ -172,12 +190,13 @@ export function enqueueOperation(
   method: PendingOperation['method'],
   path: string,
   body: Record<string, unknown>,
-  id = createOperationId()
+  id = createOperationId(),
+  branch = getActiveBranch()
 ): PendingOperation {
-  const operation: PendingOperation = {
-    id, method, path, body, createdAt: new Date().toISOString(), branchId: getActiveBranch()
-  };
-  write(queueKey(), [...pendingOperations(), operation]);
+  const operation = normalizePendingOperation({
+    id, method, path, body, createdAt: new Date().toISOString(), branchId: branch
+  }, branch) as unknown as PendingOperation;
+  write(queueKey(branch), [...pendingOperations(branch), operation]);
   return operation;
 }
 
@@ -299,9 +318,12 @@ export function resolveSaleId(id: string, branch = getActiveBranch()): string {
 }
 
 /** Reescribe referencias de productos creados offline antes de reenviar. */
-export function operationForSync(operation: PendingOperation): PendingOperation {
-  const branch = operation.branchId || DEFAULT_BRANCH;
-  let path = operation.path.replace(
+export function operationForSync(
+  operation: PendingOperation,
+  branch = operation.branchId || getActiveBranch()
+): PendingOperation {
+  const normalized = normalizePendingOperation(operation, branch) as unknown as PendingOperation;
+  let path = normalized.path.replace(
     /^(\/api\/products\/)([^/]+)/,
     (_match: string, prefix: string, id: string) => `${prefix}${resolveProductId(id, branch)}`
   );
@@ -311,7 +333,7 @@ export function operationForSync(operation: PendingOperation): PendingOperation 
     `${prefix}${resolveTransferId(id, branch)}${suffix}`);
   path = path.replace(/^(\/api\/sales\/)([^/]+)(\/cancel$)/, (_match, prefix: string, id: string, suffix: string) =>
     `${prefix}${resolveSaleId(id, branch)}${suffix}`);
-  const body = { ...operation.body };
+  const body = { ...normalized.body };
   if (typeof body.product_id === 'string') body.product_id = resolveProductId(body.product_id, branch);
   if (Array.isArray(body.lines)) {
     body.lines = body.lines.map((line) => {
@@ -322,7 +344,7 @@ export function operationForSync(operation: PendingOperation): PendingOperation 
         : record;
     });
   }
-  return { ...operation, path, body };
+  return { ...normalized, path, body };
 }
 
 export function clearOfflineData(): void {
@@ -362,6 +384,7 @@ export function isSaleCancelled(saleId: string): boolean {
 }
 
 export function applySyncChanges(changes: SyncChanges, source = 'same-origin', replace = false, branch = getActiveBranch()): void {
+  changes = normalizeSyncChanges(changes) as SyncChanges;
   const current = cache(branch);
   let inventoryChanged = false;
   let salesChanged = false;
@@ -566,6 +589,7 @@ export function cacheGet(
   branch = getActiveBranch()
 ): void {
   if (!path.startsWith('/api/') || path.includes('/auth/')) return;
+  value = normalizeApiValue(path, value);
   const current = cache(branch);
   current.metadata = { source, updatedAt: new Date().toISOString() };
   const pageQuery = paginationQuery(path);
@@ -639,7 +663,7 @@ export function cachedGet(path: string, source = 'same-origin', branch = getActi
     const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.trim().toLowerCase();
     if (!search) return activeProducts;
     return activeProducts.filter((product) =>
-      `${product.name} ${product.sku} ${product.category || ''}`.toLowerCase().includes(search)
+      `${product.name} ${product.sku} ${product.codigo_barras || ''} ${product.category || ''}`.toLowerCase().includes(search)
     );
   }
   if (path === '/api/sales') return scopedEntities(current.sales, branch);
@@ -696,20 +720,21 @@ export function offlineCacheIsStale(maxAgeMs = 24 * 60 * 60 * 1000): boolean {
   return !Number.isFinite(updated) || Date.now() - updated > maxAgeMs;
 }
 
-function productFromInput(operation: PendingOperation): Product {
+function productFromInput(operation: PendingOperation, branch: string): Product {
   const input = operation.body as unknown as ProductInput;
   const now = new Date().toISOString();
   return {
     id: operation.id,
     sku: String(input.sku || '').trim().toUpperCase(),
+    codigo_barras: input.codigo_barras?.trim() || null,
     name: String(input.name || '').trim(),
-    branch_id: getActiveBranch(),
+    branch_id: branch,
     category: input.category || null,
     price_cents: Number(input.price_cents),
     standard_cost_cents: Number(input.standard_cost_cents || 0),
-    stock_on_hand: Number(input.stock_on_hand),
-    stock_reserved: 0,
-    low_stock_threshold: Number(input.low_stock_threshold),
+    stock_on_hand_milesimas: Number(input.stock_on_hand_milesimas),
+    stock_reserved_milesimas: 0,
+    low_stock_threshold_milesimas: Number(input.low_stock_threshold_milesimas),
     active: true,
     revision: 1,
     updated_at: now
@@ -732,10 +757,10 @@ function detailedConsumptionTotal(consumptions: OfflineConsumption[], reservatio
   let total = 0;
   for (const consumption of consumptions) {
     if (consumption.reservation_id !== reservationId) continue;
-    if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+    if (!Number.isSafeInteger(consumption.quantity_milesimas) || consumption.quantity_milesimas <= 0) {
       throw new Error('La reserva local no es consistente.');
     }
-    total += consumption.quantity;
+    total += consumption.quantity_milesimas;
     if (!Number.isSafeInteger(total)) throw new Error('La reserva local no es consistente.');
   }
   return total;
@@ -745,9 +770,9 @@ function deriveLowStock(current: OfflineCache, branch = getActiveBranch()): Prod
   if (!current.productsComplete) return null;
   const result: Product[] = [];
   for (const product of scopedEntities(current.products, branch).filter((item) => item.active)) {
-    const available = product.stock_on_hand - product.stock_reserved;
+    const available = product.stock_on_hand_milesimas - product.stock_reserved_milesimas;
     if (!Number.isSafeInteger(available)) return null;
-    if (available <= product.low_stock_threshold) result.push(product);
+    if (available <= product.low_stock_threshold_milesimas) result.push(product);
   }
   return result;
 }
@@ -759,8 +784,12 @@ function deriveSummary(current: OfflineCache, branch = getActiveBranch()): Summa
   const active = scopedEntities(current.products, branch).filter((product) => product.active);
   let inventoryValue = 0;
   for (const product of active) {
-    const lineValue = product.price_cents * product.stock_on_hand;
-    if (!Number.isSafeInteger(lineValue)) return null;
+    let lineValue: number;
+    try {
+      lineValue = calculateSubtotalCents(product.price_cents, product.stock_on_hand_milesimas);
+    } catch {
+      return null;
+    }
     inventoryValue += lineValue;
     if (!Number.isSafeInteger(inventoryValue)) return null;
   }
@@ -795,31 +824,32 @@ function deriveSummary(current: OfflineCache, branch = getActiveBranch()): Summa
   };
 }
 
-function refreshDerivedCache(current: OfflineCache): void {
-  current.lowStock = deriveLowStock(current);
+function refreshDerivedCache(current: OfflineCache, branch = getActiveBranch()): void {
+  current.lowStock = deriveLowStock(current, branch);
   current.lowStockDirty = current.lowStock === null;
-  current.summary = deriveSummary(current);
+  current.summary = deriveSummary(current, branch);
   current.summaryDirty = current.summary === null;
 }
 
-function saveMutationCache(current: OfflineCache): void {
-  refreshDerivedCache(current);
+function saveMutationCache(current: OfflineCache, branch = getActiveBranch()): void {
+  refreshDerivedCache(current, branch);
   invalidatePages(current);
-  saveCache(current);
+  saveCache(current, branch);
 }
 
 /** Aplica la misma validación MVP a la copia offline antes de encolar. */
-export function enqueueMutation(operation: PendingOperation): unknown {
-  const current = cache();
+export function enqueueMutation(operation: PendingOperation, branch = getActiveBranch()): unknown {
+  operation = normalizePendingOperation(operation, branch) as unknown as PendingOperation;
+  const current = cache(branch);
   if (operation.method === 'POST' && operation.path === '/api/products') {
-    const product = productFromInput(operation);
+    const product = productFromInput(operation, branch);
     const standardCost = Number(product.standard_cost_cents || 0);
     if (
       !product.sku || !product.name ||
       !Number.isSafeInteger(product.price_cents) || product.price_cents < 0 ||
       !Number.isSafeInteger(standardCost) || standardCost < 0 ||
-      !Number.isSafeInteger(product.stock_on_hand) || product.stock_on_hand < 0 ||
-      !Number.isSafeInteger(product.low_stock_threshold) || product.low_stock_threshold < 0
+      !Number.isSafeInteger(product.stock_on_hand_milesimas) || product.stock_on_hand_milesimas < 0 ||
+      !Number.isSafeInteger(product.low_stock_threshold_milesimas) || product.low_stock_threshold_milesimas < 0
     ) {
       throw new Error('Los datos del producto no son válidos.');
     }
@@ -827,7 +857,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       throw new Error('El SKU ya existe en la caché local.');
     }
     current.products.push(product);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return product;
   }
 
@@ -840,23 +870,24 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const name = String(input.name || product.name).trim();
     const price = Number(input.price_cents);
     const standardCost = Number(input.standard_cost_cents || 0);
-    const threshold = Number(input.low_stock_threshold);
+    const threshold = Number(input.low_stock_threshold_milesimas);
     if (!sku || !name || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(threshold) || threshold < 0) {
       throw new Error('Los datos del producto no son válidos.');
     }
     const updated: Product = {
       ...product,
       sku,
+      codigo_barras: input.codigo_barras?.trim() || null,
       name,
       category: input.category || null,
       price_cents: price,
       standard_cost_cents: standardCost,
-      low_stock_threshold: threshold,
+      low_stock_threshold_milesimas: threshold,
       revision: product.revision + 1,
       updated_at: new Date().toISOString()
     };
     current.products = current.products.map((item) => item.id === id ? updated : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return updated;
   }
 
@@ -866,7 +897,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     checkRevision(product, operation.body.expected_revision);
     const updated = { ...product, active: false, revision: product.revision + 1, updated_at: new Date().toISOString() };
     current.products = current.products.map((item) => item.id === id ? updated : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return undefined;
   }
 
@@ -874,35 +905,35 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const id = operation.path.split('/')[3];
     const product = requireProduct(current, id);
     checkRevision(product, operation.body.expected_revision);
-    const delta = Number(operation.body.delta);
-    const nextStock = product.stock_on_hand + delta;
-    if (!Number.isSafeInteger(delta) || !delta || !Number.isSafeInteger(nextStock) || nextStock < 0 || nextStock < product.stock_reserved) {
+    const delta_milesimas = Number(operation.body.delta_milesimas);
+    const nextStock = product.stock_on_hand_milesimas + delta_milesimas;
+    if (!Number.isSafeInteger(delta_milesimas) || !delta_milesimas || !Number.isSafeInteger(nextStock) || nextStock < 0 || nextStock < product.stock_reserved_milesimas) {
       throw new Error('El stock offline no puede ser negativo o la cantidad no es válida.');
     }
     if (typeof operation.body.reason !== 'string' || !operation.body.reason.trim()) {
       throw new Error('El movimiento de stock necesita una razón.');
     }
-    const updated = { ...product, stock_on_hand: nextStock, revision: product.revision + 1, updated_at: new Date().toISOString() };
+    const updated = { ...product, stock_on_hand_milesimas: nextStock, revision: product.revision + 1, updated_at: new Date().toISOString() };
     current.products = current.products.map((item) => item.id === id ? updated : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return updated;
   }
 
   if (operation.method === 'POST' && /^\/api\/products\/[^/]+\/reservations$/.test(operation.path)) {
     const productId = operation.path.split('/')[3];
     const product = requireProduct(current, productId);
-    const quantity = Number(operation.body.quantity);
-    if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('La cantidad de la reserva no es válida.');
+    const quantity_milesimas = Number(operation.body.quantity_milesimas);
+    if (!Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0) throw new Error('La cantidad de la reserva no es válida.');
     checkRevision(product, operation.body.expected_revision);
-    if (!Number.isSafeInteger(product.stock_on_hand - product.stock_reserved) ||
-      product.stock_on_hand - product.stock_reserved < quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    if (!Number.isSafeInteger(product.stock_on_hand_milesimas - product.stock_reserved_milesimas) ||
+      product.stock_on_hand_milesimas - product.stock_reserved_milesimas < quantity_milesimas) throw new Error(`Existentes insuficientes para ${product.name}.`);
     const now = new Date().toISOString();
     const reservation: StockReservation = {
       id: operation.id,
       product_id: product.id,
-      branch_id: getActiveBranch(),
-      quantity,
-      consumed_quantity: 0,
+      branch_id: branch,
+      quantity_milesimas,
+      consumed_quantity_milesimas: 0,
       status: 'active',
       sale_id: null,
       created_at: now,
@@ -910,35 +941,35 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     };
     current.products = current.products.map((item) => item.id === product.id ? {
       ...item,
-      stock_reserved: item.stock_reserved + quantity,
+      stock_reserved_milesimas: item.stock_reserved_milesimas + quantity_milesimas,
       revision: item.revision + 1,
       updated_at: now
     } : item);
     current.reservations = [reservation, ...(current.reservations || [])];
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return reservation;
   }
 
   if (operation.method === 'DELETE' && /^\/api\/reservations\/[^/]+$/.test(operation.path)) {
     const id = operation.path.split('/')[3];
     const reservation = (current.reservations || []).find((item) => item.id === id);
-    if (!reservation || reservation.status !== 'active' || reservation.sale_id || (reservation.consumed_quantity || 0) !== 0) {
+    if (!reservation || reservation.status !== 'active' || reservation.sale_id || (reservation.consumed_quantity_milesimas || 0) !== 0) {
       throw new Error('La reserva ya no está disponible para liberar offline.');
     }
     const product = requireProduct(current, reservation.product_id);
-    const quantity = reservation.quantity - (reservation.consumed_quantity || 0);
-    if (product.stock_reserved < quantity) throw new Error('La reserva local no es consistente.');
+    const quantity_milesimas = reservation.quantity_milesimas - (reservation.consumed_quantity_milesimas || 0);
+    if (product.stock_reserved_milesimas < quantity_milesimas) throw new Error('La reserva local no es consistente.');
     const now = new Date().toISOString();
     current.products = current.products.map((item) => item.id === product.id ? {
       ...item,
-      stock_reserved: item.stock_reserved - quantity,
+      stock_reserved_milesimas: item.stock_reserved_milesimas - quantity_milesimas,
       revision: item.revision + 1,
       updated_at: now
     } : item);
     current.reservations = (current.reservations || []).map((item) => item.id === id ? {
       ...item, status: 'released', updated_at: now
     } : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return undefined;
   }
 
@@ -946,31 +977,31 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const input = operation.body as unknown as {
       product_id: string;
       to_branch_id: string;
-      quantity: number;
+      quantity_milesimas: number;
       expected_revision: number;
     };
     const product = requireProduct(current, input.product_id);
-    const quantity = Number(input.quantity);
+    const quantity_milesimas = Number(input.quantity_milesimas);
     checkRevision(product, input.expected_revision);
-    if (!Number.isSafeInteger(quantity) || quantity <= 0 || !input.to_branch_id || input.to_branch_id === getActiveBranch()) {
+    if (!Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0 || !input.to_branch_id || input.to_branch_id === branch) {
       throw new Error('La transferencia no es válida.');
     }
     checkRevision(product, input.expected_revision);
-    const available = product.stock_on_hand - product.stock_reserved;
-    if (!Number.isSafeInteger(available) || available < quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    const available = product.stock_on_hand_milesimas - product.stock_reserved_milesimas;
+    if (!Number.isSafeInteger(available) || available < quantity_milesimas) throw new Error(`Existentes insuficientes para ${product.name}.`);
     const now = new Date().toISOString();
     const transfer: StockTransfer = {
       id: operation.id,
       product_id: product.id,
-      from_branch_id: getActiveBranch(),
+      from_branch_id: branch,
       to_branch_id: input.to_branch_id,
-      quantity,
+      quantity_milesimas,
       status: 'pending',
       created_at: now,
       completed_at: null
     };
     current.transfers = [transfer, ...(current.transfers || [])];
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return transfer;
   }
 
@@ -980,18 +1011,18 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     if (!transfer || transfer.status !== 'pending') throw new Error('La transferencia no está disponible offline.');
     const product = requireProduct(current, transfer.product_id);
     checkRevision(product, operation.body.expected_revision);
-    if (product.stock_on_hand - product.stock_reserved < transfer.quantity) throw new Error(`Existentes insuficientes para ${product.name}.`);
+    if (product.stock_on_hand_milesimas - product.stock_reserved_milesimas < transfer.quantity_milesimas) throw new Error(`Existentes insuficientes para ${product.name}.`);
     const now = new Date().toISOString();
     current.products = current.products.map((item) => item.id === product.id ? {
       ...item,
-      stock_on_hand: item.stock_on_hand - transfer.quantity,
+      stock_on_hand_milesimas: item.stock_on_hand_milesimas - transfer.quantity_milesimas,
       revision: item.revision + 1,
       updated_at: now
     } : item);
     current.transfers = (current.transfers || []).map((item) => item.id === id ? {
       ...item, status: 'completed', completed_at: now
     } : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return undefined;
   }
 
@@ -1010,22 +1041,27 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const quantities = new Map<string, number>();
     for (const line of input.lines) {
       if (!line || typeof line.product_id !== 'string' || !line.product_id.trim() ||
-        !Number.isSafeInteger(line.quantity) || line.quantity <= 0 ||
+        !Number.isSafeInteger(line.quantity_milesimas) || line.quantity_milesimas <= 0 ||
         !Number.isSafeInteger(line.unit_price_cents) || line.unit_price_cents < 0) {
         throw new Error('Cantidad y precio de cada línea no son válidos.');
       }
-      const requestedLineTotal = line.quantity * line.unit_price_cents;
-      const quantity = (quantities.get(line.product_id) || 0) + line.quantity;
-      if (!Number.isSafeInteger(requestedLineTotal) || !Number.isSafeInteger(quantity)) {
+      let requestedLineTotal: number;
+      try {
+        requestedLineTotal = calculateSubtotalCents(line.unit_price_cents, line.quantity_milesimas);
+      } catch {
         throw new Error('La venta excede el rango numérico permitido.');
       }
-      quantities.set(line.product_id, quantity);
+      const quantity_milesimas = (quantities.get(line.product_id) || 0) + line.quantity_milesimas;
+      if (!Number.isSafeInteger(requestedLineTotal) || !Number.isSafeInteger(quantity_milesimas)) {
+        throw new Error('La venta excede el rango numérico permitido.');
+      }
+      quantities.set(line.product_id, quantity_milesimas);
     }
-    for (const [id, quantity] of quantities) {
+    for (const [id, quantity_milesimas] of quantities) {
       const product = requireProduct(current, id);
-      if (!Number.isSafeInteger(product.stock_on_hand) || product.stock_on_hand < quantity ||
-        !Number.isSafeInteger(product.stock_reserved) || product.stock_reserved < 0 ||
-        product.stock_reserved > product.stock_on_hand) {
+      if (!Number.isSafeInteger(product.stock_on_hand_milesimas) || product.stock_on_hand_milesimas < quantity_milesimas ||
+        !Number.isSafeInteger(product.stock_reserved_milesimas) || product.stock_reserved_milesimas < 0 ||
+        product.stock_reserved_milesimas > product.stock_on_hand_milesimas) {
         throw new Error(`Existentes insuficientes para ${product.name}.`);
       }
     }
@@ -1034,7 +1070,12 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     const lines = input.lines.map((line, index) => {
       const product = requireProduct(current, line.product_id);
       const unitPrice = product.price_cents;
-      const lineTotal = line.quantity * unitPrice;
+      let lineTotal: number;
+      try {
+        lineTotal = calculateSubtotalCents(unitPrice, line.quantity_milesimas);
+      } catch {
+        throw new Error('La venta excede el rango numérico permitido.');
+      }
       if (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || !Number.isSafeInteger(lineTotal)) {
         throw new Error('La venta excede el rango numérico permitido.');
       }
@@ -1044,6 +1085,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
         unit_price_cents: unitPrice,
         product_name: product.name,
         product_sku: product.sku,
+        product_codigo_barras: product.codigo_barras ?? null,
         line_total_cents: lineTotal
       };
     });
@@ -1069,7 +1111,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     if (!Number.isSafeInteger(totalCents) || totalCents < 0) throw new Error('La venta excede el rango numérico permitido.');
     const sale: Sale = {
       id: operation.id,
-      branch_id: getActiveBranch(),
+      branch_id: branch,
       lines,
       total_cents: totalCents,
       revision: 1,
@@ -1090,49 +1132,49 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       cancellation_reason: null
     };
     const consumption: OfflineConsumption[] = [];
-    for (const [productId, quantity] of quantities) {
+    for (const [productId, quantity_milesimas] of quantities) {
       const product = requireProduct(current, productId);
-      let needed = quantity;
+      let needed = quantity_milesimas;
       let reservedConsumed = 0;
       const reservations = (current.reservations || [])
         .filter((item) => item.product_id === productId && item.status === 'active' &&
-          (item.consumed_quantity || 0) < item.quantity)
+          (item.consumed_quantity_milesimas || 0) < item.quantity_milesimas)
         .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id));
       for (const reservation of reservations) {
         if (needed === 0) break;
         const detailedTotal = detailedConsumptionTotal(current.reservationConsumptions, reservation.id);
-        const legacyRemaining = (reservation.consumed_quantity || 0) - detailedTotal;
+        const legacyRemaining = (reservation.consumed_quantity_milesimas || 0) - detailedTotal;
         if (!Number.isSafeInteger(legacyRemaining) || legacyRemaining < 0) {
           throw new Error('La reserva local no es consistente.');
         }
         const legacySaleId = legacyRemaining > 0 ? reservation.sale_id : null;
-        const remaining = reservation.quantity - (reservation.consumed_quantity || 0);
+        const remaining = reservation.quantity_milesimas - (reservation.consumed_quantity_milesimas || 0);
         const take = Math.min(remaining, needed);
         if (take <= 0) continue;
-        const consumed = (reservation.consumed_quantity || 0) + take;
-        const fullyConsumed = consumed === reservation.quantity;
+        const consumed = (reservation.consumed_quantity_milesimas || 0) + take;
+        const fullyConsumed = consumed === reservation.quantity_milesimas;
         current.reservations = (current.reservations || []).map((item) => item.id === reservation.id ? {
           ...item,
-          consumed_quantity: consumed,
+          consumed_quantity_milesimas: consumed,
           status: fullyConsumed ? 'consumed' : 'active',
           // Conserva la referencia legacy mientras su cantidad no tenga detalle.
           sale_id: legacySaleId || (fullyConsumed ? sale.id : null),
           updated_at: sale.created_at
         } : item);
-        consumption.push({ reservation_id: reservation.id, sale_id: sale.id, quantity: take });
+        consumption.push({ reservation_id: reservation.id, sale_id: sale.id, quantity_milesimas: take });
         reservedConsumed += take;
         needed -= take;
       }
-      const reserved = product.stock_reserved - reservedConsumed;
-      const onHand = product.stock_on_hand - quantity;
+      const reserved = product.stock_reserved_milesimas - reservedConsumed;
+      const onHand = product.stock_on_hand_milesimas - quantity_milesimas;
       if (!Number.isSafeInteger(reserved) || reserved < 0 || !Number.isSafeInteger(onHand) || onHand < 0 ||
-        product.stock_on_hand - reserved < quantity) {
+        product.stock_on_hand_milesimas - reserved < quantity_milesimas) {
         throw new Error(`Existentes insuficientes para ${product.name}.`);
       }
       current.products = current.products.map((item) => item.id === productId ? {
         ...item,
-        stock_on_hand: onHand,
-        stock_reserved: reserved,
+        stock_on_hand_milesimas: onHand,
+        stock_reserved_milesimas: reserved,
         revision: item.revision + 1,
         updated_at: sale.created_at
       } : item);
@@ -1143,7 +1185,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       ...(current.saleDetails || []).filter((detail) => detail.sale.id !== sale.id)
     ];
     current.sales = [sale, ...current.sales.filter((item) => item.id !== sale.id)];
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return sale;
   }
 
@@ -1159,12 +1201,11 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     if (!reason) throw new Error('El motivo de cancelación es obligatorio.');
     const quantities = new Map<string, number>();
     for (const line of detail.sale.lines) {
-      quantities.set(line.product_id, (quantities.get(line.product_id) || 0) + line.quantity);
+      quantities.set(line.product_id, (quantities.get(line.product_id) || 0) + line.quantity_milesimas);
     }
     const now = new Date().toISOString();
-    const branch = getActiveBranch();
     const restoredReservationIds = new Set<string>();
-    for (const [productId, quantity] of quantities) {
+    for (const [productId, quantity_milesimas] of quantities) {
       const product = requireProduct(current, productId);
       const reservations = current.reservations || [];
       const related = current.reservationConsumptions.filter((item) => item.sale_id === id &&
@@ -1172,19 +1213,19 @@ export function enqueueMutation(operation: PendingOperation): unknown {
           reservation.product_id === productId && (reservation.branch_id || 'main') === branch));
       const restorations = new Map<string, number>();
       for (const consumption of related) {
-        if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+        if (!Number.isSafeInteger(consumption.quantity_milesimas) || consumption.quantity_milesimas <= 0) {
           throw new Error('La reserva local no es consistente.');
         }
         restorations.set(consumption.reservation_id,
-          (restorations.get(consumption.reservation_id) || 0) + consumption.quantity);
+          (restorations.get(consumption.reservation_id) || 0) + consumption.quantity_milesimas);
       }
       // El detalle por venta es autoritativo. Si sale_id identifica una venta
       // legacy y el total agregado excede las filas detalladas, solo el residuo
       // pertenece al fallback; no se vuelve a sumar el total completo.
       for (const reservation of reservations) {
         if (reservation.sale_id !== id || reservation.product_id !== productId ||
-          (reservation.branch_id || 'main') !== branch || (reservation.consumed_quantity || 0) <= 0) continue;
-        const legacyQuantity = (reservation.consumed_quantity || 0) -
+          (reservation.branch_id || 'main') !== branch || (reservation.consumed_quantity_milesimas || 0) <= 0) continue;
+        const legacyQuantity = (reservation.consumed_quantity_milesimas || 0) -
           detailedConsumptionTotal(current.reservationConsumptions, reservation.id);
         if (!Number.isSafeInteger(legacyQuantity) || legacyQuantity < 0) {
           throw new Error('La reserva local no es consistente.');
@@ -1200,9 +1241,9 @@ export function enqueueMutation(operation: PendingOperation): unknown {
         }
         if (reservation.status === 'released') throw new Error('La reserva liberada ya no puede revertirse.');
         const relatedQuantity = related.filter((item) => item.reservation_id === reservationId)
-          .reduce((total, item) => total + item.quantity, 0);
+          .reduce((total, item) => total + item.quantity_milesimas, 0);
         const detailedTotal = detailedConsumptionTotal(current.reservationConsumptions, reservationId);
-        const consumed = (reservation.consumed_quantity || 0) - consumptionQuantity;
+        const consumed = (reservation.consumed_quantity_milesimas || 0) - consumptionQuantity;
         const remainingDetailed = detailedTotal - relatedQuantity;
         const remainingLegacy = consumed - remainingDetailed;
         if (!Number.isSafeInteger(consumptionQuantity) || consumptionQuantity <= 0 ||
@@ -1212,7 +1253,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
           throw new Error('La reserva local no es consistente.');
         }
         return {
-          reservation, quantity: consumptionQuantity, consumed,
+          reservation, quantity_milesimas: consumptionQuantity, consumed,
           nextSaleId: remainingLegacy > 0 && reservation.sale_id && reservation.sale_id !== id
             ? reservation.sale_id : null
         };
@@ -1221,23 +1262,23 @@ export function enqueueMutation(operation: PendingOperation): unknown {
       for (const plan of plans) {
         current.reservations = (current.reservations || []).map((item) => item.id === plan.reservation.id ? {
           ...item,
-          consumed_quantity: plan.consumed,
-          status: plan.consumed === item.quantity ? 'consumed' : 'active',
+          consumed_quantity_milesimas: plan.consumed,
+          status: plan.consumed === item.quantity_milesimas ? 'consumed' : 'active',
           // Conserva únicamente una referencia legacy de otra venta que aún
           // tenga cantidad sin detalle; no la uses como venta única actual.
           sale_id: plan.nextSaleId,
           updated_at: now
         } : item);
-        restoredReserved += plan.quantity;
+        restoredReserved += plan.quantity_milesimas;
         restoredReservationIds.add(plan.reservation.id);
       }
-      const onHand = product.stock_on_hand + quantity;
-      const reserved = product.stock_reserved + restoredReserved;
+      const onHand = product.stock_on_hand_milesimas + quantity_milesimas;
+      const reserved = product.stock_reserved_milesimas + restoredReserved;
       if (!Number.isSafeInteger(onHand) || !Number.isSafeInteger(reserved) || reserved < 0 || reserved > onHand) {
         throw new Error('La cancelación offline no es consistente.');
       }
       current.products = current.products.map((item) => item.id === productId ? {
-        ...item, stock_on_hand: onHand, stock_reserved: reserved,
+        ...item, stock_on_hand_milesimas: onHand, stock_reserved_milesimas: reserved,
         revision: item.revision + 1, updated_at: now
       } : item);
     }
@@ -1253,7 +1294,7 @@ export function enqueueMutation(operation: PendingOperation): unknown {
     };
     current.saleDetails = (current.saleDetails || []).map((item) => item.sale.id === id ? { ...item, metadata } : item);
     current.sales = current.sales.map((item) => item.id === id ? detail.sale : item);
-    saveMutationCache(current);
+    saveMutationCache(current, branch);
     return { sale: detail.sale, metadata };
   }
 

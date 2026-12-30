@@ -162,20 +162,20 @@ public struct PantallaPerfil: View {
             VStack(alignment: .leading, spacing: VXPMEspaciado.md) {
                 TarjetaSeccion(
                     titulo: "Perfil del negocio",
-                    subtitulo: estado.esPrincipal ? "Información del titular y punto de venta" : "Solo lectura en dispositivo secundario"
+                    subtitulo: estado.puedeAdministrar ? "Información del titular y punto de venta" : "Solo lectura; requiere Principal con Administración para editar"
                 ) {
                     CampoTextoEstilizado("Nombre del negocio", placeholder: "Ej. Cafetería El Parque", texto: $nombreNegocio)
-                        .disabled(!estado.esPrincipal)
+                        .disabled(!estado.puedeAdministrar)
                     CampoTextoEstilizado("Nombre del titular", placeholder: "Ej. Ana", texto: $nombre)
-                        .disabled(!estado.esPrincipal)
+                        .disabled(!estado.puedeAdministrar)
                     CampoTextoEstilizado("Apellidos", placeholder: "Ej. García López", texto: $apellidos)
-                        .disabled(!estado.esPrincipal)
+                        .disabled(!estado.puedeAdministrar)
                     CampoTextoEstilizado("Carné de identidad (opcional)", placeholder: Textos.t("cliente_ci_ejemplo"), texto: $ci)
-                        .disabled(!estado.esPrincipal)
+                        .disabled(!estado.puedeAdministrar)
                     CampoTextoEstilizado("Teléfono (opcional)", placeholder: Textos.t("cliente_telefono_ejemplo"), texto: $telefono)
-                        .disabled(!estado.esPrincipal)
+                        .disabled(!estado.puedeAdministrar)
 
-                    if estado.esPrincipal {
+                    if estado.puedeAdministrar {
                         BotonPrimario(Textos.t("accion_guardar"), icono: .confirmar, cargando: estado.mutando) {
                             let nuevo = PerfilUi(
                                 nombre: nombre.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -254,7 +254,7 @@ public struct PantallaPagoElectronico: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
 
-                if estado.esPrincipal {
+                if estado.puedeAdministrar {
                     TarjetaSeccion(titulo: "Tarjetas de cobro (\(estado.tarjetas.count))") {
                         CampoTextoEstilizado("Número de tarjeta (16 dígitos)", placeholder: "9205069912345678", texto: $numTarjeta)
                         CampoTextoEstilizado("Etiqueta", placeholder: "BPA / Bandec / Metropolitano", texto: $etqTarjeta)
@@ -290,6 +290,30 @@ public struct PantallaPagoElectronico: View {
                                 Spacer()
                                 Text(t.numero).font(.subheadline.monospaced())
                             }
+                        }
+                    }
+                }
+
+                if !estado.puedeAdministrar {
+                    TarjetaSeccion(titulo: "Cuentas de cobro en lectura") {
+                        ForEach(estado.tarjetas) { t in
+                            HStack {
+                                Text(t.etiqueta).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text(t.numeroEnmascarado).font(.subheadline.monospaced())
+                            }
+                        }
+                        ForEach(estado.telefonos) { tel in
+                            HStack {
+                                Text(tel.etiqueta).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text(tel.numero).font(.subheadline.monospaced())
+                            }
+                        }
+                        if estado.tarjetas.isEmpty && estado.telefonos.isEmpty {
+                            Text("No hay cuentas de cobro configuradas.")
+                                .font(.caption)
+                                .foregroundStyle(paleta.textoSecundario)
                         }
                     }
                 }

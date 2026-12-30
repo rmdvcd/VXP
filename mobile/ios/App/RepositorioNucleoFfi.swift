@@ -40,6 +40,15 @@ final class RepositorioNucleoFfi: PuenteNucleo, @unchecked Sendable {
         try await ejecutar { try await self.core.infoNucleo().aUi() }
     }
 
+    func aplicarSubtoken(subtoken: String, clavePublicaPrincipalHex: String) async throws -> InfoUi {
+        try await ejecutar {
+            try await self.core.aplicarSubtoken(entrada: AplicarSubTokenEntrada(
+                subtoken: subtoken,
+                clavePublicaPrincipalHex: clavePublicaPrincipalHex
+            )).aUi()
+        }
+    }
+
     func cambiarRolYModo(nuevoModo: ModoUsoUi, nuevoRol: RolUi, localAsignadoId: String?) async throws -> InfoUi {
         try await ejecutar {
             try await self.core.cambiarRolYModo(
@@ -182,11 +191,34 @@ final class RepositorioNucleoFfi: PuenteNucleo, @unchecked Sendable {
         precioVentaCentavos: Int64,
         cantidadMilesimas: Int64
     ) async throws -> ResultadoProductoUi {
+        try await crearProductoConSku(
+            localId: localId,
+            categoria: categoria,
+            nombre: nombre,
+            sku: nil,
+            codigoBarras: codigoBarras,
+            precioCostoCentavos: precioCostoCentavos,
+            precioVentaCentavos: precioVentaCentavos,
+            cantidadMilesimas: cantidadMilesimas
+        )
+    }
+
+    func crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
+        codigoBarras: String?,
+        precioCostoCentavos: Int64,
+        precioVentaCentavos: Int64,
+        cantidadMilesimas: Int64
+    ) async throws -> ResultadoProductoUi {
         try await ejecutar {
             try await self.core.crearProducto(entrada: CrearProductoEntrada(
                 localId: localId,
                 categoria: categoria,
                 nombre: nombre,
+                sku: sku,
                 codigoBarras: codigoBarras,
                 precioCostoCentavos: precioCostoCentavos,
                 precioVentaCentavos: precioVentaCentavos,
@@ -612,7 +644,9 @@ private extension InfoNucleoDto {
             localAsignadoId: localAsignadoId,
             rolPersistido: rolPersistido,
             accesoRevocado: accesoRevocado,
-            accesoRevocadoEnMs: accesoRevocadoEnMs
+            accesoRevocadoEnMs: accesoRevocadoEnMs,
+            permisos: Set(permisos),
+            permisosError: permisosError
         )
     }
 }
@@ -702,6 +736,7 @@ private extension ProductoDto {
             localId: localId,
             categoria: categoria,
             nombre: nombre,
+            sku: sku,
             codigoBarras: codigoBarras,
             precioCostoCentavos: precioCostoCentavos,
             precioVentaCentavos: precioVentaCentavos,

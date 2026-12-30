@@ -92,21 +92,21 @@ try {
         throw "La primaria no devolvió una sesión"
     }
     $headers = @{ Authorization = "Bearer $token" }
-    $initialStock = $SecondaryCount + 3
+    $initialStock = ($SecondaryCount + 3) * 1000
     $product = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/products" `
         -Headers $headers -ContentType "application/json" `
         -Body (@{
             sku = "DESKTOP-1"
             name = "Producto desktop"
             price_cents = 1250
-            stock_on_hand = $initialStock
-            low_stock_threshold = 1
+            stock_on_hand_milesimas = $initialStock
+            low_stock_threshold_milesimas = 1000
         } | ConvertTo-Json)
 
     $saleBody = @{
         lines = @(@{
             product_id = $product.id
-            quantity = 1
+            quantity_milesimas = 1000
             unit_price_cents = 1250
         })
     } | ConvertTo-Json -Depth 5
@@ -156,16 +156,16 @@ try {
             throw "La secundaria $port creó una venta duplicada al reintentar"
         }
         $productAfterSale = Invoke-RestMethod -Uri "$secondaryUrl/api/products/$($product.id)" -Headers $headers
-        $expectedStock = $initialStock - ($index + 1)
-        if ($productAfterSale.stock_on_hand -ne $expectedStock) {
-            throw "La secundaria $port aplicó existencias incorrectas: $($productAfterSale.stock_on_hand), esperado $expectedStock"
+        $expectedStock = $initialStock - (($index + 1) * 1000)
+        if ($productAfterSale.stock_on_hand_milesimas -ne $expectedStock) {
+            throw "La secundaria $port aplicó existencias incorrectas: $($productAfterSale.stock_on_hand_milesimas), esperado $expectedStock"
         }
     }
 
     $lastSecondary = $secondaries[$secondaries.Count - 1]
     $finalProduct = Invoke-RestMethod -Uri "$($lastSecondary.Url)/api/products/$($product.id)" -Headers $headers
-    if ($finalProduct.stock_on_hand -ne 3) {
-        throw "El reintento de las ventas dejó existencias incorrectas: $($finalProduct.stock_on_hand)"
+    if ($finalProduct.stock_on_hand_milesimas -ne 3000) {
+        throw "El reintento de las ventas dejó existencias incorrectas: $($finalProduct.stock_on_hand_milesimas)"
     }
 
     $secondaryEvidence = @()
@@ -179,7 +179,7 @@ try {
             sharedAuthentication = $true
             pwaAssets = $true
             idempotentSale = $true
-            stockAfterRetry = $initialStock - ($index + 1)
+            stockAfterRetryMilesimas = $initialStock - (($index + 1) * 1000)
         }
     }
 
@@ -198,7 +198,7 @@ try {
         secondaryCount = $SecondaryCount
         secondary = $secondaryEvidence[0]
         secondaries = $secondaryEvidence
-        finalStockAfterRetries = $finalProduct.stock_on_hand
+        finalStockAfterRetriesMilesimas = $finalProduct.stock_on_hand_milesimas
     }
     $evidence | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $artifacts "desktop-smoke.json")
     $secondaryIds = ($secondaries | ForEach-Object { $_.Process.Id }) -join ", "

@@ -105,7 +105,9 @@ impl DetalleVenta {
         {
             return Err(VXPMError::ImporteNegativo);
         }
-        let cant_pos = cantidad.exigir_entera()?.exigir_positiva()?;
+        // Conservamos la fracción de escala 3; el subtotal monetario se
+        // redondea half-up una sola vez al calcular el importe.
+        let cant_pos = cantidad.exigir_positiva()?;
         let subtotal = precio_unitario.multiplicar_cantidad(cant_pos)?;
         Ok(Self {
             producto_id,

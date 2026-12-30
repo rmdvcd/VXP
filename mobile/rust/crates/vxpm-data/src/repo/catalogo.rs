@@ -27,8 +27,8 @@ impl<'a> ProductoRepo<'a> {
             .execute(
                 "INSERT INTO producto \
                  (id, local_id, categoria, nombre, codigo_barras, precio_costo, precio_venta, \
-                  cantidad, activo, creado_en) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                  cantidad, activo, creado_en, sku) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     producto.id().as_str(),
                     producto.local_id().as_str(),
@@ -40,6 +40,7 @@ impl<'a> ProductoRepo<'a> {
                     producto.cantidad().milesimas(),
                     bool_a_sql(producto.esta_activo()),
                     producto.creado_en().epoch_ms(),
+                    producto.sku(),
                 ],
             )
             .map_err(|e| mapear_error(&e, "producto"))?;
@@ -52,7 +53,7 @@ impl<'a> ProductoRepo<'a> {
             .conn
             .query_row(
                 "SELECT id, local_id, categoria, nombre, codigo_barras, precio_costo, \
-                 precio_venta, cantidad, activo, creado_en \
+                 precio_venta, cantidad, activo, creado_en, sku \
                  FROM producto WHERE local_id = ?1 AND id = ?2",
                 params![local_id.as_str(), id.as_str()],
                 extraer_fila_producto,
@@ -72,7 +73,7 @@ impl<'a> ProductoRepo<'a> {
             .conn
             .query_row(
                 "SELECT id, local_id, categoria, nombre, codigo_barras, precio_costo, \
-                 precio_venta, cantidad, activo, creado_en \
+                 precio_venta, cantidad, activo, creado_en, sku \
                  FROM producto WHERE local_id = ?1 AND codigo_barras = ?2",
                 params![local_id.as_str(), codigo.trim()],
                 extraer_fila_producto,
@@ -86,12 +87,12 @@ impl<'a> ProductoRepo<'a> {
     pub fn listar(&self, local_id: &LocalId, solo_activos: bool) -> AppResult<Vec<Producto>> {
         let sql = if solo_activos {
             "SELECT id, local_id, categoria, nombre, codigo_barras, precio_costo, precio_venta, \
-             cantidad, activo, creado_en \
+             cantidad, activo, creado_en, sku \
              FROM producto WHERE local_id = ?1 AND activo = 1 \
              ORDER BY categoria ASC, nombre ASC, id ASC"
         } else {
             "SELECT id, local_id, categoria, nombre, codigo_barras, precio_costo, precio_venta, \
-             cantidad, activo, creado_en \
+             cantidad, activo, creado_en, sku \
              FROM producto WHERE local_id = ?1 \
              ORDER BY categoria ASC, nombre ASC, id ASC"
         };
@@ -118,7 +119,7 @@ impl<'a> ProductoRepo<'a> {
             .execute(
                 "UPDATE producto \
                  SET categoria = ?3, nombre = ?4, codigo_barras = ?5, precio_costo = ?6, \
-                     precio_venta = ?7, cantidad = ?8, activo = ?9 \
+                     precio_venta = ?7, cantidad = ?8, activo = ?9, sku = ?10 \
                  WHERE local_id = ?1 AND id = ?2",
                 params![
                     producto.local_id().as_str(),
@@ -130,6 +131,7 @@ impl<'a> ProductoRepo<'a> {
                     producto.precio_venta().centavos(),
                     producto.cantidad().milesimas(),
                     bool_a_sql(producto.esta_activo()),
+                    producto.sku(),
                 ],
             )
             .map_err(|e| mapear_error(&e, "producto"))?;
@@ -216,6 +218,7 @@ type FilaProducto = (
     i64,
     i64,
     i64,
+    Option<String>,
 );
 
 fn extraer_fila_producto(fila: &Row<'_>) -> rusqlite::Result<FilaProducto> {
@@ -230,17 +233,19 @@ fn extraer_fila_producto(fila: &Row<'_>) -> rusqlite::Result<FilaProducto> {
         fila.get(7)?,
         fila.get(8)?,
         fila.get(9)?,
+        fila.get(10)?,
     ))
 }
 
 fn construir_producto(fila: FilaProducto) -> AppResult<Producto> {
-    let (id, local_id, categoria, nom, barcode, costo, venta, cantidad_mil, activo, creado_ms) =
+    let (id, local_id, categoria, nom, barcode, costo, venta, cantidad_mil, activo, creado_ms, sku) =
         fila;
-    let res = Producto::nuevo(
+    let res = Producto::nuevo_con_sku(
         EntidadId::parsear(id)?,
         LocalId::parsear(local_id)?,
         &categoria,
         &nom,
+        sku.as_deref(),
         barcode.as_deref(),
         Cup::desde_centavos(costo),
         Cup::desde_centavos(venta),

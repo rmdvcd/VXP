@@ -172,6 +172,13 @@ pub enum VXPMError {
         rol: String,
     },
 
+    /// Código de módulo operativo desconocido en una asignación o `SubToken`.
+    #[error("El módulo de permiso “{permiso}” no existe en la versión actual de VXP.")]
+    PermisoOperativoInvalido {
+        /// Código recibido, sin secretos ni datos del usuario.
+        permiso: String,
+    },
+
     /// Intento de cambiar el rol persistido sin re-vinculación explícita (`ARQ-12`).
     #[error(
         "Para cambiar el rol persistido del dispositivo debes completar una re-vinculación explícita."
@@ -468,6 +475,7 @@ impl VXPMError {
             Self::LocalInconsistente => "MVX-LOC-002",
             Self::UltimoLocalActivo => "MVX-LOC-003",
             Self::PermisoDenegado { .. } => "MVX-ROL-001",
+            Self::PermisoOperativoInvalido { .. } => "MVX-ROL-006",
             Self::RevincularRequerida => "MVX-ROL-002",
             Self::AccesoRevocado => "MVX-ROL-003",
             Self::ModoMultiusuarioRequerido => "MVX-ROL-004",
@@ -537,6 +545,7 @@ impl VXPMError {
             | Self::CarnetIdentidadInvalido
             | Self::DatoCobroInvalido { .. }
             | Self::RangoFechasInvalido
+            | Self::PermisoOperativoInvalido { .. }
             | Self::LicenciaFormatoInvalido
             | Self::LicenciaSolicitudCaducada
             | Self::RespaldoFormatoInvalido
@@ -693,6 +702,9 @@ mod tests {
             VXPMError::UltimoLocalActivo,
             VXPMError::PermisoDenegado {
                 rol: "Secundaria".into(),
+            },
+            VXPMError::PermisoOperativoInvalido {
+                permiso: "desconocido".into(),
             },
             VXPMError::RevincularRequerida,
             VXPMError::AccesoRevocado,

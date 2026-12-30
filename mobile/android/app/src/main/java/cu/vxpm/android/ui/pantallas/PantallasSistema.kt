@@ -100,7 +100,7 @@ fun PantallaLicencia(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier =
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (lic is LicenciaUi.None && estado.esPrincipal) {
+                if (lic is LicenciaUi.None && estado.puedeAdministrar) {
                     Button(
                         onClick = { vm.iniciarTrial() },
                         modifier = Modifier.defaultMinSize(minWidth = VXPMTactil.minimo, minHeight = VXPMTactil.minimo),
@@ -111,7 +111,7 @@ fun PantallaLicencia(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier =
             }
         }
 
-        if (estado.esPrincipal) {
+        if (estado.puedeAdministrar) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -347,7 +347,7 @@ fun PantallaAjustes(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = 
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (estado.esPrincipal && !estado.esMultiusuario) {
+                if (estado.puedeAdministrar && !estado.esMultiusuario) {
                     Button(
                         onClick = { vm.migrarAMultiusuario() },
                         modifier = Modifier

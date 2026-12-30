@@ -78,6 +78,20 @@ pub struct InfoNucleoDto {
     pub acceso_revocado: bool,
     /// Marca de tiempo UTC (ms) en que se aplicó la revocación local, si corresponde (`USR-07`).
     pub acceso_revocado_en_ms: Option<i64>,
+    /// Módulos efectivos canónicos: `administration`, `management`, `sales`, `monitoring`.
+    pub permisos: Vec<String>,
+    /// Error de configuración; los permisos operativos quedan vacíos si es diferente de `None`.
+    pub permisos_error: Option<String>,
+}
+
+/// `SubToken` firmado y clave pública del principal para aplicarlo después de
+/// verificar dispositivo, local, vigencia, revocaciones y firma en Rust.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AplicarSubTokenEntrada {
+    /// Token en formato `GLT1.<payload>.<firma>`.
+    pub subtoken: String,
+    /// Clave pública Ed25519 del principal, codificada en 64 caracteres hexadecimales.
+    pub clave_publica_principal_hex: String,
 }
 
 /// Entrada explícita para re-vincular el dispositivo y cambiar su rol persistido (`ARQ-12`, `USR-01..04`).
@@ -228,7 +242,10 @@ pub struct ProductoDto {
     pub categoria: String,
     /// Nombre del producto.
     pub nombre: String,
-    /// Código de barras opcional.
+    /// SKU independiente; `None` si el registro legacy no lo tiene.
+    #[serde(default)]
+    pub sku: Option<String>,
+    /// Código de barras opcional, sin derivarse del SKU.
     pub codigo_barras: Option<String>,
     /// Precio de costo en centavos CUP.
     pub precio_costo_centavos: i64,
@@ -251,6 +268,9 @@ pub struct CrearProductoEntrada {
     pub categoria: String,
     /// Nombre del producto.
     pub nombre: String,
+    /// SKU independiente; no se copia del código de barras.
+    #[serde(default)]
+    pub sku: Option<String>,
     /// Código de barras opcional.
     pub codigo_barras: Option<String>,
     /// Precio de costo en centavos CUP.

@@ -66,15 +66,16 @@ fn archivo_sqlcipher_cifrado_pragmas_y_clave_incorrecta() {
         .unwrap();
         bd.locales().crear(&local).unwrap();
 
-        let prod = Producto::nuevo(
+        let prod = Producto::nuevo_con_sku(
             prod_id.clone(),
             local_id.clone(),
             "Café",
             "Café Cubita Especial Secreto",
+            Some("CAFE-001"),
             Some("7501234567890"),
             Cup::of_pesos(150).unwrap(),
             Cup::of_pesos(250).unwrap(),
-            Cantidad::de_entero(20).unwrap(),
+            Cantidad::desde_milesimas(20_250),
             true,
             ahora,
         )
@@ -111,6 +112,9 @@ fn archivo_sqlcipher_cifrado_pragmas_y_clave_incorrecta() {
         .unwrap()
         .unwrap();
     assert_eq!(recuperado.nombre(), "Café Cubita Especial Secreto");
+    assert_eq!(recuperado.sku(), Some("CAFE-001"));
+    assert_eq!(recuperado.codigo_barras(), Some("7501234567890"));
+    assert_eq!(recuperado.cantidad().milesimas(), 20_250);
     assert_eq!(recuperado.precio_venta(), Cup::of_pesos(250).unwrap());
 }
 

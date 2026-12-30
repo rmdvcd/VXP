@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { BACKUP_FORMAT_VERSION, normalizeBackup } from './backup-contract.mjs';
 
 // Development-only in-memory API for UI/E2E preview. Production uses vxp-server.
 const port = Number(process.env.PORT || 8787);
@@ -22,15 +23,15 @@ let branches = [
   { id: 'branch-2', name: 'Sucursal secundaria', active: true, created_at: now() }
 ];
 let products = [
-  product('prod-cafe', 'CAFE-001', 'Café molido', 'Bebidas', 1250, 12, 3),
-  product('prod-te', 'TE-002', 'Té verde', 'Bebidas', 800, 4, 3),
-  product('prod-pan', 'PAN-003', 'Pan integral', 'Alimentos', 450, 18, 5),
-  product('prod-jug', 'JUG-004', 'Jugo de naranja', 'Bebidas', 1600, 2, 3)
+  product('prod-cafe', 'CAFE-001', 'Café molido', 'Bebidas', 1250, 12_000, 3_000),
+  product('prod-te', 'TE-002', 'Té verde', 'Bebidas', 800, 4_000, 3_000),
+  product('prod-pan', 'PAN-003', 'Pan integral', 'Alimentos', 450, 18_000, 5_000),
+  product('prod-jug', 'JUG-004', 'Jugo de naranja', 'Bebidas', 1600, 2_000, 3_000)
 ];
 let sales = [
-  sale('sale-1001', [line('prod-cafe', 2, 1250), line('prod-pan', 1, 450)]),
-  sale('sale-1002', [line('prod-te', 1, 800)]),
-  sale('sale-1003', [line('prod-pan', 3, 450)])
+  sale('sale-1001', [line('prod-cafe', 2_000, 1250), line('prod-pan', 1_000, 450)]),
+  sale('sale-1002', [line('prod-te', 1_000, 800)]),
+  sale('sale-1003', [line('prod-pan', 3_000, 450)])
 ];
 let customers = [
   { id: 'customer-demo', branch_id: DEFAULT_BRANCH, name: 'Cliente de demostración', email: 'cliente@example.test', phone: null, active: true, revision: 1, updated_at: now() }
@@ -47,19 +48,20 @@ let saleMetadata = new Map(sales.map((item) => [item.id, {
   updated_at: item.created_at, cancelled_at: null, cancellation_reason: null
 }]));
 
-function product(idValue, sku, name, category, price_cents, stock_on_hand, low_stock_threshold, branch_id = DEFAULT_BRANCH) {
+function product(idValue, sku, name, category, price_cents, stock_on_hand_milesimas, low_stock_threshold_milesimas, branch_id = DEFAULT_BRANCH) {
   return {
-    id: idValue, branch_id, sku, name, category, price_cents,
+    id: idValue, branch_id, sku, codigo_barras: null, name, category, price_cents,
     standard_cost_cents: Math.max(1, Math.round(price_cents * 0.65)),
-    stock_on_hand, stock_reserved: 0, low_stock_threshold, active: true,
+    stock_on_hand_milesimas, stock_reserved_milesimas: 0, low_stock_threshold_milesimas, active: true,
     revision: 1, updated_at: now()
   };
 }
-function line(product_id, quantity, unit_price_cents) {
+function line(product_id, quantity_milesimas, unit_price_cents) {
   const item = products.find((entry) => entry.id === product_id);
   return {
     id: id('line'), product_id, product_name: item?.name || null, product_sku: item?.sku || null,
-    quantity, unit_price_cents, line_total_cents: quantity * unit_price_cents
+    product_codigo_barras: item?.codigo_barras || null,
+    quantity_milesimas, unit_price_cents, line_total_cents: subtotalCents(unit_price_cents, quantity_milesimas)
   };
 }
 function sale(idValue, lines, branch_id = DEFAULT_BRANCH) {
@@ -179,6 +181,23 @@ function checkedSum(values) {
   }
   return total;
 }
+
+// El API de desarrollo reproduce el redondeo half-up del servidor para que las
+// pruebas E2E no oculten diferencias con fracciones de escala 3.
+function subtotalCents(unitPriceCents, quantityMilesimas) {
+  if (!Number.isSafeInteger(unitPriceCents) || !Number.isSafeInteger(quantityMilesimas)) {
+    fail(400, 'El precio o la cantidad no es válida');
+  }
+  const product = BigInt(unitPriceCents) * BigInt(quantityMilesimas);
+  const negative = product < 0n;
+  const absolute = negative ? -product : product;
+  const rounded = (absolute + 500n) / 1_000n;
+  const result = negative ? -rounded : rounded;
+  if (result > BigInt(Number.MAX_SAFE_INTEGER) || result < BigInt(Number.MIN_SAFE_INTEGER)) {
+    fail(400, 'El subtotal excede el rango numérico permitido');
+  }
+  return Number(result);
+}
 function scopedProducts(branch, includeInactive = false) {
   return products.filter((item) => item.branch_id === branch && (includeInactive || item.active !== false));
 }
@@ -213,10 +232,10 @@ function summary(branch) {
   const active = scopedProducts(branch);
   return {
     products: active.length,
-    low_stock: active.filter((item) => item.stock_on_hand - item.stock_reserved <= item.low_stock_threshold).length,
+    low_stock: active.filter((item) => item.stock_on_hand_milesimas - item.stock_reserved_milesimas <= item.low_stock_threshold_milesimas).length,
     sales_today: today.length,
     revenue_today_cents: checkedSum(today.map((item) => item.total_cents)),
-    inventory_value_cents: checkedSum(active.map((item) => item.price_cents * item.stock_on_hand))
+    inventory_value_cents: checkedSum(active.map((item) => subtotalCents(item.price_cents, item.stock_on_hand_milesimas)))
   };
 }
 function csvCell(value) {
@@ -238,26 +257,26 @@ function touch(item) {
   item.revision += 1;
   item.updated_at = now();
 }
-function changeStock(item, delta) {
-  const next = item.stock_on_hand + delta;
-  if (!Number.isSafeInteger(next) || next < 0 || next < item.stock_reserved) fail(400, 'Existentes insuficientes');
-  item.stock_on_hand = next;
+function changeStock(item, delta_milesimas) {
+  const next = item.stock_on_hand_milesimas + delta_milesimas;
+  if (!Number.isSafeInteger(next) || next < 0 || next < item.stock_reserved_milesimas) fail(400, 'Existentes insuficientes');
+  item.stock_on_hand_milesimas = next;
   touch(item);
 }
-function addMovement(item, delta, reason) {
+function addMovement(item, delta_milesimas, reason) {
   stockMovements.push({
     id: id('movement'), product_id: item.id, branch_id: item.branch_id,
-    quantity_delta: delta, reason, created_at: now()
+    quantity_delta_milesimas: delta_milesimas, reason, created_at: now()
   });
 }
 function detailedConsumptionTotal(reservationId) {
   let total = 0;
   for (const consumption of reservationConsumptions) {
     if (consumption.reservation_id !== reservationId) continue;
-    if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+    if (!Number.isSafeInteger(consumption.quantity_milesimas) || consumption.quantity_milesimas <= 0) {
       fail(409, 'Consumo de reserva inconsistente');
     }
-    total += consumption.quantity;
+    total += consumption.quantity_milesimas;
     if (!Number.isSafeInteger(total)) fail(409, 'Consumo de reserva inconsistente');
   }
   return total;
@@ -265,14 +284,14 @@ function detailedConsumptionTotal(reservationId) {
 function normalizeRestoredConsumptions(reservationItems, consumptionItems) {
   const normalized = consumptionItems.map((item) => ({ ...item }));
   for (const reservation of reservationItems) {
-    const consumed = reservation.consumed_quantity ?? 0;
+    const consumed = reservation.consumed_quantity_milesimas ?? 0;
     let detailedTotal = 0;
     for (const consumption of normalized) {
       if (consumption.reservation_id !== reservation.id) continue;
-      if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+      if (!Number.isSafeInteger(consumption.quantity_milesimas) || consumption.quantity_milesimas <= 0) {
         fail(400, 'Respaldo con consumo de reserva inconsistente');
       }
-      detailedTotal += consumption.quantity;
+      detailedTotal += consumption.quantity_milesimas;
     }
     const legacyQuantity = consumed - detailedTotal;
     if (!Number.isSafeInteger(consumed) || !Number.isSafeInteger(detailedTotal) ||
@@ -281,21 +300,21 @@ function normalizeRestoredConsumptions(reservationItems, consumptionItems) {
     }
     if (legacyQuantity > 0 && reservation.sale_id) {
       const existing = normalized.find((item) => item.reservation_id === reservation.id && item.sale_id === reservation.sale_id);
-      if (existing) existing.quantity += legacyQuantity;
-      else normalized.push({ reservation_id: reservation.id, sale_id: reservation.sale_id, quantity: legacyQuantity });
+      if (existing) existing.quantity_milesimas += legacyQuantity;
+      else normalized.push({ reservation_id: reservation.id, sale_id: reservation.sale_id, quantity_milesimas: legacyQuantity });
     }
   }
   return normalized;
 }
-function reservationForSale(productId, branch, saleId, quantity) {
-  let needed = quantity;
+function reservationForSale(productId, branch, saleId, quantity_milesimas) {
+  let needed = quantity_milesimas;
   const eligible = reservations
-    .filter((item) => item.branch_id === branch && item.product_id === productId && item.status === 'active' && item.consumed_quantity < item.quantity)
+    .filter((item) => item.branch_id === branch && item.product_id === productId && item.status === 'active' && item.consumed_quantity_milesimas < item.quantity_milesimas)
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   for (const reservation of eligible) {
     if (!needed) break;
     const detailedTotal = detailedConsumptionTotal(reservation.id);
-    const legacyRemaining = reservation.consumed_quantity - detailedTotal;
+    const legacyRemaining = reservation.consumed_quantity_milesimas - detailedTotal;
     if (!Number.isSafeInteger(legacyRemaining) || legacyRemaining < 0) {
       fail(409, 'Consumo de reserva inconsistente');
     }
@@ -303,14 +322,14 @@ function reservationForSale(productId, branch, saleId, quantity) {
     // sale_id. Las ventas nuevas reciben su propia fila detallada y no
     // sustituyen la única referencia que permite revertir esa parte legacy.
     const legacySaleId = legacyRemaining > 0 ? reservation.sale_id : null;
-    const take = Math.min(needed, reservation.quantity - reservation.consumed_quantity);
-    reservation.consumed_quantity += take;
-    reservation.status = reservation.consumed_quantity === reservation.quantity ? 'consumed' : 'active';
+    const take = Math.min(needed, reservation.quantity_milesimas - reservation.consumed_quantity_milesimas);
+    reservation.consumed_quantity_milesimas += take;
+    reservation.status = reservation.consumed_quantity_milesimas === reservation.quantity_milesimas ? 'consumed' : 'active';
     reservation.sale_id = legacySaleId || (reservation.status === 'consumed' ? saleId : null);
     reservation.updated_at = now();
     const existing = reservationConsumptions.find((item) => item.reservation_id === reservation.id && item.sale_id === saleId);
-    if (existing) existing.quantity += take;
-    else reservationConsumptions.push({ reservation_id: reservation.id, sale_id: saleId, quantity: take });
+    if (existing) existing.quantity_milesimas += take;
+    else reservationConsumptions.push({ reservation_id: reservation.id, sale_id: saleId, quantity_milesimas: take });
     needed -= take;
   }
 }
@@ -319,19 +338,19 @@ function restoreReservationConsumption(productId, branch, saleId) {
     reservations.some((reservation) => reservation.id === item.reservation_id && reservation.product_id === productId && reservation.branch_id === branch));
   const restorations = new Map();
   for (const consumption of related) {
-    if (!Number.isSafeInteger(consumption.quantity) || consumption.quantity <= 0) {
+    if (!Number.isSafeInteger(consumption.quantity_milesimas) || consumption.quantity_milesimas <= 0) {
       fail(409, 'Consumo de reserva inconsistente');
     }
     restorations.set(consumption.reservation_id,
-      (restorations.get(consumption.reservation_id) || 0) + consumption.quantity);
+      (restorations.get(consumption.reservation_id) || 0) + consumption.quantity_milesimas);
   }
   // El detalle por venta es autoritativo. Si sale_id identifica una venta
   // legacy y el total agregado excede las filas detalladas, solo el residuo
   // pertenece al fallback; no se vuelve a sumar el total completo.
   for (const reservation of reservations) {
     if (reservation.sale_id !== saleId || reservation.product_id !== productId ||
-        reservation.branch_id !== branch || reservation.consumed_quantity <= 0) continue;
-    const legacyQuantity = reservation.consumed_quantity - detailedConsumptionTotal(reservation.id);
+        reservation.branch_id !== branch || reservation.consumed_quantity_milesimas <= 0) continue;
+    const legacyQuantity = reservation.consumed_quantity_milesimas - detailedConsumptionTotal(reservation.id);
     if (!Number.isSafeInteger(legacyQuantity) || legacyQuantity < 0) {
       fail(409, 'Consumo de reserva inconsistente');
     }
@@ -340,28 +359,28 @@ function restoreReservationConsumption(productId, branch, saleId) {
     }
   }
   const plans = [];
-  for (const [reservationId, quantity] of restorations) {
+  for (const [reservationId, quantity_milesimas] of restorations) {
     const reservation = reservations.find((item) => item.id === reservationId);
     if (!reservation) fail(409, 'Consumo de reserva inconsistente');
     const relatedQuantity = related.filter((item) => item.reservation_id === reservationId)
-      .reduce((total, item) => total + item.quantity, 0);
+      .reduce((total, item) => total + item.quantity_milesimas, 0);
     const detailedTotal = detailedConsumptionTotal(reservationId);
-    const consumed = reservation.consumed_quantity - quantity;
+    const consumed = reservation.consumed_quantity_milesimas - quantity_milesimas;
     const remainingDetailed = detailedTotal - relatedQuantity;
     const remainingLegacy = consumed - remainingDetailed;
     if (reservation.status === 'released' ||
-        !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(consumed) || consumed < 0 ||
+        !Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0 || !Number.isSafeInteger(consumed) || consumed < 0 ||
         !Number.isSafeInteger(remainingDetailed) || remainingDetailed < 0 ||
         !Number.isSafeInteger(remainingLegacy) || remainingLegacy < 0) {
       fail(409, 'Consumo de reserva inconsistente');
     }
-    plans.push({ reservation, quantity, consumed, remainingLegacy });
+    plans.push({ reservation, quantity_milesimas, consumed, remainingLegacy });
   }
   let restored = 0;
   for (const plan of plans) {
-    const { reservation, quantity, consumed, remainingLegacy } = plan;
-    reservation.consumed_quantity = consumed;
-    reservation.status = consumed === reservation.quantity ? 'consumed' : 'active';
+    const { reservation, quantity_milesimas, consumed, remainingLegacy } = plan;
+    reservation.consumed_quantity_milesimas = consumed;
+    reservation.status = consumed === reservation.quantity_milesimas ? 'consumed' : 'active';
     // Si queda una parte legacy de OTRA venta, conserva su referencia. En
     // caso contrario sale_id queda vacío aunque aún haya detalle de otras
     // ventas: ya no identifica de forma única la reserva.
@@ -370,7 +389,7 @@ function restoreReservationConsumption(productId, branch, saleId) {
     reservation.updated_at = now();
     reservationConsumptions = reservationConsumptions.filter((item) =>
       item.reservation_id !== reservation.id || item.sale_id !== saleId);
-    restored += quantity;
+    restored += quantity_milesimas;
   }
   return restored;
 }
@@ -587,18 +606,20 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/products' && request.method === 'GET') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       const search = (url.searchParams.get('search') || '').toLowerCase();
-      const filtered = scopedProducts(branch).filter((item) => !search || `${item.name} ${item.sku} ${item.category}`.toLowerCase().includes(search));
+      const filtered = scopedProducts(branch).filter((item) => !search || `${item.name} ${item.sku} ${item.codigo_barras || ''} ${item.category}`.toLowerCase().includes(search));
       filtered.sort((left, right) => left.name.localeCompare(right.name, 'es'));
       return paginatedJson(response, url, filtered);
     }
     if (route === '/api/products' && request.method === 'POST') {
       requireRole(user, ['admin', 'manager']);
       const input = await readBody();
-      const price = Number(input.price_cents); const stock = Number(input.stock_on_hand);
-      const threshold = Number(input.low_stock_threshold); const standardCost = input.standard_cost_cents == null ? undefined : Number(input.standard_cost_cents);
-      if (!input.sku?.trim() || !input.name?.trim() || ![price, stock, threshold].every((value) => Number.isSafeInteger(value) && value >= 0) || (standardCost !== undefined && (!Number.isSafeInteger(standardCost) || standardCost < 0))) return error(response, 400, 'Datos de producto no válidos');
+      const price = Number(input.price_cents); const stock = Number(input.stock_on_hand_milesimas);
+      const threshold = Number(input.low_stock_threshold_milesimas); const standardCost = input.standard_cost_cents == null ? undefined : Number(input.standard_cost_cents);
+      const barcode = input.codigo_barras == null ? null : input.codigo_barras;
+      if (!input.sku?.trim() || !input.name?.trim() || (barcode !== null && typeof barcode !== 'string') || ![price, stock, threshold].every((value) => Number.isSafeInteger(value) && value >= 0) || (standardCost !== undefined && (!Number.isSafeInteger(standardCost) || standardCost < 0))) return error(response, 400, 'Datos de producto no válidos');
       if (products.some((item) => item.branch_id === branch && item.sku.toLowerCase() === input.sku.trim().toLowerCase())) return error(response, 409, 'El SKU ya existe en esta sucursal');
       const created = product(id('prod'), input.sku.trim().toUpperCase(), input.name.trim(), category(input.category), price, stock, threshold, branch);
+      created.codigo_barras = typeof barcode === 'string' && barcode.trim() ? barcode.trim() : null;
       if (standardCost !== undefined) created.standard_cost_cents = standardCost;
       products.push(created);
       audit(user, 'create', 'product', created.id);
@@ -611,10 +632,11 @@ const server = http.createServer(async (request, response) => {
       if (request.method === 'PUT') {
         requireRole(user, ['admin', 'manager']);
         const input = await readBody();
-        const price = Number(input.price_cents); const threshold = Number(input.low_stock_threshold); const standardCost = Number(input.standard_cost_cents || 0);
-        if (!input.sku?.trim() || !input.name?.trim() || ![price, threshold, standardCost].every((value) => Number.isSafeInteger(value) && value >= 0)) return error(response, 400, 'Datos de producto no válidos');
+        const price = Number(input.price_cents); const threshold = Number(input.low_stock_threshold_milesimas); const standardCost = Number(input.standard_cost_cents || 0);
+        const barcode = input.codigo_barras == null ? null : input.codigo_barras;
+        if (!input.sku?.trim() || !input.name?.trim() || (barcode !== null && typeof barcode !== 'string') || ![price, threshold, standardCost].every((value) => Number.isSafeInteger(value) && value >= 0)) return error(response, 400, 'Datos de producto no válidos');
         if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
-        Object.assign(item, { sku: input.sku.trim().toUpperCase(), name: input.name.trim(), category: category(input.category), price_cents: price, standard_cost_cents: standardCost, low_stock_threshold: threshold });
+        Object.assign(item, { sku: input.sku.trim().toUpperCase(), codigo_barras: typeof barcode === 'string' && barcode.trim() ? barcode.trim() : null, name: input.name.trim(), category: category(input.category), price_cents: price, standard_cost_cents: standardCost, low_stock_threshold_milesimas: threshold });
         touch(item);
         return json(response, 200, item);
       }
@@ -629,22 +651,22 @@ const server = http.createServer(async (request, response) => {
     if (stockMatch && request.method === 'POST') {
       requireRole(user, ['admin', 'manager', 'operator']);
       const item = findProduct(stockMatch[1], branch);
-      const input = await readBody(); const delta = Number(input.delta);
+      const input = await readBody(); const delta_milesimas = Number(input.delta_milesimas);
       if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
-      if (typeof input.reason !== 'string' || !input.reason.trim() || !Number.isSafeInteger(delta) || !delta) return error(response, 400, 'El motivo y la cantidad no son válidos');
-      changeStock(item, delta); addMovement(item, delta, input.reason.trim());
+      if (typeof input.reason !== 'string' || !input.reason.trim() || !Number.isSafeInteger(delta_milesimas) || !delta_milesimas) return error(response, 400, 'El motivo y la cantidad no son válidos');
+      changeStock(item, delta_milesimas); addMovement(item, delta_milesimas, input.reason.trim());
       return json(response, 200, item);
     }
     const reservationMatch = route.match(/^\/api\/products\/([^/]+)\/reservations$/);
     if (reservationMatch && request.method === 'POST') {
       requireRole(user, ['admin', 'manager', 'operator']);
       const item = findProduct(reservationMatch[1], branch);
-      const input = await readBody(); const quantity = Number(input.quantity);
-      if (!Number.isSafeInteger(quantity) || quantity <= 0) return error(response, 400, 'Cantidad de reserva no válida');
+      const input = await readBody(); const quantity_milesimas = Number(input.quantity_milesimas);
+      if (!Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0) return error(response, 400, 'Cantidad de reserva no válida');
       if (input.expected_revision != null && input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
-      if (quantity > item.stock_on_hand - item.stock_reserved) return error(response, 400, 'Existentes insuficientes');
-      item.stock_reserved += quantity; touch(item);
-      const created = { id: id('reservation'), product_id: item.id, branch_id: branch, quantity, consumed_quantity: 0, status: 'active', sale_id: null, created_at: now(), updated_at: now() };
+      if (quantity_milesimas > item.stock_on_hand_milesimas - item.stock_reserved_milesimas) return error(response, 400, 'Existentes insuficientes');
+      item.stock_reserved_milesimas += quantity_milesimas; touch(item);
+      const created = { id: id('reservation'), product_id: item.id, branch_id: branch, quantity_milesimas, consumed_quantity_milesimas: 0, status: 'active', sale_id: null, created_at: now(), updated_at: now() };
       reservations.push(created); audit(user, 'reserve', 'product', item.id);
       return json(response, 201, created);
     }
@@ -658,9 +680,9 @@ const server = http.createServer(async (request, response) => {
       const reservation = reservations.find((item) => item.id === releaseMatch[1]);
       if (!reservation) return error(response, 404, 'Reserva no encontrada');
       if (reservation.branch_id !== branch) return error(response, 403, 'Reserva de otra sucursal');
-      if (reservation.status !== 'active' || reservation.sale_id || reservation.consumed_quantity !== 0) return error(response, 409, 'La reserva ya no está disponible');
+      if (reservation.status !== 'active' || reservation.sale_id || reservation.consumed_quantity_milesimas !== 0) return error(response, 409, 'La reserva ya no está disponible');
       const item = findProduct(reservation.product_id, branch, true);
-      item.stock_reserved -= reservation.quantity; touch(item);
+      item.stock_reserved_milesimas -= reservation.quantity_milesimas; touch(item);
       reservation.status = 'released'; reservation.updated_at = now();
       return json(response, 200, reservation);
     }
@@ -670,14 +692,14 @@ const server = http.createServer(async (request, response) => {
     }
     if (route === '/api/stock/transfers' && request.method === 'POST') {
       requireRole(user, ['admin', 'manager', 'operator']);
-      const input = await readBody(); const quantity = Number(input.quantity);
+      const input = await readBody(); const quantity_milesimas = Number(input.quantity_milesimas);
       const destination = branches.find((item) => item.id === input.to_branch_id && item.active);
-      if (!destination || destination.id === branch || !Number.isSafeInteger(quantity) || quantity <= 0) return error(response, 400, 'Transferencia no válida');
+      if (!destination || destination.id === branch || !Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0) return error(response, 400, 'Transferencia no válida');
       if (user.role !== 'admin' && !user.branchIds?.includes(destination.id)) return error(response, 403, 'Sucursal destino no autorizada');
       const item = findProduct(input.product_id, branch);
       if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
-      if (quantity > item.stock_on_hand - item.stock_reserved) return error(response, 400, 'Existentes insuficientes');
-      const created = { id: id('transfer'), product_id: item.id, from_branch_id: branch, to_branch_id: destination.id, quantity, status: 'pending', created_at: now(), completed_at: null };
+      if (quantity_milesimas > item.stock_on_hand_milesimas - item.stock_reserved_milesimas) return error(response, 400, 'Existentes insuficientes');
+      const created = { id: id('transfer'), product_id: item.id, from_branch_id: branch, to_branch_id: destination.id, quantity_milesimas, status: 'pending', created_at: now(), completed_at: null };
       transfers.push(created); audit(user, 'create_transfer', 'transfer', created.id);
       return json(response, 201, created);
     }
@@ -690,18 +712,19 @@ const server = http.createServer(async (request, response) => {
       if (transfer.status !== 'pending') return error(response, 409, 'La transferencia ya fue completada');
       const input = await readBody(); const source = findProduct(transfer.product_id, branch);
       if (input.expected_revision !== source.revision) return error(response, 409, 'Conflicto de revisión');
-      if (transfer.quantity > source.stock_on_hand - source.stock_reserved) return error(response, 400, 'Existentes insuficientes');
+      if (transfer.quantity_milesimas > source.stock_on_hand_milesimas - source.stock_reserved_milesimas) return error(response, 400, 'Existentes insuficientes');
       let destination = products.find((item) => item.branch_id === transfer.to_branch_id && item.sku === source.sku);
       const isNew = !destination;
       if (!destination) {
-        destination = product(id('prod'), source.sku, source.name, source.category, source.price_cents, 0, source.low_stock_threshold, transfer.to_branch_id);
+        destination = product(id('prod'), source.sku, source.name, source.category, source.price_cents, 0, source.low_stock_threshold_milesimas, transfer.to_branch_id);
+        destination.codigo_barras = source.codigo_barras;
         destination.standard_cost_cents = source.standard_cost_cents;
         products.push(destination);
       }
       if (!destination.active) return error(response, 400, 'El producto destino está inactivo');
-      changeStock(source, -transfer.quantity); changeStock(destination, transfer.quantity);
-      addMovement(source, -transfer.quantity, `Transferencia ${transfer.id}`);
-      addMovement(destination, transfer.quantity, `Transferencia ${transfer.id}`);
+      changeStock(source, -transfer.quantity_milesimas); changeStock(destination, transfer.quantity_milesimas);
+      addMovement(source, -transfer.quantity_milesimas, `Transferencia ${transfer.id}`);
+      addMovement(destination, transfer.quantity_milesimas, `Transferencia ${transfer.id}`);
       transfer.status = 'completed'; transfer.completed_at = now();
       audit(user, 'complete_transfer', 'transfer', transfer.id);
       return json(response, 200, transfer);
@@ -717,24 +740,25 @@ const server = http.createServer(async (request, response) => {
       if (!Array.isArray(input.lines) || !input.lines.length) return error(response, 400, 'La venta necesita líneas');
       const quantities = new Map(); const validated = [];
       for (const inputLine of input.lines) {
-        const quantity = Number(inputLine?.quantity); const unitPrice = Number(inputLine?.unit_price_cents);
-        if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(unitPrice) || unitPrice < 0) return error(response, 400, 'Cantidad y precio no válidos');
+        const quantity_milesimas = Number(inputLine?.quantity_milesimas); const unitPrice = Number(inputLine?.unit_price_cents);
+        if (!Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0 || !Number.isSafeInteger(unitPrice) || unitPrice < 0) return error(response, 400, 'Cantidad y precio no válidos');
         const item = findProduct(inputLine.product_id, branch);
-        quantities.set(item.id, (quantities.get(item.id) || 0) + quantity);
-        validated.push({ item, quantity });
+        quantities.set(item.id, (quantities.get(item.id) || 0) + quantity_milesimas);
+        validated.push({ item, quantity_milesimas });
       }
-      for (const [productId, quantity] of quantities) {
+      for (const [productId, quantity_milesimas] of quantities) {
         const item = products.find((entry) => entry.id === productId);
-        if (quantity > item.stock_on_hand) return error(response, 400, `Existentes insuficientes para ${item.name}`);
+        if (quantity_milesimas > item.stock_on_hand_milesimas) return error(response, 400, `Existentes insuficientes para ${item.name}`);
       }
       let customer = null;
       if (input.customer_id != null) {
         customer = customers.find((item) => item.id === input.customer_id && item.active && item.branch_id === branch);
         if (!customer) return error(response, 400, 'El cliente no existe o está inactivo');
       }
-      const newLines = validated.map(({ item, quantity }) => {
-        const createdLine = line(item.id, quantity, item.price_cents);
+      const newLines = validated.map(({ item, quantity_milesimas }) => {
+        const createdLine = line(item.id, quantity_milesimas, item.price_cents);
         createdLine.product_name = item.name; createdLine.product_sku = item.sku;
+        createdLine.product_codigo_barras = item.codigo_barras || null;
         return createdLine;
       });
       const subtotal = checkedSum(newLines.map((item) => item.line_total_cents));
@@ -743,11 +767,11 @@ const server = http.createServer(async (request, response) => {
       if (![discount, tax, total].every(Number.isSafeInteger) || discount < 0 || tax < 0 || total < 0) return error(response, 400, 'Totales no válidos');
       const createdSaleId = id('sale');
       // Todo se valida antes de mutar; cada consumo recibe el ID definitivo.
-      for (const [productId, quantity] of quantities) {
+      for (const [productId, quantity_milesimas] of quantities) {
         const item = products.find((entry) => entry.id === productId);
-        reservationForSale(productId, branch, createdSaleId, quantity);
-        item.stock_reserved -= Math.min(quantity, item.stock_reserved);
-        changeStock(item, -quantity); addMovement(item, -quantity, `Venta ${createdSaleId}`);
+        reservationForSale(productId, branch, createdSaleId, quantity_milesimas);
+        item.stock_reserved_milesimas -= Math.min(quantity_milesimas, item.stock_reserved_milesimas);
+        changeStock(item, -quantity_milesimas); addMovement(item, -quantity_milesimas, `Venta ${createdSaleId}`);
       }
       const created = sale(createdSaleId, newLines, branch);
       created.total_cents = total; sales.push(created);
@@ -775,13 +799,13 @@ const server = http.createServer(async (request, response) => {
       if (input.expected_revision !== metadata.revision) return error(response, 409, 'Conflicto de revisión');
       if (!input.reason?.trim()) return error(response, 400, 'El motivo es obligatorio');
       const quantities = new Map();
-      for (const saleLine of item.lines) quantities.set(saleLine.product_id, (quantities.get(saleLine.product_id) || 0) + saleLine.quantity);
-      for (const [productId, quantity] of quantities) {
+      for (const saleLine of item.lines) quantities.set(saleLine.product_id, (quantities.get(saleLine.product_id) || 0) + saleLine.quantity_milesimas);
+      for (const [productId, quantity_milesimas] of quantities) {
         const productItem = findProduct(productId, branch, true);
         const restoredReserved = restoreReservationConsumption(productId, branch, item.id);
-        productItem.stock_reserved += restoredReserved;
-        changeStock(productItem, quantity);
-        addMovement(productItem, quantity, `Cancelación de venta ${item.id}`);
+        productItem.stock_reserved_milesimas += restoredReserved;
+        changeStock(productItem, quantity_milesimas);
+        addMovement(productItem, quantity_milesimas, `Cancelación de venta ${item.id}`);
       }
       Object.assign(metadata, { status: 'cancelled', cancelled_at: now(), cancellation_reason: input.reason.trim() });
       touch(metadata);
@@ -790,7 +814,7 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (route === '/api/reports/summary') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, summary(branch)); }
-    if (route === '/api/reports/low-stock') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, scopedProducts(branch).filter((item) => item.stock_on_hand - item.stock_reserved <= item.low_stock_threshold)); }
+    if (route === '/api/reports/low-stock') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, scopedProducts(branch).filter((item) => item.stock_on_hand_milesimas - item.stock_reserved_milesimas <= item.low_stock_threshold_milesimas)); }
     if (route === '/api/reports/advanced') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       const to = Number(url.searchParams.get('to') || Date.now()); const from = Number(url.searchParams.get('from') || to - 30 * 86_400_000);
@@ -802,8 +826,8 @@ const server = http.createServer(async (request, response) => {
         const currentDay = days.get(day) || { day, sales_count: 0, total_cents: 0 };
         currentDay.sales_count += 1; currentDay.total_cents += item.total_cents; days.set(day, currentDay);
         for (const saleLine of item.lines) {
-          const current = byProduct.get(saleLine.product_id) || { product_id: saleLine.product_id, product_name: saleLine.product_name || saleLine.product_id, quantity: 0, total_cents: 0 };
-          current.quantity += saleLine.quantity; current.total_cents += saleLine.line_total_cents; byProduct.set(saleLine.product_id, current);
+          const current = byProduct.get(saleLine.product_id) || { product_id: saleLine.product_id, product_name: saleLine.product_name || saleLine.product_id, quantity_milesimas: 0, total_cents: 0 };
+          current.quantity_milesimas += saleLine.quantity_milesimas; current.total_cents += saleLine.line_total_cents; byProduct.set(saleLine.product_id, current);
         }
       }
       return json(response, 200, { from_ms: from, to_ms: to, sales_count: selected.length, total_cents: total, average_ticket_cents: selected.length ? Math.trunc(total / selected.length) : 0, days: [...days.values()], top_products: [...byProduct.values()].sort((a, b) => b.total_cents - a.total_cents).slice(0, 10) });
@@ -812,7 +836,7 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/backup' && request.method === 'GET') {
       requireRole(user, ['admin']);
       return jsonDownload(response, {
-        format_version: 2, created_at: now(), products, sales: sales.map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) })),
+        format_version: BACKUP_FORMAT_VERSION, created_at: now(), products, sales: sales.map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) })),
         customers, settings, branches, stock_movements: stockMovements, reservations, transfers,
         reservation_consumptions: reservationConsumptions, users: users.map(publicUser).map((user) => ({ ...user, password_hash: users.find((item) => item.id === user.id).passwordHash, created_at: now() })),
         audit_events: auditEvents, operation_receipts: [...operationReceipts.values()].map((receipt) => ({ operation_key: receipt.request?.route || id('receipt'), request_body: JSON.stringify(receipt.request?.body || null), response_body: receipt.body, created_at: now() }))
@@ -820,8 +844,14 @@ const server = http.createServer(async (request, response) => {
     }
     if (route === '/api/backup/restore' && request.method === 'POST') {
       requireRole(user, ['admin']);
-      const input = await readBody();
-      if (![1, 2].includes(input.format_version) || !Array.isArray(input.products) || !Array.isArray(input.sales)) return error(response, 400, 'Respaldo no válido');
+      const rawInput = await readBody();
+      let input;
+      try {
+        input = normalizeBackup(rawInput);
+      } catch (error) {
+        return error(response, 400, error instanceof Error ? error.message : 'Respaldo no válido');
+      }
+      if (!Array.isArray(input.products) || !Array.isArray(input.sales)) return error(response, 400, 'Respaldo no válido');
       const restoredConsumptions = normalizeRestoredConsumptions(input.reservations || [], input.reservation_consumptions || []);
       branches = input.branches?.length ? input.branches : [{ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() }];
       if (!branches.some((item) => item.id === DEFAULT_BRANCH)) branches.unshift({ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() });
@@ -846,8 +876,8 @@ const server = http.createServer(async (request, response) => {
     if (route === '/api/export/products.csv' || route === '/api/export/sales.csv') {
       requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       const isProducts = route.endsWith('products.csv');
-      const rows = isProducts ? scopedProducts(branch).map((item) => [item.id, item.sku, item.name, item.category, item.price_cents, item.stock_on_hand, item.stock_reserved, item.revision]) : scopedSales(branch).map((item) => [item.id, item.created_at, item.total_cents, item.lines.length]);
-      const header = isProducts ? 'id,sku,nombre,categoria,precio_centavos,existencias,reservadas,revision' : 'id,fecha,total_centavos,lineas';
+      const rows = isProducts ? scopedProducts(branch).map((item) => [item.id, item.sku, item.codigo_barras || '', item.name, item.category, item.price_cents, item.stock_on_hand_milesimas, item.stock_reserved_milesimas, item.revision]) : scopedSales(branch).map((item) => [item.id, item.created_at, item.total_cents, item.lines.length]);
+      const header = isProducts ? 'id,sku,codigo_barras,nombre,categoria,precio_centavos,existencias_milesimas,reservadas_milesimas,revision' : 'id,fecha,total_centavos,lineas';
       response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="vxp-${isProducts ? 'productos' : 'ventas'}.csv"` });
       return response.end([header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n'));
     }

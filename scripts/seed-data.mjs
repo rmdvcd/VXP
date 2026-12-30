@@ -1,12 +1,27 @@
 // Generador determinista de datos de demostración para VXP.
 // No contiene credenciales ni escribe archivos; seed-demo.mjs se ocupa de la API.
 
+import { BACKUP_FORMAT_VERSION } from './backup-contract.mjs';
+
 export const DEFAULT_SEED_DAYS = 730;
 export const DEFAULT_SECONDARY_COUNT = 5;
 export const DEMO_PASSWORD = 'VxpDemo-2026!';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+const QUANTITY_FACTOR = 1_000;
+
+function milesimas(units) {
+  return units * QUANTITY_FACTOR;
+}
+
+function subtotalCents(unitPriceCents, quantityMilesimas) {
+  const product = BigInt(unitPriceCents) * BigInt(quantityMilesimas);
+  const negative = product < 0n;
+  const absolute = negative ? -product : product;
+  const rounded = (absolute + 500n) / BigInt(QUANTITY_FACTOR);
+  return Number(negative ? -rounded : rounded);
+}
 
 const catalog = [
   { sku: 'AB-001', name: 'Arroz extra 1 kg', category: 'Abarrotes', price_cents: 480, stock: 400, threshold: 10 },
@@ -143,7 +158,7 @@ function makeRestocks(random, products, start, end, days) {
       const unitCost = Math.max(1, Math.round(product.price_cents * 0.65));
       lines.push({
         product_id: product.id,
-        quantity,
+        quantity: milesimas(quantity),
         unit_cost_cents: unitCost
       });
     }
@@ -189,7 +204,7 @@ function makeSalePlans(random, startDay, end, days) {
 }
 
 /**
- * Construye un Backup versión 2 compatible con /api/backup/restore.
+ * Construye un Backup versión 3 compatible con /api/backup/restore.
  * El stock se simula cronológicamente, incluidos ajustes y cancelaciones.
  */
 export function buildSeedBackup({
@@ -211,14 +226,15 @@ export function buildSeedBackup({
   const products = catalog.map((item, index) => ({
     id: `product-seed-${String(index + 1).padStart(2, '0')}`,
     sku: item.sku,
+    codigo_barras: `750${String(index + 1).padStart(9, '0')}`,
     name: item.name,
     category: item.category,
     branch_id: 'main',
     price_cents: item.price_cents,
     standard_cost_cents: Math.max(1, Math.round(item.price_cents * 0.65)),
-    stock_on_hand: item.stock,
-    stock_reserved: 0,
-    low_stock_threshold: item.threshold,
+    stock_on_hand_milesimas: milesimas(item.stock),
+    stock_reserved_milesimas: 0,
+    low_stock_threshold_milesimas: milesimas(item.threshold),
     active: true,
     revision: 1,
     updated_at: iso(start)
@@ -226,14 +242,15 @@ export function buildSeedBackup({
   products.push({
     id: 'product-seed-archived',
     sku: 'EL-002',
+    codigo_barras: null,
     name: 'Producto descontinuado',
     category: 'Electrohogar',
     branch_id: 'main',
     price_cents: 300,
     standard_cost_cents: 190,
-    stock_on_hand: 2,
-    stock_reserved: 0,
-    low_stock_threshold: 1,
+    stock_on_hand_milesimas: milesimas(2),
+    stock_reserved_milesimas: 0,
+    low_stock_threshold_milesimas: milesimas(1),
     active: false,
     revision: 2,
     updated_at: iso(new Date(end.getTime() - 30 * DAY_MS))
@@ -242,7 +259,7 @@ export function buildSeedBackup({
   const { customers } = makeContacts(end);
   const restockEvents = makeRestocks(random, products, start, end, days);
   const plans = makeSalePlans(random, startDay, end, days);
-  const stock = new Map(products.map((product) => [product.id, product.stock_on_hand]));
+  const stock = new Map(products.map((product) => [product.id, product.stock_on_hand_milesimas]));
   const productById = new Map(products.map((product) => [product.id, product]));
   const events = [
     ...restockEvents,
@@ -261,7 +278,7 @@ export function buildSeedBackup({
     product.revision += 1;
     product.updated_at = iso(at);
   };
-  const saleFloor = (product) => ['LI-002', 'SN-002'].includes(product.sku) ? 0 : 20;
+  const saleFloor = (product) => ['LI-002', 'SN-002'].includes(product.sku) ? 0 : milesimas(20);
 
   for (const event of events) {
     if (event.kind === 'restock') {
@@ -286,8 +303,9 @@ export function buildSeedBackup({
       for (let lineIndex = 0; lineIndex < lineCount; lineIndex += 1) {
         const productIndex = Math.floor(random() * available.length);
         const [product] = available.splice(productIndex, 1);
+        const requested = milesimas(randomInt(random, 1, 4)) + (plan.number % 5 === 0 ? 500 : 0);
         const quantity = Math.min(
-          randomInt(random, 1, 4),
+          requested,
           stock.get(product.id) - saleFloor(product)
         );
         if (quantity > 0) selected.push({ product, quantity });
@@ -303,11 +321,12 @@ export function buildSeedBackup({
         return {
           id: `sale-line-seed-${String(plan.number).padStart(5, '0')}-${lineIndex + 1}`,
           product_id: product.id,
-          quantity,
+          quantity_milesimas: quantity,
           product_name: product.name,
           product_sku: product.sku,
+          product_codigo_barras: product.codigo_barras ?? null,
           unit_price_cents: product.price_cents,
-          line_total_cents: quantity * product.price_cents
+          line_total_cents: subtotalCents(product.price_cents, quantity)
         };
       });
       const subtotal = lines.reduce((sum, line) => sum + line.line_total_cents, 0);
@@ -345,7 +364,7 @@ export function buildSeedBackup({
       const { sale, metadata } = plan.detail;
       for (const line of sale.lines) {
         const product = productById.get(line.product_id);
-        stock.set(product.id, stock.get(product.id) + line.quantity);
+        stock.set(product.id, stock.get(product.id) + line.quantity_milesimas);
         touch(product, event.at);
       }
       metadata.status = 'cancelled';
@@ -357,11 +376,11 @@ export function buildSeedBackup({
   }
 
   for (const product of products) {
-    if (product.active) product.stock_on_hand = stock.get(product.id);
+    if (product.active) product.stock_on_hand_milesimas = stock.get(product.id);
   }
 
   const backup = {
-    format_version: 2,
+    format_version: BACKUP_FORMAT_VERSION,
     created_at: iso(end),
     products,
     sales,

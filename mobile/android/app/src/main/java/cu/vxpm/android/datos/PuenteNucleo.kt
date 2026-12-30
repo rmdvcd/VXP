@@ -11,6 +11,7 @@ data class LineaVentaReq(
 
 interface PuenteNucleo : Closeable {
     suspend fun infoNucleo(): InfoUi
+    suspend fun aplicarSubtoken(subtoken: String, clavePublicaPrincipalHex: String): InfoUi
     suspend fun cambiarRolYModo(nuevoModo: ModoUsoUi, nuevoRol: RolUi, localAsignadoId: String?): InfoUi
     suspend fun migrarAMultiusuario(): InfoUi
     suspend fun revincularDispositivo(
@@ -47,6 +48,18 @@ interface PuenteNucleo : Closeable {
         localId: String,
         categoria: String,
         nombre: String,
+        codigoBarras: String?,
+        precioCostoCentavos: Long,
+        precioVentaCentavos: Long,
+        cantidadMilesimas: Long,
+    ): ResultadoProductoUi
+
+    /** Variante explícita para SKU; el método anterior conserva SKU null. */
+    suspend fun crearProductoConSku(
+        localId: String,
+        categoria: String,
+        nombre: String,
+        sku: String?,
         codigoBarras: String?,
         precioCostoCentavos: Long,
         precioVentaCentavos: Long,

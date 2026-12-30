@@ -22,23 +22,38 @@ XCFramework ni archivos de firma.
 
 ## Arquitectura y brecha con VXP
 
-La arquitectura importada es:
+La arquitectura actual conserva la frontera de la interfaz:
 
 ```text
 Android (Kotlin) / iOS (Swift)
                   |
                   v
-        vxpm-ffi (UniFFI)
+        vxpm-ffi (UniFFI, DTO estables)
                   |
                   v
-       vxpm-core y crates heredados
+       vxpm-core ───────→ vxp-core
+       (roles y         (Permission y Role)
+        defaults)         compartidos)
+                  |
+                  v
+       vxpm-domain y crates heredados
 ```
 
-La arquitectura objetivo solicitada por VXP es `clientes → FFI → crates/vxp-core`.
-Todavía no existe un adaptador verificado entre `vxpm-ffi` y `vxp-core`: sus
-modelos, DTO y APIs no son equivalentes. Por eso no se afirma que las apps usan
-el núcleo de VXP. La equivalencia, las migraciones de datos y la reducción de la
-fachada son trabajo pendiente; no se inventaron métodos para cerrar esa brecha.
+`vxpm-core` depende por ruta de `crates/vxp-core`. `PermisoOperativo` es un
+alias de `vxp_core::Permission`, no una segunda enumeración: los códigos
+canónicos se comparten y los alias legacy se normalizan en un adaptador móvil
+explícito, sin ampliar el parser del servidor. Los
+defaults de `Principal` y `Secundaria` derivan de `vxp_core::Role` (`Admin` y
+`Manager`, respectivamente), sin convertir los overrides explícitos en permisos
+heredados ni permitir un bypass por rol.
+
+Esta es una equivalencia real del contrato de autorización, no una afirmación de
+que todos los modelos comerciales sean idénticos. `vxpm-domain` todavía conserva
+sus modelos de producto, venta, turnos, stock decimal y persistencia; `vxp-core`
+tiene revisiones y stock entero. No se inventó una conversión lossy ni una
+migración automática de bases `.vxpm`/SQLite. La equivalencia completa de esos
+modelos requiere adaptadores checked, reglas de migración y pruebas de
+round-trip antes de cambiar la fachada o los DTO nativos.
 
 ## Identidades
 

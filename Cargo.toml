@@ -1,6 +1,8 @@
 [workspace]
 members = [
+    "crates/vxp-contracts",
     "crates/vxp-core",
+    "crates/vxp-web-core",
     "crates/vxp-server",
     "crates/vxp-desktop",
 ]

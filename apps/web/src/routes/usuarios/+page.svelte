@@ -4,15 +4,16 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { createBranch, createUser, listBranches, listUsersPage, updateUser, updateUserBranches } from '#lib/api.ts';
-  import { canManageUsers } from '#lib/authz.ts';
+  import { canManageUsers, permissionLabel, permissionsForRole } from '#lib/authz.ts';
   import { errorMessage } from '#lib/format.ts';
   import { user } from '#lib/session.ts';
-  import type { Branch, Role, User, UserInput, UserUpdateInput } from '#lib/types.ts';
+  import type { Branch, Permission, Role, User, UserInput, UserUpdateInput } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import PageState from '#lib/components/PageState.svelte';
+  import PermissionPicker from '#lib/components/PermissionPicker.svelte';
 
   let users: User[] = $state([]);
   let branches: Branch[] = $state([]);
@@ -30,11 +31,16 @@
   let form: UserInput = $state({ username: '', password: '', role: 'operator' });
   let editing: User | null = $state(null);
   let editRole: Role = $state('operator');
+  let editPermissions: Permission[] = $state(permissionsForRole('operator'));
+  let inheritRolePermissions = $state(false);
   let editPassword = $state('');
   let activeUser: User | null = $state(null);
-  let allowed = $derived(canManageUsers($user?.role));
+  let allowed = $derived(canManageUsers($user));
   let hasMore = $derived(totalUsers === null ? users.length >= 50 : users.length < totalUsers);
-  let activeAdminCount = $derived(users.filter((item) => item.active && item.role === 'admin').length);
+  function hasAdministration(item: User): boolean {
+    return item.permissions ? item.permissions.includes('administration') : item.role === 'admin';
+  }
+  let activeAdminCount = $derived(users.filter((item) => item.active && hasAdministration(item)).length);
 
   onMount(() => { if (allowed) void load(); else loading = false; });
 
@@ -72,7 +78,7 @@
     error = '';
     success = '';
     try {
-      await createUser({ ...form });
+      await createUser(form);
       success = 'Usuario creado.';
       form = { username: '', password: '', role: 'operator' };
       await load();
@@ -84,6 +90,8 @@
     if (!allowed) return;
     editing = item;
     editRole = item.role;
+    editPermissions = [...(item.permissions ?? permissionsForRole(item.role))];
+    inheritRolePermissions = item.permissions_overridden !== true;
     editPassword = '';
     dialogError = '';
     success = '';
@@ -92,6 +100,7 @@
   function closeEdit(): void {
     if (saving) return;
     editing = null;
+    inheritRolePermissions = false;
     editPassword = '';
     dialogError = '';
   }
@@ -104,6 +113,8 @@
       return;
     }
     const input: UserUpdateInput = { role: editRole };
+    if (inheritRolePermissions) input.reset_permissions = true;
+    else input.permissions = editPermissions;
     if (editPassword) input.password = editPassword;
     saving = true;
     dialogError = '';
@@ -111,6 +122,7 @@
     try {
       const updated = await updateUser(current.id, input);
       editing = null;
+      inheritRolePermissions = false;
       editPassword = '';
       success = `Usuario ${updated.username} actualizado.`;
       await load();
@@ -205,7 +217,7 @@
   }
 
   function isLastActiveAdmin(item: User): boolean {
-    return item.active && item.role === 'admin' && activeAdminCount === 1 && totalUsers !== null && users.length >= totalUsers;
+    return item.active && hasAdministration(item) && activeAdminCount === 1 && totalUsers !== null && users.length >= totalUsers;
   }
 </script>
 
@@ -229,7 +241,7 @@
         <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Sucursales</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
           {#each users as item (item.id)}<tr>
             <td data-label="Usuario"><strong>{item.username}</strong>{#if item.id === $user?.id}<small>Tu cuenta</small>{/if}</td>
-            <td data-label="Rol">{item.role}</td>
+            <td data-label="Rol">{item.role}<small>{(item.permissions ?? permissionsForRole(item.role)).map(permissionLabel).join(', ') || 'Sin módulos'}</small></td>
             <td data-label="Sucursales"><button class="button button-ghost button-small" type="button" onclick={() => openAssignment(item)}>{(item.branch_ids || []).map(branchLabel).join(', ') || 'Sin asignar'}</button></td>
             <td data-label="Estado"><span class="badge {item.active ? 'badge-success' : 'badge-warning'}">{item.active ? 'Activo' : 'Inactivo'}</span></td>
             <td data-label="Acciones"><div class="row" style="justify-content:flex-end">
@@ -246,6 +258,9 @@
         <div class="field"><label for="new-username">Usuario</label><input id="new-username" bind:value={form.username} required autocomplete="off" maxlength="64" /></div>
         <div class="field"><label for="new-password">Contraseña</label><input id="new-password" type="password" bind:value={form.password} required minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres.</span></div>
         <div class="field"><label for="new-role">Rol</label><select id="new-role" bind:value={form.role}><option value="admin">Administrador</option><option value="manager">Gerente</option><option value="operator">Operador</option><option value="reader">Lector</option></select></div>
+        <PermissionPicker value={form.permissions ?? permissionsForRole(form.role)} onChange={(permissions) => { form.permissions = permissions; }} />
+        <button class="button button-secondary button-small" type="button" onclick={() => { form.permissions = undefined; }}>Usar permisos del rol</button>
+        {#if form.permissions === undefined}<p class="field-hint">Sin override: heredará los permisos del rol seleccionado.</p>{/if}
         <button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Creando…' : 'Crear usuario'}</button>
       </form>
     </section>
@@ -258,7 +273,10 @@
     <p id="edit-user-description" class="small">Actualiza el rol o establece una nueva contraseña. Si dejas la contraseña vacía se conservará la actual.</p>
     {#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}
     <form onsubmit={preventDefault(submitEdit)} class="vxp-stack">
-      <div class="field"><label for="edit-role">Rol</label><select id="edit-role" bind:value={editRole}><option value="admin">Administrador</option><option value="manager">Gerente</option><option value="operator">Operador</option><option value="reader">Lector</option></select></div>
+      <div class="field"><label for="edit-role">Rol</label><select id="edit-role" bind:value={editRole} onchange={() => { if (inheritRolePermissions) editPermissions = permissionsForRole(editRole); }}><option value="admin">Administrador</option><option value="manager">Gerente</option><option value="operator">Operador</option><option value="reader">Lector</option></select></div>
+      <PermissionPicker value={editPermissions} onChange={(permissions) => { editPermissions = permissions; inheritRolePermissions = false; }} />
+      <button class="button button-secondary button-small" type="button" onclick={() => { editPermissions = permissionsForRole(editRole); inheritRolePermissions = true; }}>Usar permisos del rol</button>
+      {#if inheritRolePermissions}<p class="field-hint">Al guardar se quitará el override y el usuario heredará los permisos del rol seleccionado.</p>{/if}
       <div class="field"><label for="edit-password">Nueva contraseña <span class="muted">(opcional)</span></label><input id="edit-password" type="password" bind:value={editPassword} minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres; vacía para no cambiarla.</span></div>
       <div class="vxp-modal-actions"><button class="button button-secondary" type="button" disabled={saving} onclick={closeEdit}>Cancelar</button><button class="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button></div>
     </form>

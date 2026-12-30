@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { downloadCsv, downloadJson, getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
-  import { availableStock, errorMessage, formatDate, formatDay, formatMoney } from '#lib/format.ts';
+  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, formatQuantity } from '#lib/format.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
   import type { AdvancedReport, Product, Sale, Summary } from '#lib/types.ts';
   import { onBranchChange } from '#lib/branchEvents.ts';
@@ -113,8 +113,8 @@
 
   <div class="dashboard-grid">
     <section class="vxp-card"><div class="section-header"><div><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div></section>
-    <section class="vxp-card"><div class="section-header"><div><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{availableStock(product)} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<p>Sin alertas</p>{/if}</section>
+    <section class="vxp-card"><div class="section-header"><div><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{formatQuantity(availableStock(product))} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<p>Sin alertas</p>{/if}</section>
   </div>
 
-  {#if advanced?.top_products.length}<section class="vxp-card" style="margin-top:1.25rem"><div class="section-header"><div><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{product.quantity}</td><td data-label="Total">{formatMoney(product.total_cents)}</td></tr>{/each}</tbody></table></div></section>{/if}
+  {#if advanced?.top_products.length}<section class="vxp-card" style="margin-top:1.25rem"><div class="section-header"><div><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{formatQuantity(product.quantity_milesimas)}</td><td data-label="Total">{formatMoney(product.total_cents)}</td></tr>{/each}</tbody></table></div></section>{/if}
 {/if}

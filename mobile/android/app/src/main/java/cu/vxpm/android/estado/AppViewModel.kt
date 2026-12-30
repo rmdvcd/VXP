@@ -110,6 +110,32 @@ data class EstadoAppUi(
     val esPrincipal: Boolean get() = info?.rol == RolUi.PRINCIPAL
     val esMultiusuario: Boolean get() = info?.modoUso == ModoUsoUi.MULTIUSUARIO
     val accesoRevocado: Boolean get() = info?.rol == RolUi.SECUNDARIA && info.accesoRevocado
+    fun tienePermiso(codigo: String): Boolean =
+        info?.permisosValidos == true && info?.permisos?.contains(codigo) == true
+    val tienePermisosOperativos: Boolean
+        get() = info?.tienePermisosOperativos == true
+    val puedeAdministrar: Boolean
+        get() = esPrincipal && tienePermiso("administration")
+    fun puedeAbrir(ruta: RutaApp): Boolean {
+        if (ruta.soloPrincipal && !esPrincipal) return false
+        if (accesoRevocado) return ruta == RutaApp.AJUSTES || ruta == RutaApp.AYUDA
+        return when (ruta) {
+            RutaApp.VENTA, RutaApp.TURNO -> tienePermiso("sales")
+            RutaApp.PAGO_ELECTRONICO -> tienePermiso("sales") || tienePermiso("management") ||
+                puedeAdministrar
+            RutaApp.INVENTARIO, RutaApp.PRODUCTOS, RutaApp.INSUMOS,
+            RutaApp.SERVICIOS, RutaApp.PRECIOS -> tienePermiso("management")
+            RutaApp.REGISTROS -> tienePermiso("monitoring") || puedeAdministrar
+            RutaApp.LOCALES, RutaApp.EMPLEADOS, RutaApp.LICENCIA, RutaApp.RESPALDO ->
+                puedeAdministrar
+            RutaApp.INICIO -> tienePermisosOperativos
+            RutaApp.PERFIL -> tienePermisosOperativos
+            RutaApp.SINCRONIZACION -> if (esPrincipal) puedeAdministrar else tienePermisosOperativos
+            RutaApp.AJUSTES, RutaApp.AYUDA -> true
+            else -> false
+        }
+    }
+    val rutasPermitidas: List<RutaApp> get() = RutaApp.entries.filter { puedeAbrir(it) }
     val esVistaConsolidada: Boolean get() = localActivo is SeleccionLocalUi.TodosLosLocales && esPrincipal
     val localOperativoId: String?
         get() = when (val sel = localActivo) {
@@ -158,7 +184,9 @@ class AppViewModel(
         try {
             cargarTodoSuspend()
             val st = _estado.value
-            if (st.locales.isEmpty() && st.esPrincipal) {
+            if (st.locales.isEmpty() && st.esPrincipal && st.tienePermisosOperativos &&
+                st.tienePermiso("administration") && !st.accesoRevocado
+            ) {
                 _estado.update { it.copy(onboardingAbierto = true) }
             }
         } catch (t: Throwable) {
@@ -171,6 +199,26 @@ class AppViewModel(
     suspend fun cargarTodoSuspend() {
         val info = puente.infoNucleo()
         val licencia = puente.estadoLicencia()
+        if (info.permisosError != null || info.accesoRevocado || !info.tienePermisosOperativos) {
+            val seleccionBloqueada = if (info.rol == RolUi.SECUNDARIA) {
+                info.localAsignadoId?.let { SeleccionLocalUi.Unico(it) }
+                    ?: SeleccionLocalUi.TodosLosLocales
+            } else {
+                SeleccionLocalUi.TodosLosLocales
+            }
+            _estado.update {
+                it.copy(
+                    info = info,
+                    licencia = licencia,
+                    locales = emptyList(),
+                    perfil = null,
+                    localActivo = seleccionBloqueada,
+                    onboardingAbierto = false,
+                )
+            }
+            limpiarDatosOperativos()
+            return
+        }
         val locales = puente.listarLocales(false)
         val perfil = puente.obtenerPerfil()
         var seleccion = runCatching { puente.obtenerLocalActivo() }.getOrElse {
@@ -192,23 +240,62 @@ class AppViewModel(
         cargarDatosLocalSuspend()
     }
 
+    private fun limpiarDatosOperativos() {
+        _estado.update {
+            it.copy(
+                consolidado = null,
+                vinculaciones = emptyList(),
+                estadoSync = EstadoSyncUi(),
+                bandejaSync = emptyList(),
+                conflictosSync = emptyList(),
+                qrSync = null,
+                hotspotSync = null,
+                anunciosSync = emptyList(),
+                resumen = null,
+                turnoAbierto = null,
+                turnos = emptyList(),
+                productos = emptyList(),
+                insumos = emptyList(),
+                servicios = emptyList(),
+                ventas = emptyList(),
+                serieMensual = emptyList(),
+                clientes = emptyList(),
+                tarjetas = emptyList(),
+                telefonos = emptyList(),
+                auditoria = emptyList(),
+                carrito = emptyList(),
+                clienteCarritoId = null,
+                ordenesRetenidas = emptyList(),
+                ultimoRecibo = null,
+                historialPreciosProducto = null,
+                ultimoExport = null,
+                ultimoImport = null,
+            )
+        }
+    }
+
     suspend fun cargarDatosLocalSuspend() {
         val st = _estado.value
+        if (!st.tienePermisosOperativos || st.accesoRevocado) {
+            limpiarDatosOperativos()
+            return
+        }
         val ahora = relojMs()
         val desde = (ahora - st.periodoDias.toLong() * MS_POR_DIA).coerceAtLeast(0L)
-        val consolidado = if (st.info?.rol == RolUi.PRINCIPAL) {
+        val puedeAdministrar = st.tienePermiso("administration")
+        val consolidado = if (st.esPrincipal && st.tienePermiso("monitoring")) {
             puente.consolidado(desde, RANGO_FIN_MS, true)
         } else {
             null
         }
-        val vinculaciones = if (st.info?.rol == RolUi.PRINCIPAL) {
+        val vinculaciones = if (st.esPrincipal && puedeAdministrar) {
             puente.listarVinculaciones(null, false)
         } else {
             emptyList()
         }
         val estadoSync = runCatching { puente.estadoSync() }.getOrDefault(EstadoSyncUi())
         val bandejaSync = runCatching { puente.listarBandejaSync(null, null) }.getOrDefault(emptyList())
-        val conflictosSync = if (st.info?.rol == RolUi.PRINCIPAL) {
+        val conflictosSync = if (st.esPrincipal && puedeAdministrar) {
             runCatching { puente.listarConflictosSync(true) }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -238,18 +325,38 @@ class AppViewModel(
             }
             return
         }
-        val resumen = puente.resumenLocal(locId, desde, RANGO_FIN_MS)
-        val turnoAbierto = puente.obtenerTurnoAbierto(locId)
-        val turnos = puente.listarTurnos(locId)
-        val productos = puente.listarProductos(locId, true)
-        val insumos = puente.listarInsumos(locId, true)
-        val servicios = puente.listarServicios(locId, true)
-        val ventas = puente.listarVentas(locId, 0L, RANGO_FIN_MS)
+        val puedeVentas = st.tienePermiso("sales") || st.tienePermiso("monitoring")
+        val puedeCatalogo = st.tienePermiso("management") || puedeVentas
+        val resumen = if (puedeVentas) {
+            puente.resumenLocal(locId, desde, RANGO_FIN_MS)
+        } else {
+            null
+        }
+        val turnoAbierto = if (puedeVentas) puente.obtenerTurnoAbierto(locId) else null
+        val turnos = if (puedeVentas) puente.listarTurnos(locId) else emptyList()
+        val productos = if (puedeCatalogo) puente.listarProductos(locId, true) else emptyList()
+        val insumos = if (puedeCatalogo) puente.listarInsumos(locId, true) else emptyList()
+        val servicios = if (puedeCatalogo) puente.listarServicios(locId, true) else emptyList()
+        val ventas = if (puedeVentas) puente.listarVentas(locId, 0L, RANGO_FIN_MS) else emptyList()
         val serieMensual = agregarVentasMensuales(ventas, ahora, 18)
-        val clientes = puente.listarClientes(locId, true)
-        val tarjetas = puente.listarTarjetas(locId)
-        val telefonos = puente.listarTelefonos(locId)
-        val auditoria = puente.listarAuditoria(locId)
+        val clientes = if (puedeCatalogo) puente.listarClientes(locId, true) else emptyList()
+        val puedePago = st.tienePermiso("sales") || st.tienePermiso("management") ||
+            (st.esPrincipal && puedeAdministrar)
+        val tarjetas = if (puedePago) {
+            puente.listarTarjetas(locId)
+        } else {
+            emptyList()
+        }
+        val telefonos = if (puedePago) {
+            puente.listarTelefonos(locId)
+        } else {
+            emptyList()
+        }
+        val auditoria = if (st.esPrincipal && puedeAdministrar) {
+            puente.listarAuditoria(locId)
+        } else {
+            emptyList()
+        }
 
         _estado.update {
             it.copy(
@@ -275,7 +382,7 @@ class AppViewModel(
     }
 
     fun navegar(destino: RutaApp) {
-        if (!_estado.value.esPrincipal && destino.soloPrincipal) {
+        if (!_estado.value.puedeAbrir(destino)) {
             notificar(
                 NivelToast.ADVERTENCIA,
                 "Acceso solo para dispositivo principal",
@@ -532,13 +639,27 @@ class AppViewModel(
         costoCentavos: Long,
         precioCentavos: Long,
         cantidadMilesimas: Long,
+    ) = crearProductoConSku(
+        nombre, categoria, null, codigoBarras,
+        costoCentavos, precioCentavos, cantidadMilesimas,
+    )
+
+    fun crearProductoConSku(
+        nombre: String,
+        categoria: String,
+        sku: String?,
+        codigoBarras: String?,
+        costoCentavos: Long,
+        precioCentavos: Long,
+        cantidadMilesimas: Long,
     ) {
         val locId = _estado.value.localOperativoId ?: return
         lanzarConError {
-            val res = puente.crearProducto(
+            val res = puente.crearProductoConSku(
                 localId = locId,
                 categoria = categoria.trim().ifEmpty { "General" },
                 nombre = nombre.trim(),
+                sku = sku?.trim()?.ifEmpty { null },
                 codigoBarras = codigoBarras?.trim()?.ifEmpty { null },
                 precioCostoCentavos = costoCentavos,
                 precioVentaCentavos = precioCentavos,

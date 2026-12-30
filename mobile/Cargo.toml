@@ -1,6 +1,6 @@
 # Workspace móvil VXP-M: Android, iOS y la fachada UniFFI que consumen.
-# El núcleo `vxp-core` de VXP se mantiene aparte; esta migración conserva la
-# fachada heredada hasta definir una equivalencia explícita entre ambos modelos.
+# La UI y los DTO nativos conservan su frontera; los contratos MIT se comparten
+# con el workspace raíz sin relicenciar el dominio heredado.
 
 [workspace]
 resolver = "2"
@@ -24,6 +24,8 @@ license = "PROPRIETARY"
 publish = false
 
 [workspace.dependencies]
+# Contratos MIT compartidos; el dominio heredado no depende de `vxp-core`.
+vxp-contracts = { path = "../crates/vxp-contracts" }
 vxpm-core = { path = "rust/crates/vxpm-core" }
 vxpm-crypto = { path = "rust/crates/vxpm-crypto" }
 vxpm-data = { path = "rust/crates/vxpm-data" }

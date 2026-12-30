@@ -8,6 +8,10 @@ function generate(options = {}) {
   return buildSeedBackup({ now: reference, days: 730, secondaryCount: 5, ...options });
 }
 
+function expectedSubtotal(unitPriceCents, quantityMilesimas) {
+  return Number((BigInt(unitPriceCents) * BigInt(quantityMilesimas) + 500n) / 1000n);
+}
+
 test('genera dos años de historial con cinco secundarias', () => {
   const { backup, stats, secondaryUsers } = generate();
   assert.equal(stats.days, 730);
@@ -21,7 +25,7 @@ test('genera dos años de historial con cinco secundarias', () => {
   assert.ok(stats.sales > 1000, `se generaron solo ${stats.sales} ventas`);
   assert.equal(stats.skippedSales, 0);
   assert.ok(stats.cancelledSales > 0);
-  assert.equal(backup.format_version, 2);
+  assert.equal(backup.format_version, 3);
   assert.equal(backup.sales.length, stats.sales);
   assert.equal(backup.branches.length, 2);
   assert.equal(backup.reservations.length, 0);
@@ -54,7 +58,8 @@ test('mantiene referencias, totales y existencias válidas', () => {
   const productIds = new Set(backup.products.map((product) => product.id));
   const customerIds = new Set(backup.customers.map((contact) => contact.id));
   const branchIds = new Set(backup.branches.map((branch) => branch.id));
-  assert.ok(backup.products.every((product) => product.stock_on_hand >= 0));
+  assert.ok(backup.products.every((product) => product.stock_on_hand_milesimas >= 0));
+  assert.ok(backup.products.every((product) => product.codigo_barras === null || typeof product.codigo_barras === 'string'));
   assert.ok(backup.products.every((product) => branchIds.has(product.branch_id)));
   assert.ok(backup.customers.every((customer) => branchIds.has(customer.branch_id)));
   assert.ok(backup.sales.every((detail) => branchIds.has(detail.sale.branch_id)));
@@ -63,14 +68,27 @@ test('mantiene referencias, totales y existencias válidas', () => {
     assert.ok(sale.lines.length > 0);
     const subtotal = sale.lines.reduce((sum, line) => {
       assert.ok(productIds.has(line.product_id));
-      assert.ok(line.quantity > 0);
-      assert.equal(line.line_total_cents, line.quantity * line.unit_price_cents);
+      assert.ok(line.quantity_milesimas > 0);
+      assert.equal(line.line_total_cents, expectedSubtotal(line.unit_price_cents, line.quantity_milesimas));
+      assert.equal(line.product_codigo_barras, backup.products.find((product) => product.id === line.product_id).codigo_barras);
       return sum + line.line_total_cents;
     }, 0);
     assert.equal(sale.total_cents, Math.max(0, subtotal + metadata.tax_cents - metadata.discount_cents));
     if (metadata.customer_id) assert.ok(customerIds.has(metadata.customer_id));
   }
 
+});
+
+test('usa el contrato de milésimas y conserva fracciones en el historial', () => {
+  const { backup } = generate();
+  const lines = backup.sales.flatMap((detail) => detail.sale.lines);
+  assert.ok(lines.some((line) => line.quantity_milesimas % 1000 !== 0));
+  assert.ok(backup.products.every((product) =>
+    Number.isSafeInteger(product.stock_on_hand_milesimas) &&
+    Number.isSafeInteger(product.stock_reserved_milesimas) &&
+    Number.isSafeInteger(product.low_stock_threshold_milesimas)
+  ));
+  assert.ok(lines.every((line) => !('quantity' in line)));
 });
 
 test('la generación es determinista para una fecha y semilla iguales', () => {
@@ -87,6 +105,6 @@ test('admite rangos cortos y cero secundarias sin fechas inválidas', () => {
     const date = Date.parse(detail.sale.created_at);
     return date >= Date.parse(stats.from) && date <= Date.parse(stats.to);
   }));
-  assert.ok(backup.products.every((product) => product.stock_on_hand >= 0));
+  assert.ok(backup.products.every((product) => product.stock_on_hand_milesimas >= 0));
   assert.throws(() => makeSecondaryUsers(-1), /mayor o igual/);
 });

@@ -11,7 +11,7 @@ pub mod error;
 pub mod nucleo;
 
 pub use dto::{
-    AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
+    AplicarSubTokenEntrada, AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
     ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto, ConfigurarSyncEntrada, ConflictoSyncDto,
     ConsolidadoDto, CrearClienteEntrada, CrearInsumoEntrada, CrearProductoEntrada,
     CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto, DetalleVentaDto,

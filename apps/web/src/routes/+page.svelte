@@ -1,16 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { getSummary, listProducts, listSales } from '#lib/api.ts';
-  import { canManageSales } from '#lib/authz.ts';
-  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, isLowStock } from '#lib/format.ts';
+  import { canManageCatalog, canManageSales, canManageUsers, canMonitor } from '#lib/authz.ts';
+  import { appMode, resolveAppMode } from '#lib/appMode.ts';
+  import { availableStock, errorMessage, formatDate, formatDay, formatMoney, formatQuantity, isLowStock } from '#lib/format.ts';
   import type { Product, Sale, Summary } from '#lib/types.ts';
   import { user } from '#lib/session.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
   import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import SalesChart from '#lib/components/SalesChart.svelte';
+  import ManagementDashboard from '#lib/components/ManagementDashboard.svelte';
 
+  let desktop = $derived(resolveAppMode(page.url.search, $appMode) === 'desktop');
   let summary: Summary | null = $state(null);
   let products: Product[] = $state([]);
   let sales: Sale[] = $state([]);
@@ -19,8 +23,9 @@
 
 
   onMount(() => {
-    void load();
-    return onBranchChange(() => { void load(); });
+    if (!desktop && canViewCommercial) void load();
+    else loading = false;
+    return onBranchChange(() => { if (!desktop && canViewCommercial) void load(); });
   });
 
   function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
@@ -40,6 +45,7 @@
   }
 
   async function load(): Promise<void> {
+    if (desktop || !canViewCommercial) { loading = false; return; }
     loading = true;
     error = '';
     try {
@@ -57,19 +63,35 @@
   // El panel muestra todas las filas cargadas; no recorta datos sin aviso.
   let recentSales = $derived(sales);
   let lowStock = $derived(products.filter(isLowStock));
-  let canWrite = $derived(canManageSales($user?.role));
+  let canWrite = $derived(canManageSales($user));
+  let canViewReports = $derived(canMonitor($user));
+  let canViewCommercial = $derived(canManageCatalog($user) || canWrite || canViewReports);
+  let canViewSales = $derived(canWrite || canViewReports);
   let chartDays = $derived(lastSevenDays(sales));
 </script>
 
-<svelte:head><title>Panel · VXP</title></svelte:head>
+<svelte:head><title>{desktop ? 'Gestión · VXP Desktop' : 'Panel · VXP'}</title></svelte:head>
 
+{#if desktop}
+  <ManagementDashboard />
+{:else}
 <div class="page-header">
   <div><h1>Panel</h1></div>
   <div class="page-actions">
-    <a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>
+    {#if canViewReports}<a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>{/if}
     {#if canWrite}<a class="button button-primary" href="/ventas"><Icon name="plus" size={18} />Nueva venta</a>{/if}
   </div>
 </div>
+
+{#if canManageUsers($user)}
+  <section class="vxp-card" aria-labelledby="admin-panel-title">
+    <div class="section-header"><div><h2 id="admin-panel-title">Administración</h2><span class="small muted">Usuarios, sucursales y configuración</span></div></div>
+    <div class="row">
+      <a class="button button-secondary" href="/usuarios">Usuarios y permisos</a>
+      <a class="button button-secondary" href="/ajustes">Ajustes y respaldos</a>
+    </div>
+  </section>
+{/if}
 
 {#if error}
   <div class="state-card vxp-card"><h2>Error</h2><p>{error}</p><button class="button button-primary" type="button" onclick={load}>Reintentar</button></div>
@@ -83,15 +105,18 @@
     <article class="vxp-card stat-card stat-card-featured"><span class="stat-label">Stock bajo</span><strong class="stat-value">{summary.low_stock}</strong></article>
   </section>
 
-  <section class="vxp-card dashboard-chart-card">
-    <div class="section-header">
-      <div><h2>Resumen de ventas</h2><span class="small muted">Últimos 7 días</span></div>
-      <a href="/reportes">Ver reportes</a>
-    </div>
-    <SalesChart days={chartDays} chartId="dashboard-revenue" />
-  </section>
+  {#if canViewReports}
+    <section class="vxp-card dashboard-chart-card">
+      <div class="section-header">
+        <div><h2>Resumen de ventas</h2><span class="small muted">Últimos 7 días</span></div>
+        <a href="/reportes">Ver reportes</a>
+      </div>
+      <SalesChart days={chartDays} chartId="dashboard-revenue" />
+    </section>
+  {/if}
 
   <div class="dashboard-grid">
+    {#if canViewSales}
     <section class="vxp-card">
       <div class="section-header"><h2>Ventas</h2><a href="/ventas">Ver todas</a></div>
       {#if recentSales.length}
@@ -102,15 +127,17 @@
         <div class="empty-state"><h3>Sin ventas</h3>{#if canWrite}<a class="button button-primary" href="/ventas">Registrar venta</a>{/if}</div>
       {/if}
     </section>
+    {/if}
 
     <div class="vxp-stack">
       <section class="vxp-card">
         <div class="section-header"><h2>Stock bajo</h2><a href="/productos">Ver productos</a></div>
         {#if lowStock.length}
-          <div class="vxp-stack">{#each lowStock as product (product.id)}<a class="row-between" href="/productos" style="color:inherit"><span class="product-line"><strong>{product.name}</strong><small class="muted">{product.sku}</small></span><span class="badge badge-warning">{availableStock(product)} uds.</span></a>{/each}</div>
+          <div class="vxp-stack">{#each lowStock as product (product.id)}<a class="row-between" href="/productos" style="color:inherit"><span class="product-line"><strong>{product.name}</strong><small class="muted">{product.sku}</small></span><span class="badge badge-warning">{formatQuantity(availableStock(product))} uds.</span></a>{/each}</div>
         {:else}<p>Sin alertas</p>{/if}
       </section>
       <section class="vxp-card vxp-card-flat"><span class="stat-label">Valor del inventario</span><strong class="stat-value">{formatMoney(summary.inventory_value_cents)}</strong></section>
     </div>
   </div>
+{/if}
 {/if}

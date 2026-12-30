@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension as _, TransactionBehavior};
 use crate::error_sql::mapear_error;
 
 /// Versión más reciente del esquema incluida en este binario (`ARQ-15`).
-pub const VERSION_ESQUEMA_ACTUAL: u32 = 1;
+pub const VERSION_ESQUEMA_ACTUAL: u32 = 2;
 
 /// Definición estática de una migración SQL versionada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +40,19 @@ pub struct RegistroMigracion {
 }
 
 /// Catálogo oficial y ordenado de migraciones de `VXPM`.
-pub const MIGRACIONES: &[Migracion] = &[Migracion {
-    version: 1,
-    descripcion:
-        "Esquema limpio inicial v1 (DB-01..DB-19, libro mayor de stock y triggers inmutables)",
-    sql: include_str!("sql/001_esquema_inicial.sql"),
-}];
+pub const MIGRACIONES: &[Migracion] = &[
+    Migracion {
+        version: 1,
+        descripcion:
+            "Esquema limpio inicial v1 (DB-01..DB-19, libro mayor de stock y triggers inmutables)",
+        sql: include_str!("sql/001_esquema_inicial.sql"),
+    },
+    Migracion {
+        version: 2,
+        descripcion: "Escala 3 y SKU independiente en metadatos y catálogo",
+        sql: include_str!("sql/002_escala_cantidad.sql"),
+    },
+];
 
 /// Lee `PRAGMA user_version` de la conexión.
 pub(crate) fn leer_user_version(conn: &Connection) -> AppResult<u32> {

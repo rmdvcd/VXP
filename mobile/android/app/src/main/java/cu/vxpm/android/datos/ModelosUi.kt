@@ -44,6 +44,8 @@ data class ErrorUi(
 
 class ExcepcionNucleoUi(val error: ErrorUi) : Exception("[${error.code}] ${error.mensaje}")
 
+private val PERMISOS_CONOCIDOS = setOf("administration", "management", "sales", "monitoring")
+
 @Immutable
 data class InfoUi(
     val version: String,
@@ -58,7 +60,19 @@ data class InfoUi(
     val rolPersistido: Boolean = false,
     val accesoRevocado: Boolean = false,
     val accesoRevocadoEnMs: Long? = null,
-)
+    val permisos: Set<String> = if (rol == RolUi.PRINCIPAL) {
+        setOf("administration", "management", "sales", "monitoring")
+    } else {
+        setOf("management", "sales", "monitoring")
+    },
+    val permisosError: String? = null,
+) {
+    /** Una lista con códigos desconocidos se trata como configuración corrupta. */
+    val permisosValidos: Boolean
+        get() = permisosError == null && permisos.all { it in PERMISOS_CONOCIDOS }
+    val tienePermisosOperativos: Boolean
+        get() = permisosValidos && permisos.isNotEmpty()
+}
 
 @Immutable
 data class VinculacionUi(
@@ -132,6 +146,8 @@ data class ProductoUi(
     val cantidadMilesimas: Long,
     val activo: Boolean,
     val creadoEnMs: Long,
+    /** SKU independiente; null cuando el registro legacy no lo tiene. */
+    val sku: String? = null,
 )
 
 @Immutable

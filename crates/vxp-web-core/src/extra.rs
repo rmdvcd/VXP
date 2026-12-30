@@ -55,7 +55,9 @@ pub struct SaleMetadata {
     pub customer_name: Option<String>,
     pub payment_method: Option<String>,
     pub notes: Option<String>,
+    #[serde(default)]
     pub discount_cents: i64,
+    #[serde(default)]
     pub tax_cents: i64,
     pub revision: u64,
     pub updated_at: DateTime<Utc>,
@@ -116,6 +118,7 @@ pub struct ReportDay {
 pub struct ReportProduct {
     pub product_id: String,
     pub product_name: String,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
     pub total_cents: i64,
 }
@@ -162,6 +165,7 @@ pub struct StockMovement {
     pub product_id: String,
     #[serde(default = "crate::model::default_branch_id")]
     pub branch_id: String,
+    #[serde(rename = "quantity_delta_milesimas")]
     pub quantity_delta: i64,
     pub reason: String,
     pub created_at: DateTime<Utc>,
@@ -173,8 +177,10 @@ pub struct StockReservation {
     pub product_id: String,
     #[serde(default = "crate::model::default_branch_id")]
     pub branch_id: String,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
     #[serde(default)]
+    #[serde(rename = "consumed_quantity_milesimas")]
     pub consumed_quantity: i64,
     pub status: String,
     pub sale_id: Option<String>,
@@ -186,6 +192,7 @@ pub struct StockReservation {
 pub struct ReservationConsumption {
     pub reservation_id: String,
     pub sale_id: String,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
 }
 
@@ -195,6 +202,7 @@ pub struct StockTransfer {
     pub product_id: String,
     pub from_branch_id: String,
     pub to_branch_id: String,
+    #[serde(rename = "quantity_milesimas")]
     pub quantity: i64,
     pub status: String,
     pub created_at: DateTime<Utc>,
@@ -211,6 +219,10 @@ pub struct BackupUser {
     pub created_at: DateTime<Utc>,
     #[serde(default)]
     pub branch_ids: Vec<String>,
+    /// `null` hereda el rol; una cadena JSON guarda el override efectivo.
+    /// El campo es opcional para aceptar respaldos legacy.
+    #[serde(default)]
+    pub permission_overrides: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

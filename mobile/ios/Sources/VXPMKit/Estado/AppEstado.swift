@@ -101,12 +101,53 @@ public final class AppEstado: ObservableObject {
         info?.rol == .secundaria && (info?.accesoRevocado ?? false)
     }
 
+    public func tienePermiso(_ codigo: String) -> Bool {
+        info?.permisosValidos == true && (info?.permisos.contains(codigo) ?? false)
+    }
+
+    private var tienePermisosOperativos: Bool {
+        info?.tienePermisosOperativos == true
+    }
+
+    public var puedeAdministrar: Bool {
+        esPrincipal && tienePermiso("administration")
+    }
+
+    public func puedeAbrir(_ ruta: RutaApp) -> Bool {
+        if ruta.soloPrincipal && !esPrincipal { return false }
+        if accesoRevocado { return ruta == .ajustes || ruta == .ayuda }
+        switch ruta {
+        case .venta, .turno:
+            return tienePermiso("sales")
+        case .pagoElectronico:
+            return tienePermiso("sales") || tienePermiso("management") || puedeAdministrar
+        case .inventario, .productos, .insumos, .servicios, .precios:
+            return tienePermiso("management")
+        case .registros:
+            return tienePermiso("monitoring") || puedeAdministrar
+        case .locales, .empleados, .licencia, .respaldo:
+            return puedeAdministrar
+        case .inicio, .perfil:
+            return tienePermisosOperativos
+        case .sincronizacion:
+            return esPrincipal ? puedeAdministrar : tienePermisosOperativos
+        case .ajustes, .ayuda:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var licenciaBloqueada: Bool {
         esPrincipal && licencia.bloquea && !mostrarOnboarding
     }
 
+    private var permisosInvalidos: Bool {
+        info?.permisosError != nil
+    }
+
     public var rutasVisibles: [RutaApp] {
-        RutaApp.allCases.filter { esPrincipal || !$0.soloPrincipal }
+        RutaApp.allCases.filter { puedeAbrir($0) }
     }
 
     public var localOperativoId: String? {
@@ -141,7 +182,7 @@ public final class AppEstado: ObservableObject {
     }
 
     public func puedeAcceder(a ruta: RutaApp) -> Bool {
-        if ruta.soloPrincipal && !esPrincipal {
+        if !puedeAbrir(ruta) {
             return false
         }
         if accesoRevocado {
@@ -154,7 +195,7 @@ public final class AppEstado: ObservableObject {
     }
 
     public func navegar(a ruta: RutaApp) {
-        if ruta.soloPrincipal && !esPrincipal {
+        if !puedeAbrir(ruta) {
             publicarToast(
                 nivel: .advertencia,
                 titulo: "Acceso restringido",
@@ -188,10 +229,18 @@ public final class AppEstado: ObservableObject {
         do {
             info = try await puente.infoNucleo()
             licencia = try await puente.estadoLicencia()
+            if permisosInvalidos || accesoRevocado || !tienePermisosOperativos {
+                limpiarDatosPorErrorPermisos()
+                mostrarOnboarding = false
+                if let info, info.rol == .secundaria, let localId = info.localAsignadoId {
+                    seleccionLocal = .unico(localId: localId)
+                }
+                return
+            }
             locales = try await puente.listarLocales(soloActivos: false)
             perfil = try await puente.obtenerPerfil()
             if locales.isEmpty {
-                mostrarOnboarding = true
+                mostrarOnboarding = esPrincipal && tienePermiso("administration")
                 limpiarDatosLocal()
                 return
             }
@@ -220,11 +269,19 @@ public final class AppEstado: ObservableObject {
         do {
             info = try await puente.infoNucleo()
             licencia = try await puente.estadoLicencia()
+            if permisosInvalidos || accesoRevocado || !tienePermisosOperativos {
+                limpiarDatosPorErrorPermisos()
+                mostrarOnboarding = false
+                if let info, info.rol == .secundaria, let localId = info.localAsignadoId {
+                    seleccionLocal = .unico(localId: localId)
+                }
+                return
+            }
             locales = try await puente.listarLocales(soloActivos: false)
             perfil = try await puente.obtenerPerfil()
             estadoSync = (try? await puente.estadoSync()) ?? EstadoSyncUi()
             bandejaSync = (try? await puente.listarBandejaSync(localId: nil, estadoFiltro: nil)) ?? []
-            conflictosSync = esPrincipal
+            conflictosSync = esPrincipal && tienePermiso("administration")
                 ? ((try? await puente.listarConflictosSync(soloPendientes: true)) ?? [])
                 : []
 
@@ -238,28 +295,58 @@ public final class AppEstado: ObservableObject {
             let desde = max(0, ahora - msEn18Meses)
             let hasta = ahora + 86_400 * 1_000
 
-            if esPrincipal {
+            let puedeAdministrar = tienePermiso("administration")
+            if esPrincipal && tienePermiso("monitoring") {
                 consolidado = try await puente.consolidado(desdeMs: desde, hastaMs: hasta, soloActivos: true)
-                vinculaciones = try await puente.listarVinculaciones(localId: nil, soloActivas: false)
             } else {
                 consolidado = nil
+            }
+            if esPrincipal && puedeAdministrar {
+                vinculaciones = try await puente.listarVinculaciones(localId: nil, soloActivas: false)
+            } else {
                 vinculaciones = []
             }
             if accesoRevocado {
                 limpiarDatosLocal()
                 return
             }
-            resumenLocal = try await puente.resumenLocal(localId: locId, desdeMs: desde, hastaMs: hasta)
-            productos = try await puente.listarProductos(localId: locId, soloActivos: false)
-            insumos = try await puente.listarInsumos(localId: locId, soloActivos: false)
-            servicios = try await puente.listarServicios(localId: locId, soloActivos: false)
-            turnoAbierto = try await puente.obtenerTurnoAbierto(localId: locId)
-            turnos = try await puente.listarTurnos(localId: locId)
-            ventas = try await puente.listarVentas(localId: locId, desdeMs: desde, hastaMs: hasta)
-            clientes = try await puente.listarClientes(localId: locId, soloActivos: false)
-            tarjetas = try await puente.listarTarjetas(localId: locId)
-            telefonos = try await puente.listarTelefonos(localId: locId)
-            auditoria = try await puente.listarAuditoria(localId: locId)
+            let puedeVentas = tienePermiso("sales") || tienePermiso("monitoring")
+            let puedeCatalogo = tienePermiso("management") || puedeVentas
+            let puedePago = tienePermiso("sales") || tienePermiso("management") || puedeAdministrar
+            if puedeVentas {
+                resumenLocal = try await puente.resumenLocal(localId: locId, desdeMs: desde, hastaMs: hasta)
+                turnoAbierto = try await puente.obtenerTurnoAbierto(localId: locId)
+                turnos = try await puente.listarTurnos(localId: locId)
+                ventas = try await puente.listarVentas(localId: locId, desdeMs: desde, hastaMs: hasta)
+            } else {
+                resumenLocal = nil
+                turnoAbierto = nil
+                turnos = []
+                ventas = []
+            }
+            if puedeCatalogo {
+                productos = try await puente.listarProductos(localId: locId, soloActivos: false)
+                insumos = try await puente.listarInsumos(localId: locId, soloActivos: false)
+                servicios = try await puente.listarServicios(localId: locId, soloActivos: false)
+                clientes = try await puente.listarClientes(localId: locId, soloActivos: false)
+            } else {
+                productos = []
+                insumos = []
+                servicios = []
+                clientes = []
+            }
+            if puedePago {
+                tarjetas = try await puente.listarTarjetas(localId: locId)
+                telefonos = try await puente.listarTelefonos(localId: locId)
+            } else {
+                tarjetas = []
+                telefonos = []
+            }
+            if esPrincipal && puedeAdministrar {
+                auditoria = try await puente.listarAuditoria(localId: locId)
+            } else {
+                auditoria = []
+            }
 
             recalcularSerieMensual(ahoraMs: ahora)
         } catch {
@@ -278,6 +365,27 @@ public final class AppEstado: ObservableObject {
             ahoraMs: ahoraMs,
             cantidadMeses: mesesGrafico
         )
+    }
+
+    private func limpiarDatosPorErrorPermisos() {
+        locales = []
+        perfil = nil
+        seleccionLocal = .todosLosLocales
+        consolidado = nil
+        vinculaciones = []
+        estadoSync = EstadoSyncUi()
+        bandejaSync = []
+        conflictosSync = []
+        qrSync = nil
+        hotspotSync = nil
+        anunciosSync = []
+        historialPreciosActual = []
+        productoHistorialId = nil
+        ultimoRespaldo = nil
+        carrito = []
+        clienteFijoId = nil
+        ordenesRetenidas = []
+        limpiarDatosLocal()
     }
 
     private func limpiarDatosLocal() {
@@ -672,22 +780,44 @@ public final class AppEstado: ObservableObject {
         ventaTexto: String,
         cantidadTexto: String
     ) async -> Bool {
+        await crearProductoConSku(
+            categoria: categoria,
+            nombre: nombre,
+            sku: nil,
+            codigoBarras: codigoBarras,
+            costoTexto: costoTexto,
+            ventaTexto: ventaTexto,
+            cantidadTexto: cantidadTexto
+        )
+    }
+
+    public func crearProductoConSku(
+        categoria: String,
+        nombre: String,
+        sku: String?,
+        codigoBarras: String?,
+        costoTexto: String,
+        ventaTexto: String,
+        cantidadTexto: String
+    ) async -> Bool {
         guard let locId = localOperativoId else { return false }
         guard let costo = FormatoCup.parsear(costoTexto),
               let precioVenta = FormatoCup.parsear(ventaTexto) else {
             publicarToast(nivel: .advertencia, titulo: Textos.t("error_importe_invalido"))
             return false
         }
-        guard let cantidad = FormatoCup.parsearCantidadUnidades(cantidadTexto.isEmpty ? "0" : cantidadTexto) else {
+        guard let cantidad = FormatoCup.parsearCantidadMilesimas(cantidadTexto.isEmpty ? "0" : cantidadTexto) else {
             publicarToast(nivel: .advertencia, titulo: Textos.t("error_cantidad_invalida"))
             return false
         }
         return await ejecutarMutacion {
             let barras = codigoBarras?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let res = try await self.puente.crearProducto(
+            let skuRecortado = sku?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let res = try await self.puente.crearProductoConSku(
                 localId: locId,
                 categoria: categoria.trimmingCharacters(in: .whitespacesAndNewlines),
                 nombre: nombre.trimmingCharacters(in: .whitespacesAndNewlines),
+                sku: (skuRecortado?.isEmpty == false) ? skuRecortado : nil,
                 codigoBarras: (barras?.isEmpty == false) ? barras : nil,
                 precioCostoCentavos: costo,
                 precioVentaCentavos: precioVenta,
