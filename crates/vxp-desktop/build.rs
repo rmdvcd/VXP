@@ -61,8 +61,8 @@ fn generate_web_assets() {
 fn main() {
     generate_web_assets();
     // El manifiesto predeterminado lee `permissions/**/*`. El permiso manual
-    // de `desktop_start` se define una sola vez, sin autogenerarlo sobre el
-    // mismo archivo durante cada compilación.
+    // de la pantalla local de Conexión se define una sola vez, sin autogenerarlo
+    // sobre el mismo archivo durante cada compilación.
     tauri_build::try_build(tauri_build::Attributes::new())
         .expect("No se pudo generar la configuración de Tauri");
 }

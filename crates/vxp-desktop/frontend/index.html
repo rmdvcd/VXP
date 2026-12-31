@@ -3,37 +3,223 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VXP</title>
+    <title>VXP · Conexión</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <main class="setup-card">
-      <div class="brand">VXP</div>
-      <h1>Abrir VXP</h1>
-      <p class="intro">Elige cómo quieres usar VXP.</p>
-      <form id="role-form">
-        <label class="role-option">
-          <input type="radio" name="role" value="primary" checked />
-          <span>
-            <strong>Este equipo</strong>
-            <small>Guarda la información aquí.</small>
-          </span>
-        </label>
-        <label class="role-option">
-          <input type="radio" name="role" value="secondary" />
-          <span>
-            <strong>Conectarse a otro equipo</strong>
-            <small>Abre el panel de otro equipo.</small>
-          </span>
-        </label>
-        <label class="field" id="server-field" hidden>
-          <span>Dirección del panel</span>
-          <input id="server-url" type="url" placeholder="http://…:8787" autocomplete="url" />
-          <small>La encontrarás en el otro equipo.</small>
-        </label>
-        <button id="start-button" type="submit">Abrir VXP</button>
-        <p id="status" role="status" aria-live="polite"></p>
-      </form>
+    <main class="connection-app">
+      <header class="app-header">
+        <div class="brand-mark" aria-hidden="true">VXP</div>
+        <div class="header-copy">
+          <p class="eyebrow">ESCRITORIO</p>
+          <h1>Conexión</h1>
+          <p>Servidores, conexiones y actividad de VXP en este equipo.</p>
+        </div>
+        <span id="active-count" class="count-pill">0 activas</span>
+      </header>
+
+      <nav class="section-tabs" aria-label="Secciones de Conexión" role="tablist">
+        <button id="tab-server" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="section-server" data-section="server">
+          Estado del servidor
+        </button>
+        <button id="tab-connections" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-connections" data-section="connections">
+          Conexiones activas
+        </button>
+        <button id="tab-users" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-users" data-section="users">
+          Usuarios
+        </button>
+        <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-console" data-section="console">
+          Consola <span>(Servidor)</span>
+        </button>
+      </nav>
+
+      <p id="status" class="status-message" role="status" aria-live="polite"></p>
+
+      <section id="section-server" class="section" role="tabpanel" aria-labelledby="tab-server">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">RESUMEN / DASHBOARD</p>
+            <h2>Estado del servidor</h2>
+            <p>Consulta el estado y prepara una nueva conexión.</p>
+          </div>
+          <button id="refresh-server" class="button secondary compact" type="button">Actualizar</button>
+        </div>
+
+        <div class="stat-grid">
+          <article class="stat-card">
+            <span class="stat-label">Servidor</span>
+            <strong id="server-status">Sin iniciar</strong>
+            <small id="server-detail">Inicia una conexión para ver su estado.</small>
+          </article>
+          <article class="stat-card">
+            <span class="stat-label">Conexión de trabajo</span>
+            <strong id="selected-role">Ninguna</strong>
+            <small id="selected-address">Selecciona una conexión activa.</small>
+          </article>
+          <article class="stat-card">
+            <span class="stat-label">Dirección de escucha</span>
+            <strong id="selected-listen">—</strong>
+            <small id="selected-mode">Loopback de forma predeterminada.</small>
+          </article>
+        </div>
+
+        <div class="two-column">
+          <form id="start-form" class="card">
+            <div class="card-heading">
+              <h3>Iniciar una conexión</h3>
+              <span class="step-label">Configuración e inicio</span>
+            </div>
+            <label class="field">
+              <span>Tipo de conexión</span>
+              <select id="start-role" name="role">
+                <option value="primary">Este equipo · servidor principal</option>
+                <option value="secondary">Otro equipo · conexión secundaria</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Dirección de escucha</span>
+              <input id="start-listen" name="listen" value="127.0.0.1:0" placeholder="127.0.0.1:8787" autocomplete="off" />
+              <small>Usa puerto 0 para elegir uno libre automáticamente.</small>
+            </label>
+            <label id="start-server-field" class="field" hidden>
+              <span>URL del servidor primario</span>
+              <input id="start-server-url" name="server_url" type="url" placeholder="http://127.0.0.1:8787" autocomplete="url" />
+              <small>La secundaria proxyará las APIs al equipo principal.</small>
+            </label>
+            <label class="check-field">
+              <input id="start-allow-lan" type="checkbox" />
+              <span>Permitir acceso desde la red local (LAN)</span>
+            </label>
+            <button id="start-button" class="button primary" type="submit">Iniciar servidor</button>
+          </form>
+
+          <div class="card existing-panel-card">
+            <div class="card-heading">
+              <h3>Ajustes y panel existente</h3>
+              <span class="step-label">PWA integrada</span>
+            </div>
+            <p>Abre las funciones ya disponibles en la aplicación, sin cambiar sus permisos.</p>
+            <button id="open-settings" class="button secondary" type="button">Abrir Ajustes <span>/ajustes</span></button>
+            <button id="open-users-short" class="button secondary" type="button">Abrir Usuarios <span>/usuarios</span></button>
+            <p class="hint">Los paneles se abren en ventanas separadas; esta pantalla permanece disponible para gestionar las conexiones.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="section-connections" class="section" role="tabpanel" aria-labelledby="tab-connections" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">DASHBOARD / GESTIÓN</p>
+            <h2>Conexiones activas</h2>
+            <p>Lista, cambia de panel, configura o detén cada servidor.</p>
+          </div>
+          <button id="refresh-connections" class="button secondary compact" type="button">Actualizar</button>
+        </div>
+
+        <div class="picker-row">
+          <label class="field inline-field">
+            <span>Conexión de trabajo</span>
+            <select id="connection-picker"></select>
+          </label>
+          <span id="connections-summary" class="muted">No hay conexiones.</span>
+        </div>
+        <div id="connections-list" class="connection-list"></div>
+
+        <div class="two-column management-grid">
+          <form id="config-form" class="card">
+            <input id="config-id" type="hidden" />
+            <div class="card-heading">
+              <h3>Configurar conexión</h3>
+              <span class="step-label">Gestión</span>
+            </div>
+            <p class="hint">Guarda los cambios y usa Reiniciar y aplicar para hacerlos efectivos.</p>
+            <label class="field">
+              <span>Tipo de conexión</span>
+              <select id="config-role">
+                <option value="primary">Este equipo · servidor principal</option>
+                <option value="secondary">Otro equipo · conexión secundaria</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Dirección de escucha</span>
+              <input id="config-listen" placeholder="127.0.0.1:0" autocomplete="off" />
+            </label>
+            <label id="config-server-field" class="field" hidden>
+              <span>URL del servidor primario</span>
+              <input id="config-server-url" type="url" placeholder="http://127.0.0.1:8787" autocomplete="url" />
+            </label>
+            <label class="check-field">
+              <input id="config-allow-lan" type="checkbox" />
+              <span>Permitir acceso desde la red local (LAN)</span>
+            </label>
+            <div class="button-row">
+              <button id="save-config" class="button primary" type="submit">Guardar configuración</button>
+              <button id="restart-connection" class="button secondary" type="button">Reiniciar y aplicar</button>
+            </div>
+          </form>
+
+          <div class="card management-actions">
+            <div class="card-heading">
+              <h3>Acciones de la conexión</h3>
+              <span class="step-label">Servidor activo</span>
+            </div>
+            <button id="open-panel" class="button primary" type="button">Cambiar de panel</button>
+            <button id="open-settings-selected" class="button secondary" type="button">Abrir Ajustes</button>
+            <button id="stop-connection" class="button danger" type="button">Detener conexión</button>
+            <p class="hint">Detener conserva la conexión en la lista y sus registros para que puedas reinspeccionarla o reiniciarla.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="section-users" class="section" role="tabpanel" aria-labelledby="tab-users" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">ESTADO / GESTIÓN</p>
+            <h2>Usuarios</h2>
+            <p>Consulta el estado y accede a la gestión ya existente en la PWA.</p>
+          </div>
+        </div>
+        <div class="two-column">
+          <article class="card status-card">
+            <span class="stat-label">Estado de Usuarios</span>
+            <strong id="users-status">Requiere una conexión activa</strong>
+            <p id="users-detail">La información de usuarios y sus permisos se consulta en el panel existente.</p>
+          </article>
+          <div class="card">
+            <div class="card-heading">
+              <h3>Gestión de Usuarios</h3>
+              <span class="step-label">/usuarios</span>
+            </div>
+            <p>Abre el panel existente para ver el estado, administrar usuarios y conservar sus permisos.</p>
+            <button id="open-users-management" class="button primary" type="button">Abrir gestión de Usuarios</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="section-console" class="section" role="tabpanel" aria-labelledby="tab-console" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">REGISTROS DEL SERVIDOR</p>
+            <h2>Consola (Servidor)</h2>
+            <p>Mensajes, errores y registros generados por los servidores VXP.</p>
+          </div>
+          <button id="refresh-logs" class="button secondary compact" type="button">Actualizar registros</button>
+        </div>
+        <div class="console-toolbar">
+          <label class="field inline-field">
+            <span>Conexión</span>
+            <select id="log-connection"></select>
+          </label>
+          <label class="check-field">
+            <input id="errors-only" type="checkbox" />
+            <span>Mostrar solo errores</span>
+          </label>
+        </div>
+        <div id="log-list" class="log-list" role="log" aria-live="polite" aria-label="Registros del servidor">
+          <p class="empty-state">Aún no hay registros para mostrar.</p>
+        </div>
+        <p class="hint">Esta consola no es una terminal del sistema ni una consola HTTP. “Servidor general” incluye eventos internos de VXP; cada conexión conserva sus mensajes de ciclo de vida y proxy. Los registros se guardan en memoria, con un máximo de 500 entradas por buffer.</p>
+      </section>
     </main>
     <script src="/app.js"></script>
   </body>
