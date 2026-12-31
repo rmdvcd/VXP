@@ -1,4 +1,9 @@
 import type { Settings } from './types';
+import {
+  configureCurrencyBase,
+  convertCentsToDisplay,
+  getCurrencyPreference
+} from './currency';
 
 let regional: Settings = {
   currency: 'USD',
@@ -11,6 +16,7 @@ let dateFormatter: Intl.DateTimeFormat | null = null;
 
 export function configureFormatting(input: Partial<Settings>): void {
   regional = { ...regional, ...input };
+  configureCurrencyBase(regional.currency);
   moneyFormatter = null;
   dateFormatter = null;
 }
@@ -19,12 +25,12 @@ export function getFormattingSettings(): Settings {
   return { ...regional };
 }
 
-function money(): Intl.NumberFormat {
-  if (!moneyFormatter) {
+function money(currency: string): Intl.NumberFormat {
+  if (!moneyFormatter || moneyFormatter.resolvedOptions().currency !== currency) {
     try {
       moneyFormatter = new Intl.NumberFormat(regional.locale, {
         style: 'currency',
-        currency: regional.currency,
+        currency,
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
       });
@@ -54,7 +60,14 @@ function date(): Intl.DateTimeFormat {
 
 export function formatMoney(cents: number): string {
   if (!Number.isFinite(cents)) return '—';
-  return money().format(cents / 100);
+  const preference = getCurrencyPreference();
+  const converted = convertCentsToDisplay(cents, regional.currency, preference);
+  if (converted === null) {
+    // No cambiamos de moneda ni estimamos una tasa: el importe queda oculto
+    // hasta que el usuario proporcione una conversión válida.
+    return '—';
+  }
+  return money(preference.selected).format(converted / 100);
 }
 
 export function formatDate(value: string | number): string {

@@ -3,14 +3,14 @@
 
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { downloadCsv, downloadJson, getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
+  import { getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
   import { availableStock, errorMessage, formatDate, formatDay, formatMoney, formatQuantity } from '#lib/format.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
   import type { AdvancedReport, Product, Sale, Summary } from '#lib/types.ts';
   import { onBranchChange } from '#lib/branchEvents.ts';
-  import Icon from '#lib/components/Icon.svelte';
   import Feedback from '#lib/components/Feedback.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
+  import TableTools from '#lib/components/TableTools.svelte';
 
   let summary: Summary | null = $state(null);
   let lowStock: Product[] = $state([]);
@@ -18,7 +18,8 @@
   let advanced: AdvancedReport | null = $state(null);
   let loading = $state(true);
   let error = $state('');
-  let exporting = $state('');
+  let sortNewest = $state(true);
+  let hideEmptySales = $state(true);
   let from = $state(isoDay(new Date(Date.now() - 29 * 86_400_000)));
   let to = $state(isoDay(new Date()));
 
@@ -30,12 +31,22 @@
     return onBranchChange(() => { void load(); });
   });
 
+  function selectedRange(): { start: number; end: number } | null {
+    const start = Date.parse(`${from}T00:00:00Z`);
+    const end = Date.parse(`${to}T00:00:00Z`) + 86_400_000;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) return null;
+    return { start, end };
+  }
+
   async function load(): Promise<void> {
     loading = true;
     error = '';
     try {
-      // Si el reporte avanzado no está disponible, el resumen sigue usable.
-      const advancedRequest = getAdvancedReport().catch(() => null);
+      // El reporte agregado usa exactamente el mismo rango visible en el form.
+      const range = selectedRange();
+      const advancedRequest = range
+        ? getAdvancedReport(range.start, range.end).catch(() => null)
+        : Promise.resolve(null);
       [summary, lowStock, sales, advanced] = await Promise.all([getSummary(), getLowStock(), listSales(), advancedRequest]);
     } catch (cause) {
       if (cause instanceof Error && 'status' in cause && cause.status === 401) await goto('/acceso');
@@ -43,38 +54,32 @@
     } finally { loading = false; }
   }
 
-  function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = new Date();
-      date.setUTCHours(0, 0, 0, 0);
-      date.setUTCDate(date.getUTCDate() - (6 - index));
-      const next = new Date(date);
-      next.setUTCDate(next.getUTCDate() + 1);
-      const total = salesToGroup.filter((sale) => {
-        if (isSaleCancelled(sale.id)) return false;
-        const created = new Date(sale.created_at);
-        return created >= date && created < next;
-      }).reduce((sum, sale) => sum + sale.total_cents, 0);
-      return { label: formatDay(date.toISOString().slice(0, 10)), total };
-    });
+  function daysForSelectedRange(salesToGroup: Sale[]): { label: string; total: number }[] {
+    const range = selectedRange();
+    if (!range) return [];
+    const totals = new Map<string, number>();
+    for (const sale of salesToGroup) {
+      if (isSaleCancelled(sale.id)) continue;
+      const created = Date.parse(sale.created_at);
+      if (!Number.isFinite(created) || created < range.start || created >= range.end) continue;
+      const day = new Date(created).toISOString().slice(0, 10);
+      totals.set(day, (totals.get(day) || 0) + sale.total_cents);
+    }
+    return [...totals.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([day, total]) => ({ label: formatDay(day), total }));
   }
 
   async function applyRange(): Promise<void> {
-    const start = Date.parse(`${from}T00:00:00Z`);
-    const end = Date.parse(`${to}T00:00:00Z`) + 86_400_000;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) { error = 'Selecciona un rango de fechas válido.'; return; }
+    const range = selectedRange();
+    if (!range) { error = 'Selecciona un rango de fechas válido.'; return; }
     error = '';
-    try { advanced = await getAdvancedReport(start, end); }
+    try { advanced = await getAdvancedReport(range.start, range.end); }
     catch (cause) { error = errorMessage(cause); }
   }
 
-  async function exportFile(kind: 'products' | 'sales', format: 'csv' | 'json'): Promise<void> {
-    exporting = `${kind}-${format}`;
-    error = '';
-    try { if (format === 'csv') await downloadCsv(kind); else await downloadJson(kind); }
-    catch (cause) { error = errorMessage(cause); }
-    finally { exporting = ''; }
-  }
+  function toggleSort(): void { sortNewest = !sortNewest; }
+  function toggleEmptySales(): void { hideEmptySales = !hideEmptySales; }
   function chartDays(report: AdvancedReport | null, fallback: { label: string; total: number }[]): { label: string; total: number }[] {
     if (report && report.days.length > 0) {
       return report.days.map((day) => ({ label: formatDay(day.day), total: day.total_cents }));
@@ -82,7 +87,10 @@
     return fallback;
   }
 
-  let fallbackDays = $derived(lastSevenDays(sales));
+  let visibleSales = $derived(sales
+    .filter((sale) => !hideEmptySales || sale.lines.length > 0)
+    .sort((a, b) => sortNewest ? b.created_at.localeCompare(a.created_at) : a.created_at.localeCompare(b.created_at)));
+  let fallbackDays = $derived(daysForSelectedRange(sales));
   let days = $derived(chartDays(advanced, fallbackDays));
   let maxRevenue = $derived(Math.max(...days.map((day) => day.total), 1));
   let chartLabel = $derived(days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', '));
@@ -91,10 +99,7 @@
 <svelte:head><title>Reportes · VXP</title></svelte:head>
 
 <PageHeader title="Reportes">
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('products', 'csv')}><Icon name="download" size={18} />{exporting === 'products-csv' ? 'Generando…' : 'Productos CSV'}</button>
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('products', 'json')}><Icon name="download" size={18} />{exporting === 'products-json' ? 'Generando…' : 'Productos JSON'}</button>
-  <button class="button button-secondary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('sales', 'csv')}><Icon name="download" size={18} />{exporting === 'sales-csv' ? 'Generando…' : 'Ventas CSV'}</button>
-  <button class="button button-primary" type="button" disabled={Boolean(exporting)} onclick={() => exportFile('sales', 'json')}><Icon name="download" size={18} />{exporting === 'sales-json' ? 'Generando…' : 'Ventas JSON'}</button>
+  <TableTools title="Reporte de ventas" headers={['Venta', 'Fecha', 'Líneas', 'Total']} rows={visibleSales.map((sale) => [sale.id, sale.created_at, sale.lines.length, sale.total_cents])} filename="vxp-reporte-ventas" onSort={toggleSort} onFilter={toggleEmptySales} />
 </PageHeader>
 <Feedback {error} />
 
@@ -106,15 +111,15 @@
     <article class="vxp-card stat-card"><span class="stat-label">Operaciones</span><strong class="stat-value">{sales.length}</strong><span class="stat-note">Ventas en el historial</span></article>
   </section>
 
-  <section class="vxp-card" style="margin-bottom:1.25rem"><div class="section-header"><div><h2>Rango de ventas</h2></div>{#if advanced}<span class="badge badge-primary">{advanced.sales_count} ventas</span>{/if}</div>
+  <section class="vxp-card" data-detail="advanced" style="margin-bottom:1.25rem"><div class="section-header"><div><h2>Rango de ventas</h2></div>{#if advanced}<span class="badge badge-primary">{advanced.sales_count} ventas</span>{/if}</div>
     <form class="row" onsubmit={preventDefault(applyRange)}><div class="field"><label for="report-from">Desde</label><input id="report-from" type="date" bind:value={from} required /></div><div class="field"><label for="report-to">Hasta</label><input id="report-to" type="date" bind:value={to} required /></div><button class="button button-secondary" type="submit">Aplicar rango</button></form>
     {#if advanced}<div class="stats-grid" style="margin:1rem 0 0"><article class="vxp-card stat-card"><span class="stat-label">Total del rango</span><strong class="stat-value">{formatMoney(advanced.total_cents)}</strong></article><article class="vxp-card stat-card"><span class="stat-label">Ticket medio</span><strong class="stat-value">{formatMoney(advanced.average_ticket_cents)}</strong></article></div>{/if}
   </section>
 
   <div class="dashboard-grid">
-    <section class="vxp-card"><div class="section-header"><div><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos de los últimos días: ${chartLabel}`}>{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}</div></section>
-    <section class="vxp-card"><div class="section-header"><div><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div>{#if lowStock.length}<div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{formatQuantity(availableStock(product))} uds.</span></td></tr>{/each}</tbody></table></div>{:else}<p>Sin alertas</p>{/if}</section>
+    <section class="vxp-card" data-detail="advanced"><div class="section-header"><div><h2>Ingresos por día</h2></div></div><div class="chart" role="img" aria-label={`Ingresos del rango seleccionado: ${chartLabel || 'sin datos'}`}>{#if days.length}{#each days as day}<div class="chart-bar-wrap"><div class="chart-bar" style={`height:${Math.max(4, (day.total / maxRevenue) * 140)}px`} title={formatMoney(day.total)}></div><span class="chart-label">{day.label}<br />{formatMoney(day.total)}</span></div>{/each}{:else}<p class="small">Sin ventas en el rango seleccionado.</p>{/if}</div></section>
+    {#if lowStock.length}<section class="vxp-card" data-detail="advanced"><div class="section-header"><div><h2>Stock bajo</h2></div><span class="badge badge-warning">{lowStock.length}</span></div><div class="table-wrap"><table><tbody>{#each lowStock as product (product.id)}<tr><td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}</small></td><td data-label="Disponible"><span class="badge badge-warning">{formatQuantity(availableStock(product))} uds.</span></td></tr>{/each}</tbody></table></div></section>{/if}
   </div>
 
-  {#if advanced?.top_products.length}<section class="vxp-card" style="margin-top:1.25rem"><div class="section-header"><div><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{formatQuantity(product.quantity_milesimas)}</td><td data-label="Total">{formatMoney(product.total_cents)}</td></tr>{/each}</tbody></table></div></section>{/if}
+  {#if advanced?.top_products.length}<section class="vxp-card" data-detail="complete" style="margin-top:1.25rem"><div class="section-header"><div><h2>Productos más vendidos</h2></div></div><div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Total</th></tr></thead><tbody>{#each advanced.top_products as product (product.product_id)}<tr><td data-label="Producto"><strong>{product.product_name}</strong></td><td data-label="Cantidad">{formatQuantity(product.quantity_milesimas)}</td><td data-label="Total"><strong>{formatMoney(product.total_cents)}</strong></td></tr>{/each}</tbody></table></div></section>{/if}
 {/if}

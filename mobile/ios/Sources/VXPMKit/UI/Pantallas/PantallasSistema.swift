@@ -279,15 +279,11 @@ public struct PantallaAjustes: View {
         let paleta = VXPMTheme.paleta(para: colorScheme)
         ScrollView {
             VStack(alignment: .leading, spacing: VXPMEspaciado.md) {
-                TarjetaSeccion(titulo: "Apariencia", subtitulo: "Tokens WCAG AA claro y oscuro (UI-14)") {
-                    HStack(spacing: VXPMEspaciado.xs) {
-                        ForEach(PreferenciaTema.allCases, id: \.self) { tema in
-                            ChipFiltro(tema.etiqueta, seleccionado: estado.preferenciaTema == tema) {
-                                estado.preferenciaTema = tema
-                            }
-                            .accessibilityIdentifier("tema-\(tema.rawValue)")
-                        }
-                    }
+                TarjetaSeccion(titulo: "Apariencia", subtitulo: "El tema sigue al sistema operativo") {
+                    Text("La interfaz usa el ajuste Claro u Oscuro del sistema operativo y se actualiza automáticamente.")
+                        .font(.callout)
+                        .foregroundStyle(paleta.textoSecundario)
+                        .accessibilityIdentifier("tema-sistema-informacion")
                 }
 
                 TarjetaSeccion(

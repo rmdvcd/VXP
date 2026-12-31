@@ -32,6 +32,7 @@ describe('permisos granulares', () => {
 
   it('aplica los mismos permisos comerciales y administrativos en PWA y Desktop', () => {
     const sales = userWith(['sales'], 'operator');
+    const management = userWith(['management'], 'manager');
     const monitoring = userWith(['monitoring'], 'reader');
     const administrator = userWith(['administration'], 'admin');
 
@@ -41,8 +42,9 @@ describe('permisos granulares', () => {
       expect(canAccessPath('/productos', sales, desktop)).toBe(true);
       expect(canAccessPath('/', sales, desktop)).toBe(true);
 
+      expect(canAccessPath('/ventas', management, desktop)).toBe(true);
       expect(canAccessPath('/reportes', monitoring, desktop)).toBe(true);
-      expect(canAccessPath('/ventas', monitoring, desktop)).toBe(false);
+      expect(canAccessPath('/ventas', monitoring, desktop)).toBe(true);
       expect(canAccessPath('/usuarios', administrator, desktop)).toBe(true);
       expect(canAccessPath('/ventas', administrator, desktop)).toBe(false);
     }

@@ -45,7 +45,6 @@ import cu.vxpm.android.textos.texto
 import cu.vxpm.android.datos.LicenciaUi
 import cu.vxpm.android.datos.ModoUsoUi
 import cu.vxpm.android.datos.NivelToast
-import cu.vxpm.android.datos.PreferenciaTema
 import cu.vxpm.android.datos.RolUi
 import cu.vxpm.android.estado.AppViewModel
 import cu.vxpm.android.estado.EstadoAppUi
@@ -316,20 +315,11 @@ fun PantallaAjustes(estado: EstadoAppUi, vm: AppViewModel, modifier: Modifier = 
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(Textos.ui_tema_visual.texto(), style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        PreferenciaTema.CLARO to "Claro",
-                        PreferenciaTema.OSCURO to "Oscuro",
-                        PreferenciaTema.SISTEMA to "Sistema",
-                    ).forEach { (pref, etq) ->
-                        FilterChip(
-                            selected = estado.tema == pref,
-                            onClick = { vm.cambiarTema(pref) },
-                            label = { Text(etq) },
-                            modifier = Modifier.defaultMinSize(minWidth = VXPMTactil.minimo, minHeight = VXPMTactil.minimo),
-                        )
-                    }
-                }
+                Text(
+                    "El tema sigue al sistema operativo y se actualiza automáticamente.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

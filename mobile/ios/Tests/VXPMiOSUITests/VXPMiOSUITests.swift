@@ -241,11 +241,14 @@ final class VXPMiOSUITests: XCTestCase {
             let vistaAjustes = app.descendants(matching: .any)
                 .matching(identifier: "vista-ajustes")
                 .firstMatch
-            let chipTema = app.buttons["tema-sistema"]
+            let infoTema = app.staticTexts["tema-sistema-informacion"]
+            let chipTemaManual = app.buttons["tema-sistema"]
             let abrio = vistaAjustes.waitForExistence(timeout: 8)
-                || chipTema.waitForExistence(timeout: 4)
+                || infoTema.waitForExistence(timeout: 4)
             let controles = app.buttons.allElementsBoundByIndex.prefix(8).map(\.identifier)
             XCTAssertTrue(abrio, "Ajustes no abrió; botones=\(controles)")
+            XCTAssertTrue(infoTema.exists, "Debe indicar que el tema sigue al sistema")
+            XCTAssertFalse(chipTemaManual.exists, "No debe quedar el selector manual de tema")
         }
     }
 }

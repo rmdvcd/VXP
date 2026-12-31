@@ -6,7 +6,6 @@ import SwiftUI
 public final class AppEstado: ObservableObject {
     public let puente: any PuenteNucleo
     private let relojMs: @Sendable () -> Int64
-    private let defaults: UserDefaults?
 
     // Estado global
     @Published public var cargando = false
@@ -15,10 +14,8 @@ public final class AppEstado: ObservableObject {
     @Published public var errorFatal: ErrorUi?
     @Published public var mostrarOnboarding = false
 
-    // Preferencias de UI (no datos de negocio)
-    @Published public var preferenciaTema: PreferenciaTema {
-        didSet { defaults?.set(preferenciaTema.rawValue, forKey: "mvx_tema") }
-    }
+    // El tema del sistema no se guarda como preferencia de la aplicación.
+    public var preferenciaTema: PreferenciaTema { .sistema }
 
     // Navegación y filtros
     @Published public var rutaActual: RutaApp = .inicio
@@ -71,23 +68,12 @@ public final class AppEstado: ObservableObject {
     ) {
         self.puente = puente
         self.relojMs = relojMs
-        let prefs = persistirPreferencias ? UserDefaults.standard : nil
-        self.defaults = prefs
-        if let rawTema = prefs?.string(forKey: "mvx_tema"),
-           let tema = PreferenciaTema(rawValue: rawTema) {
-            self.preferenciaTema = tema
-        } else {
-            self.preferenciaTema = .sistema
-        }
+        // El parámetro se conserva por compatibilidad con las pruebas y el host;
+        // el tema del sistema ya no se lee ni se persiste en UserDefaults.
+        _ = persistirPreferencias
     }
 
-    public var esquemaColorPreferido: ColorScheme? {
-        switch preferenciaTema {
-        case .sistema: return nil
-        case .claro: return .light
-        case .oscuro: return .dark
-        }
-    }
+    public var esquemaColorPreferido: ColorScheme? { nil }
 
     public var esPrincipal: Bool {
         (info?.rol ?? .principal) == .principal

@@ -76,6 +76,26 @@
     <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" /><path d="M12 9v4M12 17h.01" />
   {:else if name === 'check'}
     <path d="m5 12 4 4L19 6" />
+  {:else if name === 'moneda'}
+    <circle cx="12" cy="12" r="9" /><path d="M15.5 8.5c-.7-1-1.8-1.5-3.5-1.5-2 0-3.5 1-3.5 2.5s1.5 2 3.5 2.5 3.5 1 3.5 2.5-1.5 2.5-3.5 2.5c-1.7 0-2.8-.5-3.5-1.5M12 5v14" />
+  {:else if name === 'filter'}
+    <path d="M3 5h18l-7 8v6l-4 2v-8Z" />
+  {:else if name === 'sort'}
+    <path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3" />
+  {:else if name === 'pdf' || name === 'excel'}
+    <path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v5h5M9 13h6M9 17h6" />
+  {:else if name === 'image'}
+    <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" />
+  {:else if name === 'home'}
+    <path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-6h6v6" />
+  {:else if name === 'inventory'}
+    <path d="m3 8 9-5 9 5-9 5-9-5ZM3 8v8l9 5 9-5V8M7.5 5.5l9 5" />
+  {:else if name === 'payment'}
+    <rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20M6 15h4" />
+  {:else if name === 'profit'}
+    <path d="M3 17 9 11l4 4 8-9M15 6h6v6" />
+  {:else if name === 'recent'}
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
   {:else}
     <path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="m3 8 9 5 9-5M3 8v8l9 5 9-5V8" />
   {/if}
