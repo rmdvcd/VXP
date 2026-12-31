@@ -1,17 +1,39 @@
-# Permiso manual de la aplicación para la ventana local de conexiones.
+# Permisos de la ventana local de Conexión. Las ventanas PWA no reciben esta capability.
 
 [[permission]]
 identifier = "allow-desktop-start"
-description = "Enables the desktop_start command without any pre-configured scope."
+description = "Permite gestionar servidores, conexiones, ventanas y registros desde la pantalla local de Conexión."
 
 [permission.commands]
-allow = ["desktop_start"]
+allow = [
+    "desktop_start",
+    "desktop_start_connection",
+    "desktop_connections",
+    "desktop_select_connection",
+    "desktop_connection_logs",
+    "desktop_server_logs",
+    "desktop_open_connection",
+    "desktop_configure_connection",
+    "desktop_restart_connection",
+    "desktop_stop_connection",
+]
 deny = []
 
 [[permission]]
 identifier = "deny-desktop-start"
-description = "Denies the desktop_start command without any pre-configured scope."
+description = "Deniega los comandos de gestión de la pantalla local de Conexión."
 
 [permission.commands]
 allow = []
-deny = ["desktop_start"]
+deny = [
+    "desktop_start",
+    "desktop_start_connection",
+    "desktop_connections",
+    "desktop_select_connection",
+    "desktop_connection_logs",
+    "desktop_server_logs",
+    "desktop_open_connection",
+    "desktop_configure_connection",
+    "desktop_restart_connection",
+    "desktop_stop_connection",
+]

@@ -2,8 +2,11 @@ use std::{
     collections::HashSet,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::Duration,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -15,13 +18,20 @@ use axum::{
     Router,
 };
 use reqwest::Url;
+use serde_json::{json, Value};
 use tauri::{
     menu::{Menu, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, State as TauriState,
 };
 use tokio::task::JoinHandle;
-use vxp_server::{db::Database, handlers::MAX_BODY_BYTES, AppState};
+use vxp_server::tracing_support::tracing_subscriber::layer::SubscriberExt;
+use vxp_server::{
+    db::Database,
+    handlers::MAX_BODY_BYTES,
+    tracing_support::{tracing, tracing_subscriber},
+    AppState,
+};
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -44,6 +54,13 @@ impl Role {
         match self {
             Self::Primary => "Este equipo",
             Self::Secondary => "Otro equipo",
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Secondary => "secondary",
         }
     }
 }
@@ -137,27 +154,265 @@ impl DesktopConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+impl LogLevel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ServerLogEntry {
+    timestamp: u64,
+    level: LogLevel,
+    message: String,
+}
+
+impl ServerLogEntry {
+    fn to_json(&self) -> Value {
+        json!({
+            "timestamp": self.timestamp,
+            "level": self.level.as_str(),
+            "message": self.message.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct ServerLogs {
+    entries: Arc<Mutex<Vec<ServerLogEntry>>>,
+}
+
+impl ServerLogs {
+    const MAX_ENTRIES: usize = 500;
+
+    fn push(&self, level: LogLevel, message: impl Into<String>) {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or_default();
+        let Ok(mut entries) = self.entries.lock() else {
+            return;
+        };
+        if entries.len() >= Self::MAX_ENTRIES {
+            entries.remove(0);
+        }
+        entries.push(ServerLogEntry {
+            timestamp,
+            level,
+            message: message.into(),
+        });
+    }
+
+    fn push_both(&self, global: &ServerLogs, level: LogLevel, message: impl Into<String>) {
+        let message = message.into();
+        if Arc::ptr_eq(&self.entries, &global.entries) {
+            self.push(level, message);
+            return;
+        }
+        self.push(level, message.clone());
+        global.push(level, message);
+    }
+
+    fn snapshot(&self) -> Vec<ServerLogEntry> {
+        self.entries
+            .lock()
+            .map(|entries| entries.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone)]
+struct DesktopLogLayer {
+    logs: ServerLogs,
+}
+
+#[derive(Default)]
+struct LogMessageVisitor {
+    parts: Vec<String>,
+}
+
+impl LogMessageVisitor {
+    fn record(&mut self, field: &tracing::field::Field, value: &str) {
+        let part = if field.name() == "message" {
+            value.trim_matches('"').to_owned()
+        } else {
+            format!("{}={}", field.name(), value)
+        };
+        if !part.is_empty() {
+            self.parts.push(part);
+        }
+    }
+}
+
+impl tracing::field::Visit for LogMessageVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.record(field, &format!("{value:?}"));
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.record(field, value);
+    }
+}
+
+impl<S> tracing_subscriber::layer::Layer<S> for DesktopLogLayer
+where
+    S: tracing::Subscriber,
+{
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _context: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if !event.metadata().target().starts_with("vxp_server") {
+            return;
+        }
+        let level = if event.metadata().level() == &tracing::Level::ERROR {
+            LogLevel::Error
+        } else if event.metadata().level() == &tracing::Level::WARN {
+            LogLevel::Warning
+        } else {
+            LogLevel::Info
+        };
+        let mut visitor = LogMessageVisitor::default();
+        event.record(&mut visitor);
+        let message = visitor.parts.join(" ");
+        let message = if message.is_empty() {
+            event.metadata().name().to_owned()
+        } else {
+            format!("{}: {}", event.metadata().target(), message)
+        };
+        self.logs.push(level, message);
+    }
+}
+
+struct ServerIdentity {
+    id: u64,
+    window_label: String,
+    logs: ServerLogs,
+    global_logs: ServerLogs,
+}
+
 struct RunningServer {
+    id: u64,
     window_url: String,
+    window_label: String,
     role: Role,
-    _task: JoinHandle<()>,
+    config: DesktopConfig,
+    active_config: DesktopConfig,
+    logs: ServerLogs,
+    global_logs: ServerLogs,
+    task: Option<JoinHandle<()>>,
+    stopped: bool,
+}
+
+impl RunningServer {
+    fn is_active(&self) -> bool {
+        !self.stopped && self.task.as_ref().is_some_and(|task| !task.is_finished())
+    }
+
+    fn stop(&mut self) -> Option<JoinHandle<()>> {
+        if self.stopped {
+            return None;
+        }
+        self.stopped = true;
+        self.logs.push_both(
+            &self.global_logs,
+            LogLevel::Info,
+            format!("Servidor {} detenido", self.role.label()),
+        );
+        self.task.take().map(|task| {
+            task.abort();
+            task
+        })
+    }
 }
 
 impl Drop for RunningServer {
     fn drop(&mut self) {
-        self._task.abort();
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ConnectionInfo {
+    id: u64,
+    role: Role,
+    role_label: &'static str,
+    url: String,
+    window_label: String,
+    active: bool,
+    logs: ServerLogs,
+    config: DesktopConfig,
+    active_config: DesktopConfig,
+}
+
+impl ConnectionInfo {
+    fn from_server(server: &RunningServer) -> Self {
+        Self {
+            id: server.id,
+            role: server.role,
+            role_label: server.role.label(),
+            url: server.window_url.clone(),
+            window_label: server.window_label.clone(),
+            active: server.is_active(),
+            logs: server.logs.clone(),
+            config: server.config.clone(),
+            active_config: server.active_config.clone(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "role": self.role.as_str(),
+            "role_label": self.role_label,
+            "configured_role": self.config.role.as_str(),
+            "configured_role_label": self.config.role.label(),
+            "url": self.url.clone(),
+            "active": self.active,
+            "listen": self.config.listen.clone(),
+            "server_url": self.config.server_url.clone(),
+            "allow_lan": self.config.allow_lan,
+            "active_listen": self.active_config.listen.clone(),
+            "active_server_url": self.active_config.server_url.clone(),
+            "active_allow_lan": self.active_config.allow_lan,
+        })
     }
 }
 
 #[derive(Default)]
 struct DesktopState {
     servers: Mutex<Vec<RunningServer>>,
+    selected_connection: Mutex<Option<u64>>,
+    logs: ServerLogs,
+    operation: tokio::sync::Mutex<()>,
+}
+
+static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn allocate_connection_id() -> u64 {
+    NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Clone)]
 struct SecondaryState {
     base_url: String,
     client: reqwest::Client,
+    logs: ServerLogs,
+    global_logs: ServerLogs,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -210,6 +465,22 @@ fn validate_listen(config: &DesktopConfig, address: SocketAddr) -> Result<(), St
         return Err("Para escuchar en LAN debes usar --allow-lan".into());
     }
     Ok(())
+}
+
+fn validate_config(config: &DesktopConfig) -> Result<SocketAddr, String> {
+    let address: SocketAddr = config
+        .listen
+        .parse()
+        .map_err(|error| format!("Dirección de escucha no válida: {error}"))?;
+    validate_listen(config, address)?;
+    if config.role == Role::Secondary {
+        let server_url = config
+            .server_url
+            .as_deref()
+            .ok_or_else(|| "La instancia secundaria necesita una URL del primario".to_owned())?;
+        normalize_server_url(server_url)?;
+    }
+    Ok(address)
 }
 
 fn local_window_url(address: SocketAddr) -> String {
@@ -406,6 +677,11 @@ async fn proxy_request(
         Ok(response) => response,
         Err(error) => {
             eprintln!("VXP proxy: {error}");
+            state.logs.push_both(
+                &state.global_logs,
+                LogLevel::Error,
+                format!("Error de conexión con el primario: {error}"),
+            );
             return text_response(
                 StatusCode::BAD_GATEWAY,
                 "No se pudo conectar con el otro equipo. Inténtalo de nuevo.",
@@ -419,6 +695,11 @@ async fn proxy_request(
         Ok(contents) => contents,
         Err(error) => {
             eprintln!("VXP proxy: {error}");
+            state.logs.push_both(
+                &state.global_logs,
+                LogLevel::Error,
+                format!("Error al leer la respuesta del primario: {error}"),
+            );
             return text_response(
                 StatusCode::BAD_GATEWAY,
                 "No se pudo leer la respuesta. Inténtalo de nuevo.",
@@ -457,25 +738,65 @@ fn spawn_server(
     application: Router,
     role: Role,
     window_url: String,
+    config: DesktopConfig,
+    identity: ServerIdentity,
 ) -> RunningServer {
+    let ServerIdentity {
+        id,
+        window_label,
+        logs,
+        global_logs,
+    } = identity;
+    logs.push_both(
+        &global_logs,
+        LogLevel::Info,
+        format!("Servidor {} iniciado en {}", role.label(), window_url),
+    );
+    let task_logs = logs.clone();
+    let task_global_logs = global_logs.clone();
+    let task_role = role;
     let task = tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, application).await {
-            eprintln!("VXP {}: {error}", role.label());
+            let message = format!("Error del servidor {}: {error}", task_role.label());
+            eprintln!("VXP: {message}");
+            task_logs.push_both(&task_global_logs, LogLevel::Error, message);
         }
+        task_logs.push_both(
+            &task_global_logs,
+            LogLevel::Info,
+            format!("Servidor {} finalizado", task_role.label()),
+        );
     });
     RunningServer {
+        id,
         window_url,
+        window_label,
         role,
-        _task: task,
+        active_config: config.clone(),
+        config,
+        logs,
+        global_logs,
+        task: Some(task),
+        stopped: false,
     }
 }
 
+#[cfg(test)]
 async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
-    let address: SocketAddr = config
-        .listen
-        .parse()
-        .map_err(|error| format!("Dirección de escucha no válida: {error}"))?;
-    validate_listen(&config, address)?;
+    let id = allocate_connection_id();
+    let window_label = format!("connection-{id}");
+    let logs = ServerLogs::default();
+    start_server_with_identity(config, id, window_label, logs.clone(), logs).await
+}
+
+async fn start_server_with_identity(
+    config: DesktopConfig,
+    id: u64,
+    window_label: String,
+    logs: ServerLogs,
+    global_logs: ServerLogs,
+) -> Result<RunningServer, String> {
+    let address = validate_config(&config)?;
     if !address.ip().is_loopback() && config.allow_lan {
         eprintln!(
             "VXP: API expuesta en LAN sin TLS; usa una red de confianza o configura TLS en el servidor primario"
@@ -488,6 +809,7 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
         .local_addr()
         .map_err(|error| format!("No se pudo obtener la dirección local: {error}"))?;
     let window_url = local_window_url(local_address);
+    let connection_config = config.clone();
 
     match config.role {
         Role::Primary => {
@@ -505,6 +827,13 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
                 application,
                 Role::Primary,
                 window_url,
+                connection_config,
+                ServerIdentity {
+                    id,
+                    window_label,
+                    logs,
+                    global_logs,
+                },
             ))
         }
         Role::Secondary => {
@@ -516,7 +845,12 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
                 .timeout(Duration::from_secs(120))
                 .build()
                 .map_err(|error| format!("No se pudo crear el cliente HTTP: {error}"))?;
-            let secondary_state = SecondaryState { base_url, client };
+            let secondary_state = SecondaryState {
+                base_url,
+                client,
+                logs: logs.clone(),
+                global_logs: global_logs.clone(),
+            };
             // No se abre Database aquí: toda la información autoritativa
             // permanece en la primaria y las peticiones se proxifican.
             let application = vxp_server::with_common_layers(
@@ -532,15 +866,133 @@ async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
                 application,
                 Role::Secondary,
                 window_url,
+                connection_config,
+                ServerIdentity {
+                    id,
+                    window_label,
+                    logs,
+                    global_logs,
+                },
             ))
         }
     }
 }
 
-fn active_server(state: &DesktopState) -> Option<(String, Role)> {
-    let servers = state.servers.lock().ok()?;
-    let running = servers.last()?;
-    Some((running.window_url.clone(), running.role))
+fn connection_by_id(state: &DesktopState, id: u64) -> Option<ConnectionInfo> {
+    state
+        .servers
+        .lock()
+        .ok()?
+        .iter()
+        .find(|server| server.id == id)
+        .map(ConnectionInfo::from_server)
+}
+
+fn connections_snapshot(
+    state: &DesktopState,
+) -> Result<(Vec<ConnectionInfo>, Option<u64>), String> {
+    let selected = *state
+        .selected_connection
+        .lock()
+        .map_err(|_| "No se pudo leer la conexión seleccionada".to_owned())?;
+    let servers = state
+        .servers
+        .lock()
+        .map_err(|_| "No se pudo leer las conexiones".to_owned())?;
+    Ok((
+        servers.iter().map(ConnectionInfo::from_server).collect(),
+        selected,
+    ))
+}
+
+fn connections_snapshot_json(state: &DesktopState) -> Result<Value, String> {
+    let (servers, selected) = connections_snapshot(state)?;
+    let active_count = servers.iter().filter(|server| server.active).count();
+    let connections = servers
+        .iter()
+        .map(ConnectionInfo::to_json)
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "connections": connections,
+        "selected": selected,
+        "active_count": active_count,
+    }))
+}
+
+fn config_field<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    snake_case: &str,
+    camel_case: &str,
+) -> Option<&'a Value> {
+    object.get(snake_case).or_else(|| object.get(camel_case))
+}
+
+fn optional_config_string(value: &Value, field: &str) -> Result<Option<String>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(value) if value.trim().is_empty() => Ok(None),
+        Value::String(value) => Ok(Some(value.clone())),
+        _ => Err(format!("{field} debe ser una dirección de texto")),
+    }
+}
+
+fn merge_config(base: &DesktopConfig, value: &Value) -> Result<DesktopConfig, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "La configuración debe ser un objeto JSON".to_owned())?;
+    let mut config = base.clone();
+    if let Some(role) = config_field(object, "role", "role") {
+        let role = role
+            .as_str()
+            .ok_or_else(|| "El rol debe ser primary o secondary".to_owned())?;
+        config.role = Role::parse(role)?;
+    }
+    if let Some(listen) = config_field(object, "listen", "listen") {
+        config.listen = listen
+            .as_str()
+            .ok_or_else(|| "La dirección de escucha debe ser texto".to_owned())?
+            .to_owned();
+    }
+    if let Some(server_url) = config_field(object, "server_url", "serverUrl") {
+        config.server_url = optional_config_string(server_url, "server_url")?;
+    }
+    if let Some(allow_lan) = config_field(object, "allow_lan", "allowLan") {
+        config.allow_lan = allow_lan
+            .as_bool()
+            .ok_or_else(|| "allow_lan debe ser verdadero o falso".to_owned())?;
+    }
+    if let Some(data_dir) = config_field(object, "data_dir", "dataDir") {
+        config.data_dir = optional_config_string(data_dir, "data_dir")?.map(PathBuf::from);
+    }
+    if config.role == Role::Secondary {
+        let server_url = config
+            .server_url
+            .as_deref()
+            .ok_or_else(|| "La instancia secundaria necesita una URL del primario".to_owned())?;
+        let normalized = normalize_server_url(server_url)?;
+        config.server_url = Some(normalized);
+    }
+    validate_config(&config)?;
+    Ok(config)
+}
+
+fn select_connection(state: &DesktopState, id: Option<u64>) -> Result<(), String> {
+    if let Some(id) = id {
+        let exists = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo leer las conexiones".to_owned())?
+            .iter()
+            .any(|server| server.id == id);
+        if !exists {
+            return Err("La conexión indicada ya no existe".to_owned());
+        }
+    }
+    *state
+        .selected_connection
+        .lock()
+        .map_err(|_| "No se pudo seleccionar la conexión".to_owned())? = id;
+    Ok(())
 }
 
 fn focus_window(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -560,36 +1012,53 @@ fn build_setup_window(app: &tauri::AppHandle) -> Result<(), String> {
         "connections",
         tauri::WebviewUrl::App("index.html".into()),
     )
-    .title("VXP · Elegir equipo")
-    .inner_size(720.0, 560.0)
-    .min_inner_size(520.0, 480.0)
+    .title("VXP · Conexión")
+    .inner_size(1040.0, 820.0)
+    .min_inner_size(760.0, 600.0)
     .build()
     .map(|_| ())
     .map_err(|error| error.to_string())
 }
 
-fn close_setup_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("connections") {
-        // destroy no emite CloseRequested; la ventana principal sí queda a
-        // disposición del tray si el usuario cierra su propia ventana.
-        let _ = window.destroy();
+fn connection_window_url(connection: &ConnectionInfo, section: &str) -> Result<String, String> {
+    let base_url = desktop_window_url(&connection.url);
+    match section {
+        "panel" => Ok(base_url),
+        "settings" => Ok(format!("{base_url}/ajustes")),
+        "users" => Ok(format!("{base_url}/usuarios")),
+        _ => Err("Sección de ventana no válida".to_owned()),
     }
 }
 
-fn build_external_window(
+fn build_connection_window(
     app: &tauri::AppHandle,
-    window_url: String,
-    role: Role,
+    connection: &ConnectionInfo,
+    section: &str,
 ) -> Result<(), String> {
+    let window_url = connection_window_url(connection, section)?;
     let url: Url = window_url
         .parse()
         .map_err(|error| format!("URL de la ventana no válida: {error}"))?;
-    if let Some(window) = app.get_webview_window("main") {
+    let label = if section == "panel" {
+        connection.window_label.clone()
+    } else {
+        format!("{}-{section}", connection.window_label)
+    };
+    if let Some(window) = app.get_webview_window(&label) {
         window.navigate(url).map_err(|error| error.to_string())?;
         return focus_window(&window);
     }
-    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
-        .title(format!("VXP · {}", role.label()))
+    let section_label = match section {
+        "panel" => "Panel",
+        "settings" => "Ajustes",
+        "users" => "Usuarios",
+        _ => return Err("Sección de ventana no válida".to_owned()),
+    };
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
+        .title(format!(
+            "VXP · {} · {}",
+            connection.role_label, section_label
+        ))
         .inner_size(1100.0, 760.0)
         .min_inner_size(720.0, 560.0)
         .build()
@@ -597,20 +1066,32 @@ fn build_external_window(
         .map_err(|error| error.to_string())
 }
 
-fn open_active_panel(app: &tauri::AppHandle) -> Result<(), String> {
+/// Las acciones del menú del sistema conservan su comportamiento anterior:
+/// abren el panel o Ajustes de la conexión de trabajo. Si la selección está
+/// detenida, se usa otra conexión activa; si no hay ninguna, se abre Conexión.
+fn open_selected_connection_window(app: &tauri::AppHandle, section: &str) -> Result<(), String> {
     let state = app.state::<DesktopState>();
-    let Some((base_url, role)) = active_server(&state) else {
-        return build_setup_window(app);
-    };
-    build_external_window(app, desktop_window_url(&base_url), role)
+    let (servers, selected) = connections_snapshot(state.inner())?;
+    let connection = selected
+        .and_then(|id| {
+            servers
+                .iter()
+                .find(|server| server.id == id && server.active)
+                .cloned()
+        })
+        .or_else(|| servers.iter().rev().find(|server| server.active).cloned());
+    match connection {
+        Some(connection) => build_connection_window(app, &connection, section),
+        None => build_setup_window(app),
+    }
+}
+
+fn open_active_panel(app: &tauri::AppHandle) -> Result<(), String> {
+    open_selected_connection_window(app, "panel")
 }
 
 fn open_active_settings(app: &tauri::AppHandle) -> Result<(), String> {
-    let state = app.state::<DesktopState>();
-    let Some((base_url, role)) = active_server(&state) else {
-        return build_setup_window(app);
-    };
-    build_external_window(app, format!("{base_url}/ajustes"), role)
+    open_selected_connection_window(app, "settings")
 }
 
 fn friendly_start_error(role: Role, error: &str) -> String {
@@ -623,6 +1104,46 @@ fn friendly_start_error(role: Role, error: &str) -> String {
     } else {
         "No se pudo abrir VXP en este equipo. Inténtalo de nuevo.".to_owned()
     }
+}
+
+fn start_error(state: &DesktopState, role: Role, error: String) -> String {
+    state.logs.push(
+        LogLevel::Error,
+        format!("Error al iniciar el servidor {}: {error}", role.label()),
+    );
+    eprintln!("VXP: {error}");
+    friendly_start_error(role, &error)
+}
+
+async fn start_tracked_server(
+    state: &DesktopState,
+    config: DesktopConfig,
+) -> Result<ConnectionInfo, String> {
+    let _operation = state.operation.lock().await;
+    let id = allocate_connection_id();
+    let window_label = format!("connection-{id}");
+    let logs = ServerLogs::default();
+    let running =
+        start_server_with_identity(config, id, window_label, logs, state.logs.clone()).await?;
+    let connection = ConnectionInfo::from_server(&running);
+    state
+        .servers
+        .lock()
+        .map_err(|_| "No se pudo registrar el servidor".to_owned())?
+        .push(running);
+    select_connection(state, Some(connection.id))?;
+    Ok(connection)
+}
+
+async fn open_started_connection(
+    app: tauri::AppHandle,
+    connection: ConnectionInfo,
+) -> Result<(), String> {
+    let action_app = app.clone();
+    run_ui(app, move || {
+        build_connection_window(&action_app, &connection, "panel")
+    })
+    .await
 }
 
 #[tauri::command]
@@ -639,26 +1160,226 @@ async fn desktop_start(
         ..DesktopConfig::default()
     };
     let requested_role = config.role;
-    let running = start_server(config).await.map_err(|error| {
-        eprintln!("VXP: {error}");
-        friendly_start_error(requested_role, &error)
-    })?;
-    let role = running.role;
-    let window_url = desktop_window_url(&running.window_url);
-    state
-        .servers
-        .lock()
-        .map_err(|_| "No se pudo registrar el servidor".to_owned())?
-        .push(running);
+    let connection = start_tracked_server(state.inner(), config)
+        .await
+        .map_err(|error| start_error(state.inner(), requested_role, error))?;
+    let window_url = desktop_window_url(&connection.url);
+    open_started_connection(app, connection).await?;
+    Ok(window_url)
+}
+
+#[tauri::command]
+async fn desktop_start_connection(
+    app: tauri::AppHandle,
+    state: TauriState<'_, DesktopState>,
+    config: Value,
+) -> Result<Value, String> {
+    let config = merge_config(&DesktopConfig::default(), &config)?;
+    let requested_role = config.role;
+    let connection = start_tracked_server(state.inner(), config)
+        .await
+        .map_err(|error| start_error(state.inner(), requested_role, error))?;
+    let result = connection.to_json();
+    open_started_connection(app, connection).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+fn desktop_connections(state: TauriState<'_, DesktopState>) -> Result<Value, String> {
+    connections_snapshot_json(state.inner())
+}
+
+#[tauri::command]
+fn desktop_select_connection(
+    state: TauriState<'_, DesktopState>,
+    id: u64,
+) -> Result<Value, String> {
+    select_connection(state.inner(), Some(id))?;
+    connections_snapshot_json(state.inner())
+}
+
+fn logs_json(logs: ServerLogs, connection_id: Option<u64>, limit: Option<usize>) -> Value {
+    let limit = limit.unwrap_or(200).clamp(1, ServerLogs::MAX_ENTRIES);
+    let mut entries = logs
+        .snapshot()
+        .into_iter()
+        .map(|entry| entry.to_json())
+        .collect::<Vec<_>>();
+    if entries.len() > limit {
+        entries = entries.split_off(entries.len() - limit);
+    }
+    json!({
+        "entries": entries,
+        "connection_id": connection_id,
+    })
+}
+
+#[tauri::command]
+fn desktop_connection_logs(
+    state: TauriState<'_, DesktopState>,
+    id: Option<u64>,
+    limit: Option<usize>,
+) -> Result<Value, String> {
+    let selected = match id {
+        Some(id) => Some(id),
+        None => *state
+            .selected_connection
+            .lock()
+            .map_err(|_| "No se pudo leer la conexión seleccionada".to_owned())?,
+    };
+    let logs = match selected {
+        Some(id) => {
+            connection_by_id(state.inner(), id)
+                .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?
+                .logs
+        }
+        None => state.logs.clone(),
+    };
+    Ok(logs_json(logs, selected, limit))
+}
+
+#[tauri::command]
+fn desktop_server_logs(
+    state: TauriState<'_, DesktopState>,
+    limit: Option<usize>,
+) -> Result<Value, String> {
+    Ok(logs_json(state.logs.clone(), None, limit))
+}
+
+#[tauri::command]
+async fn desktop_open_connection(
+    app: tauri::AppHandle,
+    state: TauriState<'_, DesktopState>,
+    id: u64,
+    section: String,
+) -> Result<(), String> {
+    let section = section.to_ascii_lowercase();
+    if !matches!(section.as_str(), "panel" | "settings" | "users") {
+        return Err("Sección de ventana no válida".to_owned());
+    }
+    let connection = connection_by_id(state.inner(), id)
+        .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
+    if !connection.active {
+        return Err("Inicia o reinicia la conexión antes de abrir su panel".to_owned());
+    }
     let action_app = app.clone();
-    let action_url = window_url.clone();
-    run_ui(app.clone(), move || {
-        build_external_window(&action_app, action_url, role)?;
-        close_setup_window(&action_app);
-        Ok(())
+    run_ui(app, move || {
+        build_connection_window(&action_app, &connection, &section)
     })
     .await?;
-    Ok(window_url)
+    select_connection(state.inner(), Some(id))
+}
+
+#[tauri::command]
+async fn desktop_configure_connection(
+    state: TauriState<'_, DesktopState>,
+    id: u64,
+    config: Value,
+) -> Result<Value, String> {
+    let _operation = state.operation.lock().await;
+    {
+        let mut servers = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo leer las conexiones".to_owned())?;
+        let server = servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
+        let updated = merge_config(&server.config, &config)?;
+        server.config = updated;
+        server.logs.push_both(
+            &state.logs,
+            LogLevel::Info,
+            format!(
+                "Configuración de {} guardada; reinicia para aplicarla",
+                server.config.role.label()
+            ),
+        );
+    }
+    connections_snapshot_json(state.inner())
+}
+
+#[tauri::command]
+async fn desktop_restart_connection(
+    state: TauriState<'_, DesktopState>,
+    id: u64,
+) -> Result<Value, String> {
+    let _operation = state.operation.lock().await;
+    let (config, logs, window_label, task, role) = {
+        let mut servers = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo leer las conexiones".to_owned())?;
+        let server = servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
+        let config = server.config.clone();
+        let logs = server.logs.clone();
+        let window_label = server.window_label.clone();
+        let role = config.role;
+        let task = server.stop();
+        (config, logs, window_label, task, role)
+    };
+    if let Some(task) = task {
+        let _ = task.await;
+    }
+    let running = start_server_with_identity(config, id, window_label, logs, state.logs.clone())
+        .await
+        .map_err(|error| start_error(state.inner(), role, error))?;
+    let connection = ConnectionInfo::from_server(&running);
+    {
+        let mut servers = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo actualizar el servidor".to_owned())?;
+        let server = servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
+        *server = running;
+    }
+    select_connection(state.inner(), Some(id))?;
+    Ok(connection.to_json())
+}
+
+#[tauri::command]
+async fn desktop_stop_connection(
+    state: TauriState<'_, DesktopState>,
+    id: u64,
+) -> Result<Value, String> {
+    let _operation = state.operation.lock().await;
+    let task = {
+        let mut servers = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo leer las conexiones".to_owned())?;
+        let server = servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
+        server.stop()
+    };
+    if let Some(task) = task {
+        let _ = task.await;
+    }
+    let selected = *state
+        .selected_connection
+        .lock()
+        .map_err(|_| "No se pudo leer la conexión seleccionada".to_owned())?;
+    if selected == Some(id) {
+        let replacement = state
+            .servers
+            .lock()
+            .map_err(|_| "No se pudo leer las conexiones".to_owned())?
+            .iter()
+            .rev()
+            .find(|server| server.is_active())
+            .map(|server| server.id);
+        select_connection(state.inner(), replacement)?;
+    }
+    connections_snapshot_json(state.inner())
 }
 
 async fn run_ui<F>(app: tauri::AppHandle, action: F) -> Result<(), String>
@@ -689,7 +1410,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let open_panel = MenuItemBuilder::with_id("open-panel", "Abrir panel")
         .handler(|item, _event| spawn_tray_action(item.app_handle(), open_active_panel))
         .build(app)?;
-    let connections = MenuItemBuilder::with_id("connections", "Conexiones")
+    let connections = MenuItemBuilder::with_id("connections", "Abrir Conexión")
         .handler(|item, _event| spawn_tray_action(item.app_handle(), build_setup_window))
         .build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "Ajustes")
@@ -727,9 +1448,29 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 pub fn main() {
     let startup = DesktopConfig::from_env();
+    let logs = ServerLogs::default();
+    let subscriber = tracing_subscriber::registry().with(DesktopLogLayer { logs: logs.clone() });
+    if let Err(error) = tracing::subscriber::set_global_default(subscriber) {
+        eprintln!("VXP: no se pudo instalar el registro de tracing: {error}");
+    }
+    let state = DesktopState {
+        logs,
+        ..DesktopState::default()
+    };
     tauri::Builder::default()
-        .manage(DesktopState::default())
-        .invoke_handler(tauri::generate_handler![desktop_start])
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            desktop_start,
+            desktop_start_connection,
+            desktop_connections,
+            desktop_select_connection,
+            desktop_connection_logs,
+            desktop_server_logs,
+            desktop_open_connection,
+            desktop_configure_connection,
+            desktop_restart_connection,
+            desktop_stop_connection,
+        ])
         .setup(move |app| {
             build_tray(app.handle())
                 .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })?;
@@ -740,35 +1481,22 @@ pub fn main() {
                     if let Err(error) = build_setup_window(&app_handle) {
                         eprintln!("VXP: {error}");
                     }
+                    let requested_role = config.role;
+                    let startup_app = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
-                        match start_server(config).await {
-                            Ok(running) => {
-                                let window_url = desktop_window_url(&running.window_url);
-                                let role = running.role;
-                                let state = app_handle.state::<DesktopState>();
-                                let registered = state
-                                    .servers
-                                    .lock()
-                                    .map(|mut servers| servers.push(running));
-                                if let Err(error) = registered {
-                                    eprintln!("VXP: {error}");
-                                    return;
-                                }
-                                let action_app = app_handle.clone();
-                                if let Err(error) = run_ui(app_handle.clone(), move || {
-                                    build_external_window(&action_app, window_url, role)?;
-                                    close_setup_window(&action_app);
-                                    Ok(())
-                                })
-                                .await
+                        let state = startup_app.state::<DesktopState>();
+                        match start_tracked_server(state.inner(), config).await {
+                            Ok(connection) => {
+                                if let Err(error) =
+                                    open_started_connection(startup_app.clone(), connection).await
                                 {
                                     eprintln!("VXP: {error}");
                                 }
                             }
                             Err(error) => {
-                                eprintln!("VXP: {error}");
-                                let action_app = app_handle.clone();
-                                if let Err(ui_error) = run_ui(app_handle.clone(), move || {
+                                let _ = start_error(state.inner(), requested_role, error);
+                                let action_app = startup_app.clone();
+                                if let Err(ui_error) = run_ui(startup_app.clone(), move || {
                                     build_setup_window(&action_app)
                                 })
                                 .await
@@ -861,6 +1589,84 @@ mod tests {
         assert!(normalize_server_url("file:///tmp/vxp.db").is_err());
         assert!(normalize_server_url("https://user:secret@example.com").is_err());
         assert!(normalize_server_url("https://example.com/base").is_err());
+    }
+
+    #[test]
+    fn json_configuration_is_merged_and_validated() {
+        let config = merge_config(
+            &DesktopConfig::default(),
+            &json!({
+                "role": "secondary",
+                "listen": "127.0.0.1:0",
+                "serverUrl": "http://127.0.0.1:8787/",
+                "allowLan": true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(config.role, Role::Secondary);
+        assert_eq!(config.server_url.as_deref(), Some("http://127.0.0.1:8787"));
+        assert!(config.allow_lan);
+
+        assert!(merge_config(
+            &DesktopConfig::default(),
+            &json!({"role": "secondary", "server_url": null}),
+        )
+        .is_err());
+        assert!(merge_config(
+            &DesktopConfig::default(),
+            &json!({"role": "secondary", "listen": "0.0.0.0:8787", "server_url": "http://127.0.0.1:8787"}),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn connection_json_excludes_rust_window_identity_and_keeps_logs() {
+        let logs = ServerLogs::default();
+        logs.push(LogLevel::Error, "error del servidor de prueba");
+        let mut server = RunningServer {
+            id: 42,
+            window_url: "http://127.0.0.1:18787".into(),
+            window_label: "connection-42".into(),
+            role: Role::Primary,
+            config: DesktopConfig::default(),
+            active_config: DesktopConfig::default(),
+            logs: logs.clone(),
+            global_logs: logs.clone(),
+            task: None,
+            stopped: true,
+        };
+        server.config.listen = "127.0.0.1:9999".into();
+        let value = ConnectionInfo::from_server(&server).to_json();
+        assert_eq!(value["id"].as_u64(), Some(42));
+        assert_eq!(value["active"].as_bool(), Some(false));
+        assert_eq!(value["listen"], "127.0.0.1:9999");
+        assert_eq!(value["active_listen"], "127.0.0.1:0");
+        assert!(value.get("window_label").is_none());
+        assert!(!value.to_string().contains("connection-42"));
+
+        let entries = logs.snapshot();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].level, LogLevel::Error);
+        assert_eq!(
+            entries[0].to_json()["message"],
+            "error del servidor de prueba"
+        );
+    }
+
+    #[test]
+    fn tracing_events_reach_general_server_log() {
+        use vxp_server::tracing_support::tracing_subscriber::layer::SubscriberExt;
+
+        let logs = ServerLogs::default();
+        let subscriber =
+            tracing_subscriber::registry().with(DesktopLogLayer { logs: logs.clone() });
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "vxp_server::test", "error interno de prueba");
+        });
+        let entries = logs.snapshot();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].level, LogLevel::Error);
+        assert!(entries[0].message.contains("error interno de prueba"));
     }
 
     #[test]

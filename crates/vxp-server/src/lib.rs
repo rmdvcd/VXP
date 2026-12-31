@@ -8,6 +8,13 @@ pub mod inventory;
 pub mod migrations;
 pub mod security;
 
+/// APIs de registros ya utilizadas por el servidor. Desktop las reutiliza para
+/// observar eventos sin duplicar dependencias ni modificar el lockfile.
+pub mod tracing_support {
+    pub use tracing;
+    pub use tracing_subscriber;
+}
+
 use std::{
     net::SocketAddr,
     path::PathBuf,
