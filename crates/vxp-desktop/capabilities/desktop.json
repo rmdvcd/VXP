@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Permite la IPC de la pantalla local de conexión; la ventana del panel no recibe esta capability.",
+  "local": true,
+  "windows": ["connections"],
+  "permissions": ["core:default", "allow-desktop-start"]
+}

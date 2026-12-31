@@ -50,9 +50,9 @@ fn normalize_field(
         }
         if has_legacy {
             let units = integer(record, legacy_name, label)?;
-            let milesimas = units.checked_mul(FACTOR).ok_or_else(|| {
-                invalid(format!("{label}.{legacy_name} desborda la escala 3"))
-            })?;
+            let milesimas = units
+                .checked_mul(FACTOR)
+                .ok_or_else(|| invalid(format!("{label}.{legacy_name} desborda la escala 3")))?;
             record.remove(legacy_name);
             record.insert(current_name.to_owned(), Value::from(milesimas));
         } else if let Some(default) = default_value {
@@ -155,7 +155,9 @@ fn normalize_sale_line(line: &mut Map<String, Value>, legacy: bool, label: &str)
             )));
         }
         (quantity / FACTOR).checked_mul(price).ok_or_else(|| {
-            invalid(format!("{label}.line_total_cents desborda el cálculo legacy"))
+            invalid(format!(
+                "{label}.line_total_cents desborda el cálculo legacy"
+            ))
         })?
     } else {
         vxp_contracts::subtotal_centavos(price, quantity)
@@ -169,7 +171,11 @@ fn normalize_sale_line(line: &mut Map<String, Value>, legacy: bool, label: &str)
     Ok(())
 }
 
-fn normalize_sale_detail(detail: &mut Map<String, Value>, legacy: bool, label: &str) -> AppResult<()> {
+fn normalize_sale_detail(
+    detail: &mut Map<String, Value>,
+    legacy: bool,
+    label: &str,
+) -> AppResult<()> {
     let sale_label = format!("{label}.sale");
     {
         let sale = detail
@@ -244,7 +250,11 @@ fn validate_sale_total(detail: &Map<String, Value>, label: &str) -> AppResult<()
     Ok(())
 }
 
-fn normalize_movement(movement: &mut Map<String, Value>, legacy: bool, label: &str) -> AppResult<()> {
+fn normalize_movement(
+    movement: &mut Map<String, Value>,
+    legacy: bool,
+    label: &str,
+) -> AppResult<()> {
     normalize_field(
         movement,
         "quantity_delta",
@@ -256,7 +266,11 @@ fn normalize_movement(movement: &mut Map<String, Value>, legacy: bool, label: &s
     )
 }
 
-fn normalize_reservation(reservation: &mut Map<String, Value>, legacy: bool, label: &str) -> AppResult<()> {
+fn normalize_reservation(
+    reservation: &mut Map<String, Value>,
+    legacy: bool,
+    label: &str,
+) -> AppResult<()> {
     normalize_field(
         reservation,
         "quantity",
@@ -277,7 +291,11 @@ fn normalize_reservation(reservation: &mut Map<String, Value>, legacy: bool, lab
     )
 }
 
-fn normalize_consumption(consumption: &mut Map<String, Value>, legacy: bool, label: &str) -> AppResult<()> {
+fn normalize_consumption(
+    consumption: &mut Map<String, Value>,
+    legacy: bool,
+    label: &str,
+) -> AppResult<()> {
     normalize_field(
         consumption,
         "quantity",
@@ -289,7 +307,11 @@ fn normalize_consumption(consumption: &mut Map<String, Value>, legacy: bool, lab
     )
 }
 
-fn normalize_transfer(transfer: &mut Map<String, Value>, legacy: bool, label: &str) -> AppResult<()> {
+fn normalize_transfer(
+    transfer: &mut Map<String, Value>,
+    legacy: bool,
+    label: &str,
+) -> AppResult<()> {
     normalize_field(
         transfer,
         "quantity",
@@ -315,16 +337,16 @@ fn normalize_value(mut value: Value, legacy: bool) -> AppResult<Value> {
     normalize_array(root, "reservations", "backup", |reservation, label| {
         normalize_reservation(reservation, legacy, label)
     })?;
-    normalize_array(root, "reservation_consumptions", "backup", |consumption, label| {
-        normalize_consumption(consumption, legacy, label)
-    })?;
+    normalize_array(
+        root,
+        "reservation_consumptions",
+        "backup",
+        |consumption, label| normalize_consumption(consumption, legacy, label),
+    )?;
     normalize_array(root, "transfers", "backup", |transfer, label| {
         normalize_transfer(transfer, legacy, label)
     })?;
-    root.insert(
-        "format_version".to_owned(),
-        json!(BACKUP_FORMAT_VERSION),
-    );
+    root.insert("format_version".to_owned(), json!(BACKUP_FORMAT_VERSION));
     Ok(value)
 }
 

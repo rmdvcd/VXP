@@ -1,10 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { page } from '$app/state';
   import { getSummary, listProducts, listSales } from '#lib/api.ts';
   import { canManageCatalog, canManageSales, canManageUsers, canMonitor } from '#lib/authz.ts';
-  import { appMode, resolveAppMode } from '#lib/appMode.ts';
   import { availableStock, errorMessage, formatDate, formatDay, formatMoney, formatQuantity, isLowStock } from '#lib/format.ts';
   import type { Product, Sale, Summary } from '#lib/types.ts';
   import { user } from '#lib/session.ts';
@@ -12,9 +10,6 @@
   import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import SalesChart from '#lib/components/SalesChart.svelte';
-  import ManagementDashboard from '#lib/components/ManagementDashboard.svelte';
-
-  let desktop = $derived(resolveAppMode(page.url.search, $appMode) === 'desktop');
   let summary: Summary | null = $state(null);
   let products: Product[] = $state([]);
   let sales: Sale[] = $state([]);
@@ -23,9 +18,9 @@
 
 
   onMount(() => {
-    if (!desktop && canViewCommercial) void load();
+    if (canViewCommercial) void load();
     else loading = false;
-    return onBranchChange(() => { if (!desktop && canViewCommercial) void load(); });
+    return onBranchChange(() => { if (canViewCommercial) void load(); });
   });
 
   function lastSevenDays(salesToGroup: Sale[]): { label: string; total: number }[] {
@@ -45,7 +40,7 @@
   }
 
   async function load(): Promise<void> {
-    if (desktop || !canViewCommercial) { loading = false; return; }
+    if (!canViewCommercial) { loading = false; return; }
     loading = true;
     error = '';
     try {
@@ -70,11 +65,8 @@
   let chartDays = $derived(lastSevenDays(sales));
 </script>
 
-<svelte:head><title>{desktop ? 'Gestión · VXP Desktop' : 'Panel · VXP'}</title></svelte:head>
+<svelte:head><title>Panel · VXP</title></svelte:head>
 
-{#if desktop}
-  <ManagementDashboard />
-{:else}
 <div class="page-header">
   <div><h1>Panel</h1></div>
   <div class="page-actions">
@@ -139,5 +131,4 @@
       <section class="vxp-card vxp-card-flat"><span class="stat-label">Valor del inventario</span><strong class="stat-value">{formatMoney(summary.inventory_value_cents)}</strong></section>
     </div>
   </div>
-{/if}
 {/if}

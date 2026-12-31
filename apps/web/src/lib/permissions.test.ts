@@ -30,19 +30,22 @@ describe('permisos granulares', () => {
     expect(canAccessPath('/', user)).toBe(false);
   });
 
-  it('separa Ventas, Gestión y Monitoreo en PWA y Desktop', () => {
+  it('aplica los mismos permisos comerciales y administrativos en PWA y Desktop', () => {
     const sales = userWith(['sales'], 'operator');
-    expect(canAccessPath('/ventas', sales)).toBe(true);
-    expect(canAccessPath('/reportes', sales)).toBe(false);
-    expect(canAccessPath('/productos', sales)).toBe(true);
-    expect(canAccessPath('/ventas', sales, true)).toBe(false);
-    expect(canAccessPath('/productos', sales, true)).toBe(false);
-    expect(canAccessPath('/', sales, true)).toBe(false);
-
     const monitoring = userWith(['monitoring'], 'reader');
-    expect(canAccessPath('/reportes', monitoring, true)).toBe(true);
-    expect(canAccessPath('/productos', monitoring, true)).toBe(false);
-    expect(canAccessPath('/', monitoring, true)).toBe(true);
+    const administrator = userWith(['administration'], 'admin');
+
+    for (const desktop of [false, true]) {
+      expect(canAccessPath('/ventas', sales, desktop)).toBe(true);
+      expect(canAccessPath('/reportes', sales, desktop)).toBe(false);
+      expect(canAccessPath('/productos', sales, desktop)).toBe(true);
+      expect(canAccessPath('/', sales, desktop)).toBe(true);
+
+      expect(canAccessPath('/reportes', monitoring, desktop)).toBe(true);
+      expect(canAccessPath('/ventas', monitoring, desktop)).toBe(false);
+      expect(canAccessPath('/usuarios', administrator, desktop)).toBe(true);
+      expect(canAccessPath('/ventas', administrator, desktop)).toBe(false);
+    }
   });
 
   it('descarta una sesión con permisos malformed y conserva un override vacío válido', () => {

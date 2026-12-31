@@ -10,8 +10,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 use vxp_web_core::{
     extra::{
-        AdvancedReport, AuditEvent, Branch, CancelSaleInput, Contact, ContactInput,
-        SaleDetail, Settings, StockReservation, StockTransfer,
+        AdvancedReport, AuditEvent, Branch, CancelSaleInput, Contact, ContactInput, SaleDetail,
+        Settings, StockReservation, StockTransfer,
     },
     model::{NewProduct, Permission, Product, Role, Sale, SaleLineInput},
 };
@@ -101,10 +101,8 @@ const COMMERCIAL_READ_PERMISSIONS: &[Permission] = &[
     Permission::Sales,
     Permission::Monitoring,
 ];
-const MANAGEMENT_REPORT_PERMISSIONS: &[Permission] = &[
-    Permission::Management,
-    Permission::Monitoring,
-];
+const MANAGEMENT_REPORT_PERMISSIONS: &[Permission] =
+    &[Permission::Management, Permission::Monitoring];
 const REPORT_PERMISSIONS: &[Permission] = &[Permission::Monitoring];
 
 struct Page<T> {
@@ -390,9 +388,7 @@ fn resolve_permission_update(
     reset_permissions: bool,
 ) -> AppResult<Option<Option<String>>> {
     match (permissions, reset_permissions) {
-        (PermissionUpdate::Values(values), false) => {
-            Ok(Some(Some(encode_permissions(&values)?)))
-        }
+        (PermissionUpdate::Values(values), false) => Ok(Some(Some(encode_permissions(&values)?))),
         (PermissionUpdate::Values(_), true) => Err(AppError::Validation(
             "No combina una lista de permisos con reset_permissions".into(),
         )),
@@ -491,9 +487,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{id}", put(update_user))
         .route("/api/openapi.json", get(openapi))
-        // Estos fallbacks internos impiden que el static-web devuelva HTML para API desconocidas.
+        // Estos fallbacks internos impiden que el static-web devuelva HTML para
+        // rutas de API o health checks desconocidas.
         .route("/api", any(api_not_found))
         .route("/api/{*path}", any(api_not_found))
+        .route("/healthz/{*path}", any(api_not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
@@ -1654,7 +1652,10 @@ mod tests {
 
         let null: UserUpdateRequest = serde_json::from_str(r#"{"permissions":null}"#).unwrap();
         assert!(matches!(null.permissions, PermissionUpdate::Null));
-        assert_eq!(resolve_permission_update(null.permissions, false).unwrap(), None);
+        assert_eq!(
+            resolve_permission_update(null.permissions, false).unwrap(),
+            None
+        );
 
         let empty: UserUpdateRequest = serde_json::from_str(r#"{"permissions":[]}"#).unwrap();
         assert_eq!(
@@ -1669,7 +1670,8 @@ mod tests {
             Some(Some("[\"sales\"]".to_owned()))
         );
 
-        let reset: UserUpdateRequest = serde_json::from_str(r#"{"reset_permissions":true}"#).unwrap();
+        let reset: UserUpdateRequest =
+            serde_json::from_str(r#"{"reset_permissions":true}"#).unwrap();
         assert_eq!(
             resolve_permission_update(reset.permissions, reset.reset_permissions).unwrap(),
             Some(None)

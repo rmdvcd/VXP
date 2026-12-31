@@ -1,14 +1,14 @@
 # VXP — Arquitectura web y Rust
 
-> Alcance vigente: una PWA SvelteKit, un núcleo y servidor Rust, un EXE portable de Windows que embebe la PWA actual y la extensión móvil VXP-M en `mobile/`.
+> Alcance vigente: una PWA comercial SvelteKit, un núcleo y servidor Rust, un Desktop portable para Windows y Linux con icono tray y la extensión móvil VXP-M en `mobile/`.
 
 ## 1. Decisiones
 
-1. `apps/web` es la interfaz comercial. Es una PWA responsive instalable desde un navegador compatible y se embebe también en el EXE de Windows.
+1. `apps/web` es una única interfaz responsive e instalable. Desktop de Windows y Linux la abre como launcher del servidor del sistema; la PWA y las apps móviles consumen las mismas rutas y API.
 2. `crates/vxp-core` contiene el dominio Rust sin dependencias de Axum o de la interfaz web.
 3. `crates/vxp-server` expone la API REST y, con la feature `static-web`, sirve la PWA compilada.
 4. SQLite en `vxp-server` es la única base autoritativa. La instancia primaria de Desktop reutiliza ese servidor; la secundaria no crea una base independiente.
-5. `crates/vxp-desktop` es un envoltorio Tauri de Windows para la PWA actual. La extensión VXP-M no importa ese envoltorio ni Web-Desktop desde la fuente móvil.
+5. `crates/vxp-desktop` es un envoltorio Tauri para Windows y Linux que lanza el servidor y ofrece ventanas, conexiones y tray. La extensión VXP-M no importa ese envoltorio ni Web-Desktop desde la fuente móvil.
 6. VXP-M tiene un workspace Rust independiente en `mobile/`; el servicio y el transporte relay están deshabilitados, y no hay VPS, base de datos en la nube ni sincronización obligatoria por Internet en VXP.
 
 ## 2. Flujo
@@ -33,7 +33,7 @@
 +-------------------------------+
 ```
 
-La PWA puede servirse desde el mismo origen por `vxp-server`. También puede publicarse como archivos estáticos y usar `VXP_API_BASE_URL` para dirigirse a otro servidor, conservando CORS y autenticación bearer.
+La PWA puede servirse desde el mismo origen por `vxp-server`. También puede publicarse como archivos estáticos y usar `VXP_API_BASE_URL` para dirigirse a otro servidor, conservando CORS y autenticación bearer. En ese caso el build incorpora el origen de API a `connect-src` y el servidor debe admitir el origen de la PWA mediante `VXP_ALLOW_ORIGINS`.
 
 ### Extensión móvil VXP-M
 
@@ -52,11 +52,15 @@ No se afirma equivalencia de todos los modelos: VXP-M conserva stock en milésim
 
 El workspace móvil conserva el código como `PROPRIETARY`; la autorización de incorporación y sus limitaciones de relicenciación están documentadas en [mobile/LICENCIA.md](../mobile/LICENCIA.md). La extensión `.vxpm` es incompatible con respaldos anteriores y requiere una migración validada; no se implementó un conversor automático. Las compilaciones nativas se validan en CI cuando existen Rust, Gradle/JDK y Swift/Xcode; no se publican APK o IPA.
 
-### EXE portable de Windows
+### Desktop portable de Windows y Linux
 
-`vxp-desktop` genera un único `.exe` con la PWA embebida y usa `windows_subsystem = "windows"` en release para no abrir consola. Sin argumentos muestra la selección de rol. En modo primario, el mismo proceso sirve la PWA y la API con SQLite en loopback; en modo secundario, sirve la PWA y reenvía solamente `/api` y `/healthz` a la URL del primario. Así las URLs relativas del cliente web funcionan sin modificarlas.
+`vxp-desktop` está configurado para generar un `.exe` en Windows y un AppImage en Linux con la interfaz web embebida; en Windows usa `windows_subsystem = "windows"` en release para no abrir consola. Sin argumentos muestra la selección de conexión. En modo primario, el proceso sirve la aplicación web completa y la API con SQLite en loopback; en modo secundario, proxifica todas las peticiones —API, PWA y assets— a la URL del primario y no abre SQLite local.
 
-La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN únicamente con `--allow-lan` y una red de confianza o TLS. Los datos predeterminados están en `vxp-data/vxp.db` junto al ejecutable; `--data-dir` permite elegir otra ubicación.
+En Windows, el icono de la barra de tareas abre un menú al clic derecho con **Abrir panel, Conexiones, Ajustes y Salir**, y el clic izquierdo abre el panel activo. Tauri 2.13 no permite configurar los botones del menú en Linux: allí el menú contextual nativo usa el clic derecho, mientras que el evento de clic izquierdo solo está disponible con la feature `linux-ksni`, que no se activa automáticamente. El comportamiento visual de Linux queda pendiente de validación. **Conexiones** reutiliza la pantalla nativa de primaria/secundaria; **Abrir panel** y **Ajustes** reutilizan la URL del servidor activo. Cerrar la ventana principal la envía al tray; **Salir** termina el proceso.
+
+Desktop no define una superficie administrativa aislada ni una allowlist. El editor de usuarios conserva y permite modificar los cuatro permisos; `administration` protege las funciones de administración y los permisos comerciales protegen sus módulos, tanto en la PWA como en Desktop y en los clientes móviles. La primaria autentica cada operación contra su base SQLite; la secundaria no tiene SQLite propio y simplemente proxifica al primario. `/ventas`, `/productos`, `/reportes`, `/api/sync/changes`, `/api/audit`, `/api/backup` y los demás recursos disponibles responden según el contrato del servidor, no con un `403` específico de Desktop. El service worker, el manifest y el fallback SPA se sirven sin modificar el HTML.
+
+La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN únicamente con `--allow-lan` y una red de confianza o TLS. `VXP_DATA_DIR` tiene prioridad para el directorio de datos; sin esa variable, Windows usa `%APPDATA%\VXP` o `%LOCALAPPDATA%\VXP`, y Linux/Unix usa `$XDG_DATA_HOME/vxp` o `~/.local/share/vxp`. `--data-dir` permite elegir otra ubicación; la secundaria no abre SQLite local.
 
 ## 3. Responsabilidades
 
@@ -83,13 +87,16 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 - Caché local y cola persistente para mutaciones compatibles.
 - Reenvío ordenado al recuperar red; un conflicto detiene la cola.
 - Exportaciones offline desde la caché cuando existen datos.
-- Interfaz responsive y PWA instalable; el EXE de Windows utiliza exactamente esta misma compilación.
+- Interfaz responsive y PWA instalable; Desktop de Windows y Linux abre esta misma compilación y el servidor completo.
+- La PWA conserva el service worker, la caché y la sincronización de sus operaciones compatibles; Desktop no aplica restricciones comerciales diferentes.
 
 ### `vxp-desktop`
 
-- Embebe `apps/web/build` en el ejecutable y sirve los assets desde loopback.
-- Primaria: abre SQLite y expone la API autoritativa; secundaria: proxy local al primario.
-- No abre consola en release y no genera un instalador: el entregable es el `.exe` portable.
+- Embebe `apps/web/build` en el binario y sirve los assets desde loopback.
+- Crea el icono tray y el menú **Abrir panel, Conexiones, Ajustes y Salir** con Tauri `2.13.1`.
+- Primaria: abre SQLite y expone la API completa y la aplicación web autoritativas.
+- Secundaria: proxy local de todas las peticiones al primario, sin SQLite ni una segunda allowlist.
+- En Windows no abre consola en release y genera el `.exe` portable; en Linux el flujo de CI genera un AppImage.
 
 ## 4. Autenticación y permisos
 
@@ -99,7 +106,7 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 | Bearer | Sesión de usuario | Obligatorio para la API comercial. |
 | Contraseña | Al menos 12 caracteres al crearla | Se almacena como hash Argon2id. |
 
-`/api/users` y `PUT /api/users/{id}` exigen un usuario `admin`. La actualización admite rol, `active` y contraseña opcional; no permite desactivar la cuenta propia ni dejar cero administradores activos. Al desactivar un usuario o cambiar su contraseña se cierran sus sesiones. `primary`/`secondary` describe la función de conexión del EXE, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
+`/api/users` y `PUT /api/users/{id}` exigen el permiso `administration`; el rol `admin` lo hereda, pero un override explícito también puede concederlo o retractarlo. La actualización admite rol, `active` y contraseña opcional; no permite desactivar la cuenta propia ni dejar cero administradores activos. Al desactivar un usuario o cambiar su contraseña se cierran sus sesiones. `primary`/`secondary` describe la función de conexión de Desktop, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
 
 ### Límites de autenticación
 
@@ -143,4 +150,4 @@ Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de
 
 `packages/api/openapi.json` documenta las rutas del servidor web. `node scripts/check-api-contract.mjs` comprueba coincidencia con los handlers Rust.
 
-Los comandos de validación son `cargo fmt --all -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, las comprobaciones de `apps/web` y el E2E de Playwright, ejecutados directamente en el equipo. En Windows, `scripts/test-desktop.ps1` valida además los dos procesos del EXE y el subsistema GUI. Los resultados deben ejecutarse y registrarse por separado.
+Los comandos de validación son `cargo fmt -p vxp-server -p vxp-desktop -- --check`, `cargo check --workspace --locked`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, las comprobaciones de `apps/web` y el E2E de Playwright, ejecutados directamente en el equipo. En Windows, `scripts/test-desktop.ps1` valida además los procesos del EXE y el subsistema GUI; en Linux, `scripts/test-desktop.sh` valida el AppImage y las instancias primaria/secundaria. Los resultados deben ejecutarse y registrarse por separado.

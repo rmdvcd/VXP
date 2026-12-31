@@ -1,14 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
-mod windows_app;
+#[cfg(any(windows, target_os = "linux"))]
+mod desktop_app;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() {
-    windows_app::main();
+    desktop_app::main();
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("VXP Desktop Portable se compila para Windows.");
+    eprintln!("VXP Desktop está disponible en Windows y Linux.");
 }

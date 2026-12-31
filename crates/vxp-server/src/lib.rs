@@ -121,9 +121,17 @@ pub fn app(state: AppState) -> Router {
                 .to_string_lossy()
                 .into_owned()
         });
-        let index = PathBuf::from(&web_dist).join("index.html");
+        // `spa.html` es el fallback generado por adapter-static; `index.html`
+        // pertenece a la ruta raíz prerenderizada y no debe sobrescribirse.
+        let spa = PathBuf::from(&web_dist).join("spa.html");
+        let fallback = if spa.is_file() {
+            spa
+        } else {
+            // Compatibilidad con directorios generados antes del fallback SPA.
+            PathBuf::from(&web_dist).join("index.html")
+        };
         let application = application
-            .fallback_service(ServeDir::new(web_dist).not_found_service(ServeFile::new(index)));
+            .fallback_service(ServeDir::new(web_dist).not_found_service(ServeFile::new(fallback)));
         with_common_layers(application)
     }
     #[cfg(not(feature = "static-web"))]

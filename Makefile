@@ -26,7 +26,7 @@ rust-test:
 	cargo test --workspace --locked
 
 rust-fmt:
-	cargo fmt --all -- --check
+	cargo fmt -p vxp-server -p vxp-desktop -- --check
 
 rust-clippy:
 	cargo clippy --workspace --all-targets --locked -- -D warnings

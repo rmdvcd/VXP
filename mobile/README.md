@@ -2,7 +2,7 @@
 
 VXP-M es la extensión móvil de VXP para Android e iOS. Este directorio es un
 workspace independiente: no forma parte del workspace Rust de la raíz y no
-sustituye las aplicaciones web ni el envoltorio Windows de VXP.
+sustituye las aplicaciones web ni el envoltorio Desktop multiplataforma de VXP.
 
 ## Alcance
 
@@ -54,6 +54,23 @@ tiene revisiones y stock entero. No se inventó una conversión lossy ni una
 migración automática de bases `.vxpm`/SQLite. La equivalencia completa de esos
 modelos requiere adaptadores checked, reglas de migración y pruebas de
 round-trip antes de cambiar la fachada o los DTO nativos.
+
+## Conexión con el servidor Desktop
+
+Desktop de Windows y Linux es el **launcher del servidor del sistema**. La
+primaria abre SQLite y expone la API completa y la PWA; la secundaria se conecta
+a esa primaria y proxifica las peticiones sin crear SQLite local. Para conectar
+VXP-M se configura la URL HTTP/HTTPS del servidor primario (o de una secundaria
+autorizada), no una instancia aislada de administración. Las rutas de productos,
+ventas, reportes, auditoría y respaldos siguen el mismo contrato de permisos que
+la PWA. La URL se configura en el cliente HTTP; el adaptador nativo de VXP-M y
+su validación en Android/iOS siguen pendientes, por lo que no se afirma una
+conexión nativa ya verificada.
+
+El transporte relay heredado sigue deshabilitado: no se necesita ni se debe
+configurar para esta conexión. La validación del adaptador nativo de VXP-M contra
+ese endpoint y de las apps móviles en dispositivo permanece pendiente de una
+ejecución en hosts Android/iOS.
 
 ## Identidades
 

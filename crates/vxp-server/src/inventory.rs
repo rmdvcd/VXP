@@ -79,8 +79,7 @@ fn ensure_actor_branch_access(tx: &Transaction, actor_id: &str, branch_id: &str)
     let Some((role, overrides)) = user else {
         return Err(AppError::Forbidden);
     };
-    let role = Role::parse(&role)
-        .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+    let role = Role::parse(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
     if permissions_for(role, overrides.as_deref())?.contains(&Permission::Administration) {
         return Ok(());
     }

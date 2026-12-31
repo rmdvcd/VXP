@@ -6,6 +6,9 @@ members = [
     "crates/vxp-server",
     "crates/vxp-desktop",
 ]
+# VXP-M tiene su propio workspace; las dependencias por ruta no deben heredar
+# los metadatos del workspace raíz.
+exclude = ["mobile"]
 resolver = "2"
 
 [workspace.package]

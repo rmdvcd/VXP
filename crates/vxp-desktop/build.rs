@@ -1,10 +1,10 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn collect_assets(root: &Path, directory: &Path, assets: &mut Vec<(String, PathBuf)>) {
     let mut entries = fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("No se pudo leer {}: {error}", directory.display()))
@@ -26,7 +26,7 @@ fn collect_assets(root: &Path, directory: &Path, assets: &mut Vec<(String, PathB
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn generate_web_assets() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/build");
     if !root.is_dir() {
@@ -40,7 +40,7 @@ fn generate_web_assets() {
     assets.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut generated = String::from(
-        "// Generado por build.rs: la PWA viaja dentro del único EXE.\n\
+        "// Generado por build.rs: la interfaz viaja dentro del programa.\n\
          pub static WEB_ASSETS: &[(&str, &[u8])] = &[\n",
     );
     for (relative, absolute) in assets {
@@ -57,11 +57,15 @@ fn generate_web_assets() {
     println!("cargo:rerun-if-changed=../../apps/web/build");
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() {
     generate_web_assets();
-    tauri_build::build();
+    // El manifiesto predeterminado lee `permissions/**/*`. El permiso manual
+    // de `desktop_start` se define una sola vez, sin autogenerarlo sobre el
+    // mismo archivo durante cada compilación.
+    tauri_build::try_build(tauri_build::Attributes::new())
+        .expect("No se pudo generar la configuración de Tauri");
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {}
