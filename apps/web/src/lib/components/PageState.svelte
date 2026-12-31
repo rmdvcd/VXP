@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+
   interface Props {
     loading?: boolean;
     error?: string;
@@ -34,15 +36,17 @@
   {/if}
 {:else if error}
   <div class="state-card vxp-card" role="alert">
+    <Icon name="error" size={28} />
     <h2>Error</h2><p>{error}</p>
     {#if errorContent}
       {@render errorContent()}
     {:else}
-      <button class="button button-primary" type="button" onclick={() => void onRetry?.()}>Reintentar</button>
+      <button class="button button-primary" type="button" onclick={() => void onRetry?.()}><Icon name="sincronizar" size={16} />Reintentar</button>
     {/if}
   </div>
 {:else if empty}
   <div class="empty-state">
+    <Icon name="inventario" size={28} />
     <h3>{title}</h3>{#if message}<p>{message}</p>{/if}
     {#if emptyContent}{@render emptyContent()}{/if}
   </div>

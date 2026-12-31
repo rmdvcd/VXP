@@ -4,6 +4,7 @@ import { canAccessPath, canManageCatalog, canManageSales, canManageSettings, can
 import { clearOfflineData, createOperationId, enqueueOperation, flushPendingOperations, offlineCacheIsStale, operationForSync, pendingCount, pendingOperations, rememberProductId, removeOperation, resolveProductId } from './offline';
 import { availableStock, configureFormatting, errorMessage, formatDate, formatDay, formatMoney, getFormattingSettings, isLowStock } from './format';
 import { initTheme, setTheme, theme } from './theme';
+import { themeColors } from './designTokens';
 import type { Product, Settings } from './types';
 
 const settings: Settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
@@ -56,11 +57,11 @@ describe('módulos de la PWA', () => {
     expect(get(theme)).toBe('light');
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.documentElement.style.colorScheme).toBe('light');
-    expect(meta).toHaveAttribute('content', '#f4f5f9');
+    expect(meta).toHaveAttribute('content', themeColors.light);
     expect(localStorage.getItem('vxp.theme')).toBeNull();
     setTheme('dark');
     expect(get(theme)).toBe('dark');
-    expect(meta).toHaveAttribute('content', '#121212');
+    expect(meta).toHaveAttribute('content', themeColors.dark);
   });
 
   it('sigue prefers-color-scheme y retira el listener al desmontar', () => {

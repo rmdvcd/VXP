@@ -12,7 +12,9 @@
   let { slices, label, valueKind = 'money', centerLabel = '' }: Props = $props();
   const radius = 54;
   const circumference = 2 * Math.PI * radius;
-  const colors = ['var(--chart)', 'var(--primary)', 'var(--accent)', 'var(--success)', 'var(--warning-text)'];
+  // Barras y líneas usan acento/hover; las categorías de la dona necesitan
+  // colores semánticos distinguibles entre segmentos adyacentes.
+  const colors = ['var(--chart)', 'var(--success)', 'var(--warning-text)', 'var(--info)', 'var(--danger)'];
 
   function valueText(value: number): string {
     return valueKind === 'money' ? formatMoney(value) : formatQuantity(value * 1000);

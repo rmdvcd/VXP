@@ -8,8 +8,8 @@ const css = fs.readFileSync(cssPath, 'utf8');
 
 function tokens(theme) {
   const selector = theme === 'dark'
-    ? /:root,\s*:root\[data-theme='dark'\]\s*\{([\s\S]*?)\}/
-    : /:root\[data-theme='light'\]\s*\{([\s\S]*?)\}/;
+    ? /:root(?:\[data-theme='dark'\]|,\s*:root\[data-theme='dark'\])\s*\{([\s\S]*?)\}/
+    : /:root(?:\[data-theme='light'\]|,\s*:root\[data-theme='light'\])\s*\{([\s\S]*?)\}/;
   const match = css.match(selector);
   if (!match) throw new Error(`No se encontró la paleta ${theme} en ${cssPath}`);
   return Object.fromEntries(

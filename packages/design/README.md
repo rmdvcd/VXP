@@ -31,3 +31,10 @@ No cambiar la geometría ni añadir letras, gradientes, sombras o elementos
 decorativos al icono. Generar cada tamaño o máscara desde la fuente importada,
 sin reutilizar el antiguo símbolo hexagonal de red. El favicon y la marca visible
 de la web usan esta versión.
+
+## Iconos de interfaz
+
+El set semántico de acciones y estados no es el icono maestro: su fuente canónica es
+`mobile/shared/design/iconos.json`. Web, Desktop, Android y iOS lo regeneran desde
+ese catálogo con `mobile/tools/regenerar_movil.py`; no se deben copiar geometrías
+legacy en cada superficie.

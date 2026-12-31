@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import { writable } from 'svelte/store';
+import { themeColors } from './designTokens.ts';
 
 export type Theme = 'light' | 'dark';
 
@@ -27,7 +28,7 @@ function applyTheme(value: Theme): void {
   document.documentElement.dataset.theme = value;
   document.documentElement.style.colorScheme = value;
   document.querySelector('meta[name="theme-color"]')?.setAttribute(
-    'content', value === 'dark' ? '#121212' : '#f4f5f9'
+    'content', value === 'dark' ? themeColors.dark : themeColors.light
   );
 }
 

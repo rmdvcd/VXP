@@ -9,6 +9,7 @@ from pathlib import Path
 
 import generar_i18n
 import generar_iconos
+import generar_superficies
 import generar_tokens
 import regenerar_movil
 import verificar_arquitectura
@@ -47,6 +48,44 @@ class TestGeneradoresMoviles(unittest.TestCase):
             self.assertTrue((salida / "ios/Iconos.xcassets/Contents.json").is_file())
             self.assertFalse((salida / "desktop").exists())
 
+    def test_superficies_generan_iconos_y_tokens_para_web_y_desktop(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            raiz = Path(temporal)
+            web = raiz / "apps/web/src"
+            desktop = raiz / "crates/vxp-desktop/frontend"
+            web.mkdir(parents=True)
+            desktop.mkdir(parents=True)
+            for ruta in (web / "app.css", desktop / "style.css"):
+                ruta.write_text(
+                    f"{generar_superficies.MARCADOR_INICIO}\nantiguo\n{generar_superficies.MARCADOR_FIN}\n",
+                    encoding="utf-8",
+                )
+            generar_superficies.generar(
+                RAIZ / "shared/design/iconos.json",
+                RAIZ / "shared/design/tokens.json",
+                raiz,
+            )
+            self.assertTrue((web / "lib/iconCatalog.ts").is_file())
+            self.assertTrue((web / "lib/designTokens.ts").is_file())
+            self.assertTrue((desktop / "icons.js").is_file())
+            self.assertIn("--primary: #0F6E5C", (web / "app.css").read_text(encoding="utf-8"))
+            self.assertIn("--primary: #4DD0B4", (desktop / "style.css").read_text(encoding="utf-8"))
+            self.assertEqual(
+                generar_superficies.generar(
+                    RAIZ / "shared/design/iconos.json",
+                    RAIZ / "shared/design/tokens.json",
+                    raiz,
+                    verificar=True,
+                ),
+                [
+                    web / "lib/iconCatalog.ts",
+                    web / "lib/designTokens.ts",
+                    desktop / "icons.js",
+                    web / "app.css",
+                    desktop / "style.css",
+                ],
+            )
+
 
 class TestVerificador(unittest.TestCase):
     def test_detecta_marca_anterior_sin_escribir_la_marca_en_este_test(self) -> None:
@@ -62,6 +101,23 @@ class TestVerificador(unittest.TestCase):
 
     def test_recursos_reales_estan_sincronizados(self) -> None:
         self.assertEqual(regenerar_movil.main(["--verificar"]), 0)
+
+    def test_superficies_reales_estan_sincronizadas(self) -> None:
+        self.assertEqual(generar_superficies.main(["--verificar"]), 0)
+
+    def test_mensaje_conserva_los_comandos_documentados(self) -> None:
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+
+        def fallar(origen: Path, destino: Path, problemas: list[str]) -> None:
+            problemas.append("fallo de prueba")
+
+        salida = StringIO()
+        with patch.object(regenerar_movil, "comparar_arboles", side_effect=fallar), redirect_stderr(salida):
+            self.assertEqual(regenerar_movil.main(["--verificar"]), 1)
+        self.assertIn("python3 tools/regenerar_movil.py desde mobile/", salida.getvalue())
+        self.assertIn("python3 mobile/tools/regenerar_movil.py desde la raíz", salida.getvalue())
 
 
 if __name__ == "__main__":
