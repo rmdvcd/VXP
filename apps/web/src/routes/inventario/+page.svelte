@@ -15,6 +15,7 @@
   import Feedback from '#lib/components/Feedback.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
+  import TableTools from '#lib/components/TableTools.svelte';
 
   let products: Product[] = $state([]);
   let branches: Branch[] = $state([]);
@@ -29,7 +30,15 @@
   let transferProduct = $state('');
   let transferDestination = $state('');
   let transferQuantity = $state(1);
+  let sortNewest = $state(true);
+  let hideInactive = $state(true);
 
+  let visibleReservations = $derived(reservations
+    .filter((item) => !hideInactive || item.status === 'active')
+    .sort((a, b) => sortNewest ? b.updated_at.localeCompare(a.updated_at) : a.updated_at.localeCompare(b.updated_at)));
+  let visibleTransfers = $derived(transfers
+    .filter((item) => !hideInactive || item.status === 'pending')
+    .sort((a, b) => sortNewest ? b.created_at.localeCompare(a.created_at) : a.created_at.localeCompare(b.created_at)));
   let canWrite = $derived(canManageInventory($user) || canManageSales($user));
   let canTransfer = $derived(canManageInventory($user));
   let branch = $derived(getActiveBranch());
@@ -130,23 +139,27 @@
     } catch (cause) { error = errorMessage(cause); }
     finally { saving = false; }
   }
+
+  function toggleSort(): void { sortNewest = !sortNewest; }
+  function toggleInactive(): void { hideInactive = !hideInactive; }
 </script>
 
 <svelte:head><title>Inventario · VXP</title></svelte:head>
 <PageHeader title="Inventario y transferencias" />
 <Feedback {error} {success} />
 
+{#if canWrite || canTransfer}
 <div class="dashboard-grid">
-  <section class="vxp-card">
+  {#if canWrite}<section class="vxp-card" data-detail="advanced">
     <div class="section-header"><h2>Nueva reserva</h2><span class="badge badge-primary">{branch}</span></div>
     <form class="form-grid" onsubmit={preventDefault(reserve)}>
       <div class="field field-full"><label for="reservation-product">Producto</label><select id="reservation-product" bind:value={reservationProduct} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {formatQuantity(availableStock(product))} disponibles</option>{/each}</select></div>
       <div class="field"><label for="reservation-quantity">Cantidad</label><input id="reservation-quantity" type="number" min="0.001" step="0.001" bind:value={reservationQuantity} required /></div>
       {#if canWrite}<div class="field field-full"><button class="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Guardando…' : 'Reservar existencias'}</button></div>{/if}
     </form>
-  </section>
+  </section>{/if}
 
-  <section class="vxp-card">
+  {#if canTransfer}<section class="vxp-card" data-detail="advanced">
     <div class="section-header"><h2>Nueva transferencia</h2></div>
     <form class="form-grid" onsubmit={preventDefault(transfer)}>
       <div class="field field-full"><label for="transfer-product">Producto</label><select id="transfer-product" bind:value={transferProduct} required><option value="">Selecciona</option>{#each products as product (product.id)}<option value={product.id}>{product.name} · {formatQuantity(availableStock(product))} disponibles</option>{/each}</select></div>
@@ -154,14 +167,15 @@
       <div class="field"><label for="transfer-quantity">Cantidad</label><input id="transfer-quantity" type="number" min="0.001" step="0.001" bind:value={transferQuantity} required /></div>
       {#if canTransfer}<div class="field field-full"><button class="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Guardando…' : 'Registrar transferencia'}</button></div>{/if}
     </form>
-  </section>
+  </section>{/if}
 </div>
+{/if}
 
 <section class="vxp-card">
-  <div class="section-header"><h2>Reservas</h2><span class="badge badge-primary">{reservations.length}</span></div>
-  {#if loading}<p class="small">Cargando…</p>{:else if reservations.length}
+  <div class="section-header"><h2>Reservas</h2><div class="row"><span class="badge badge-primary">{visibleReservations.length}</span><TableTools title="Reservas" headers={['Producto', 'Cantidad', 'Estado', 'Actualizada']} rows={visibleReservations.map((item) => [productName(item.product_id), item.quantity_milesimas, item.status, item.updated_at])} filename="vxp-reservas" onSort={toggleSort} onFilter={toggleInactive} /></div></div>
+  {#if loading}<p class="small">Cargando…</p>{:else if visibleReservations.length}
     <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Estado</th><th>Actualizada</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead><tbody>
-      {#each reservations as reservation (reservation.id)}<tr>
+      {#each visibleReservations as reservation (reservation.id)}<tr>
         <td data-label="Producto">{productName(reservation.product_id)}</td>
         <td data-label="Cantidad">{formatQuantity(reservation.consumed_quantity_milesimas || 0)} / {formatQuantity(reservation.quantity_milesimas)}</td>
         <td data-label="Estado"><span class="badge {reservation.status === 'active' ? 'badge-success' : 'badge-warning'}">{reservation.status}</span></td>
@@ -169,14 +183,14 @@
         {#if canWrite}<td data-label="Acciones">{#if canReleaseReservation(reservation)}<button class="button button-ghost button-small" type="button" disabled={saving} onclick={() => release(reservation)}>Liberar</button>{/if}</td>{/if}
       </tr>{/each}
     </tbody></table></div>
-  {:else}<p class="small">No hay reservas en esta sucursal.</p>{/if}
+  {:else}<p class="small">{hideInactive ? 'No hay reservas activas en esta sucursal.' : 'No hay reservas en esta sucursal.'}</p>{/if}
 </section>
 
 <section class="vxp-card">
-  <div class="section-header"><h2>Transferencias</h2><span class="badge badge-primary">{transfers.length}</span></div>
-  {#if transfers.length}
+  <div class="section-header"><h2>Transferencias</h2><div class="row"><span class="badge badge-primary">{visibleTransfers.length}</span><TableTools title="Transferencias" headers={['Producto', 'Ruta', 'Cantidad', 'Estado']} rows={visibleTransfers.map((item) => [productName(item.product_id), `${branchName(item.from_branch_id)} → ${branchName(item.to_branch_id)}`, item.quantity_milesimas, item.status])} filename="vxp-transferencias" onSort={toggleSort} onFilter={toggleInactive} /></div></div>
+  {#if visibleTransfers.length}
     <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Ruta</th><th>Cantidad</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
-      {#each transfers as transfer (transfer.id)}<tr>
+      {#each visibleTransfers as transfer (transfer.id)}<tr>
         <td data-label="Producto">{productName(transfer.product_id)}<small>{formatDate(transfer.created_at)}</small></td>
         <td data-label="Ruta">{branchName(transfer.from_branch_id)} → {branchName(transfer.to_branch_id)}</td>
         <td data-label="Cantidad">{formatQuantity(transfer.quantity_milesimas)}</td>
@@ -184,5 +198,5 @@
         <td data-label="Acciones">{#if canTransfer && transfer.status === 'pending' && transfer.from_branch_id === branch}<button class="button button-secondary button-small" type="button" disabled={saving} onclick={() => complete(transfer)}>Completar</button>{/if}</td>
       </tr>{/each}
     </tbody></table></div>
-  {:else}<p class="small">No hay transferencias relacionadas con esta sucursal.</p>{/if}
+  {:else}<p class="small">{hideInactive ? 'No hay transferencias pendientes relacionadas con esta sucursal.' : 'No hay transferencias relacionadas con esta sucursal.'}</p>{/if}
 </section>

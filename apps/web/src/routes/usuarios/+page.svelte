@@ -224,12 +224,12 @@
 <svelte:head><title>Usuarios · VXP</title></svelte:head>
 
 <PageHeader title="Usuarios">
-  {#if allowed}<button class="button button-secondary" type="button" onclick={() => { showBranchForm = !showBranchForm; dialogError = ''; }}>Sucursales</button>{/if}
+  {#if allowed}<button class="button button-secondary" type="button" data-detail="advanced" onclick={() => { showBranchForm = !showBranchForm; dialogError = ''; }}>Sucursales</button>{/if}
 </PageHeader>
 {#if !allowed}<p class="form-error" role="alert">Solo un administrador puede gestionar usuarios.</p>{:else}
   <Feedback {error} {success} />
   {#if showBranchForm}
-    <section class="vxp-card"><form class="row" onsubmit={preventDefault(submitBranch)}>
+    <section class="vxp-card" data-detail="advanced"><form class="row" onsubmit={preventDefault(submitBranch)}>
       <div class="field"><label for="new-branch">Nueva sucursal</label><input id="new-branch" bind:value={newBranchName} required maxlength="120" /></div>
       <button class="button button-primary" type="submit" disabled={saving || !newBranchName.trim()}>Crear sucursal</button>
     </form>{#if dialogError}<p class="form-error" role="alert">{dialogError}</p>{/if}</section>
@@ -238,13 +238,13 @@
     <section class="vxp-card">
       <div class="section-header"><h2>Usuarios</h2><span class="badge badge-primary">{totalUsers === null ? users.length : `${users.length} de ${totalUsers}`}</span></div>
       <PageState {loading} {error} empty={users.length === 0} title="Sin usuarios" onRetry={load}>
-        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Sucursales</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Sucursales</th><th>Estado</th><th data-detail="advanced"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
           {#each users as item (item.id)}<tr>
             <td data-label="Usuario"><strong>{item.username}</strong>{#if item.id === $user?.id}<small>Tu cuenta</small>{/if}</td>
             <td data-label="Rol">{item.role}<small>{(item.permissions ?? permissionsForRole(item.role)).map(permissionLabel).join(', ') || 'Sin módulos'}</small></td>
-            <td data-label="Sucursales"><button class="button button-ghost button-small" type="button" onclick={() => openAssignment(item)}>{(item.branch_ids || []).map(branchLabel).join(', ') || 'Sin asignar'}</button></td>
+            <td data-label="Sucursales" data-detail="advanced"><button class="button button-ghost button-small" type="button" onclick={() => openAssignment(item)}>{(item.branch_ids || []).map(branchLabel).join(', ') || 'Sin asignar'}</button></td>
             <td data-label="Estado"><span class="badge {item.active ? 'badge-success' : 'badge-warning'}">{item.active ? 'Activo' : 'Inactivo'}</span></td>
-            <td data-label="Acciones"><div class="row" style="justify-content:flex-end">
+            <td data-label="Acciones" data-detail="advanced"><div class="row" style="justify-content:flex-end">
               <button class="icon-button" type="button" aria-label={`Editar ${item.username}`} title="Editar rol o contraseña" onclick={() => openEdit(item)}><Icon name="edit" size={17} /></button>
               <button class="button button-ghost button-small" type="button" disabled={(item.active && item.id === $user?.id) || isLastActiveAdmin(item)} title={item.active && item.id === $user?.id ? 'No puedes desactivar tu propia cuenta' : item.active ? 'Desactivar usuario' : 'Reactivar usuario'} onclick={() => requestActive(item)}>{item.active ? 'Desactivar' : 'Reactivar'}</button>
             </div></td>
@@ -253,7 +253,7 @@
       </PageState>
       {#if hasMore && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMore} onclick={loadMore}>{loadingMore ? 'Cargando…' : 'Cargar más usuarios'}</button>{/if}
     </section>
-    <section class="vxp-card"><div class="section-header"><h2>Nuevo usuario</h2></div>
+    <section class="vxp-card" data-detail="advanced"><div class="section-header"><h2>Nuevo usuario</h2></div>
       <form onsubmit={preventDefault(submit)} class="vxp-stack">
         <div class="field"><label for="new-username">Usuario</label><input id="new-username" bind:value={form.username} required autocomplete="off" maxlength="64" /></div>
         <div class="field"><label for="new-password">Contraseña</label><input id="new-password" type="password" bind:value={form.password} required minlength="12" maxlength="128" autocomplete="new-password" /><span class="field-hint">Entre 12 y 128 caracteres.</span></div>

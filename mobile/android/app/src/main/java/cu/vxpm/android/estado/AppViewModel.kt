@@ -161,18 +161,16 @@ data class EstadoAppUi(
             ruta == RutaApp.AYUDA
 }
 
+@Suppress("UNUSED_PARAMETER")
 class AppViewModel(
     private val puente: PuenteNucleo,
     private val relojMs: () -> Long = { System.currentTimeMillis() },
-    private val onTemaGuardado: (PreferenciaTema) -> Unit = {},
+    // Parámetros legados: el tema ya no se persiste ni se inicializa manualmente.
+    onTemaGuardado: (PreferenciaTema) -> Unit = {},
     temaInicial: PreferenciaTema = PreferenciaTema.SISTEMA,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : Closeable {
-    private val _estado = MutableStateFlow(
-        EstadoAppUi(
-            tema = temaInicial,
-        ),
-    )
+    private val _estado = MutableStateFlow(EstadoAppUi())
     val estado: StateFlow<EstadoAppUi> = _estado.asStateFlow()
 
     fun inicializar() {
@@ -394,18 +392,14 @@ class AppViewModel(
         _estado.update { it.copy(ruta = destino) }
     }
 
+    @Deprecated("El tema siempre sigue al sistema operativo")
     fun cambiarTema(nuevo: PreferenciaTema) {
-        _estado.update { it.copy(tema = nuevo) }
-        onTemaGuardado(nuevo)
+        _estado.update { it.copy(tema = PreferenciaTema.SISTEMA) }
     }
 
+    @Deprecated("El tema siempre sigue al sistema operativo")
     fun alternarTemaRapido() {
-        val siguiente = if (_estado.value.tema == PreferenciaTema.OSCURO) {
-            PreferenciaTema.CLARO
-        } else {
-            PreferenciaTema.OSCURO
-        }
-        cambiarTema(siguiente)
+        cambiarTema(PreferenciaTema.SISTEMA)
     }
 
     fun abrirOnboarding(abierto: Boolean) {

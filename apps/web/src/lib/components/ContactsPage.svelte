@@ -13,6 +13,7 @@
   import Modal from './Modal.svelte';
   import PageHeader from './PageHeader.svelte';
   import PageState from './PageState.svelte';
+  import TableTools from './TableTools.svelte';
   import { onBranchChange } from '#lib/branchEvents.ts';
 
   interface Props {
@@ -25,6 +26,7 @@
   let error = $state('');
   let success = $state('');
   let includeInactive = $state(false);
+  let sortAscending = $state(true);
   let showForm = $state(false);
   let editing: Contact | null = $state(null);
   let saving = $state(false);
@@ -33,6 +35,10 @@
   let title = 'Clientes';
   let singular = 'cliente';
   let canWrite = $derived(canManageCatalog($user));
+  let visibleContacts = $derived([...contacts].sort((a, b) => sortAscending ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)));
+
+  function toggleSort(): void { sortAscending = !sortAscending; }
+  function toggleInactive(): void { includeInactive = !includeInactive; void load(); }
 
   function emptyForm(): ContactInput {
     return { name: '', email: '', phone: '' };
@@ -101,24 +107,24 @@
 <svelte:head><title>{title} · VXP</title></svelte:head>
 
 <PageHeader {title}>
-  {#if canWrite}<button class="button button-primary" type="button" onclick={openCreate}><Icon name="plus" size={18} />Nuevo {singular}</button>{/if}
+  {#if canWrite}<button class="button button-primary" type="button" data-detail="advanced" onclick={openCreate}><Icon name="plus" size={18} />Nuevo {singular}</button>{/if}
 </PageHeader>
 
 <Feedback {error} {success} />
 <div class="section-header">
   <label class="row small"><input type="checkbox" bind:checked={includeInactive} onchange={load} />Incluir archivados</label>
-  <span class="badge badge-primary">{contacts.length} registros</span>
+  <div class="row"><span class="badge badge-primary">{visibleContacts.length} registros</span><TableTools title={title} headers={['Nombre', 'Contacto', 'Actualizado']} rows={visibleContacts.map((contact) => [contact.name, contact.email || contact.phone || '', contact.updated_at])} filename={`vxp-${kind}`} onSort={toggleSort} onFilter={toggleInactive} /></div>
 </div>
 
 <PageState {loading} {error} empty={contacts.length === 0} title="Sin clientes" onRetry={load}>
   <section class="vxp-card">
     <div class="table-wrap"><table>
-      <thead><tr><th>Nombre</th><th>Contacto</th><th>Actualizado</th>{#if canWrite}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead>
-      <tbody>{#each contacts as contact (contact.id)}<tr>
+      <thead><tr><th>Nombre</th><th>Contacto</th><th>Actualizado</th>{#if canWrite}<th data-detail="advanced"><span class="sr-only">Acciones</span></th>{/if}</tr></thead>
+      <tbody>{#each visibleContacts as contact (contact.id)}<tr>
         <td data-label="Nombre"><strong>{contact.name}</strong><small>{contact.active ? 'Activo' : 'Archivado'}</small></td>
         <td data-label="Contacto">{contact.email || '—'}<small>{contact.phone || ''}</small></td>
         <td data-label="Actualizado">{formatDate(contact.updated_at)}</td>
-        {#if canWrite}<td data-label="Acciones"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} onclick={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} onclick={() => remove(contact)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
+        {#if canWrite}<td data-label="Acciones" data-detail="advanced"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Editar ${contact.name}`} onclick={() => openEdit(contact)}><Icon name="edit" size={17} /></button>{#if contact.active}<button class="icon-button" type="button" aria-label={`Archivar ${contact.name}`} onclick={() => remove(contact)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
       </tr>{/each}</tbody>
     </table></div>
   </section>

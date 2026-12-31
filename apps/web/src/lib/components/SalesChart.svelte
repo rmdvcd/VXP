@@ -2,9 +2,14 @@
   import { formatMoney } from '#lib/format.ts';
 
   type Day = { label: string; total: number };
-  type Props = { days?: Day[]; chartId?: string };
+  type Props = {
+    days?: Day[];
+    chartId?: string;
+    label?: string;
+    emptyLabel?: string;
+  };
 
-  let { days = [], chartId = 'revenue' }: Props = $props();
+  let { days = [], chartId = 'revenue', label = 'Ingresos de los últimos días', emptyLabel = 'Sin ventas en este periodo' }: Props = $props();
 
   const width = 720;
   const height = 240;
@@ -13,23 +18,27 @@
   const top = 24;
   const bottom = 42;
 
-  let maxValue = $derived(Math.max(...days.map((day) => day.total), 1));
+  let minimum = $derived(Math.min(0, ...days.map((day) => day.total)));
+  let maximum = $derived(Math.max(0, ...days.map((day) => day.total), 1));
+  let range = $derived(Math.max(1, maximum - minimum));
+  function yFor(value: number): number {
+    return top + ((maximum - value) / range) * (height - top - bottom);
+  }
   let points = $derived(days.map((day, index) => {
     const x = days.length === 1 ? width / 2 : left + (index * (width - left - right)) / (days.length - 1);
-    const y = height - bottom - (day.total / maxValue) * (height - top - bottom);
-    return { ...day, x, y };
+    return { ...day, x, y: yFor(day.total) };
   }));
   let linePath = $derived(smoothPath(points));
   let areaPath = $derived(
     points.length > 0
-      ? `${linePath} L ${points[points.length - 1].x} ${height - bottom} L ${points[0].x} ${height - bottom} Z`
+      ? `${linePath} L ${points[points.length - 1].x} ${yFor(0)} L ${points[0].x} ${yFor(0)} Z`
       : ''
   );
-  let hasRevenue = $derived(days.some((day) => day.total > 0));
+  let hasRevenue = $derived(days.some((day) => day.total !== 0));
   let chartLabel = $derived(
     days.length > 0
-      ? `Ingresos de los últimos días: ${days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ')}`
-      : 'Sin datos de ventas'
+      ? `${label}: ${days.map((day) => `${day.label}: ${formatMoney(day.total)}`).join(', ')}`
+      : 'Sin datos para la gráfica'
   );
 
   function smoothPath(pointsToDraw: { x: number; y: number }[]): string {
@@ -63,6 +72,7 @@
     {/each}
 
     {#if hasRevenue && points.length > 0}
+      <line class="chart-grid" x1={left} x2={width - right} y1={yFor(0)} y2={yFor(0)} />
       <path d={areaPath} fill={`url(#${chartId}-fill)`} />
       <path d={linePath} class="chart-line" vector-effect="non-scaling-stroke" />
       {#each points as point}
@@ -71,7 +81,7 @@
         </circle>
       {/each}
     {:else}
-      <text class="chart-empty" x={width / 2} y={height / 2} text-anchor="middle">Sin ventas en este periodo</text>
+      <text class="chart-empty" x={width / 2} y={height / 2} text-anchor="middle">{emptyLabel}</text>
     {/if}
 
     {#each points as point}

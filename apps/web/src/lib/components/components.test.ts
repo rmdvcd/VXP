@@ -93,7 +93,7 @@ describe('componentes compartidos', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Sin conexión');
     cleanup();
     render(AppShell, { children: content() });
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Navegación inferior' })).toBeInTheDocument();
     expect(screen.getByText('Contenido de prueba')).toBeInTheDocument();
   });
 
@@ -115,13 +115,14 @@ describe('componentes compartidos', () => {
     }
   });
 
-  it('abre la navegación móvil y alterna el tema desde el shell', async () => {
+  it('abre la navegación móvil y ofrece detalle y moneda sin fuerza manual de tema', async () => {
     user.set({ id: 'user-1', username: 'admin', role: 'admin', active: true });
     render(AppShell, { children: content() });
     await fireEvent.click(screen.getByRole('button', { name: 'Abrir menú' }));
     expect(screen.getByRole('navigation', { name: 'Navegación móvil' })).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: 'Tema claro' }));
-    expect(localStorage.getItem('vxp.theme')).toBe('light');
+    expect(screen.getByRole('combobox', { name: 'Detalle de la pantalla' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Moneda de visualización' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tema claro' })).not.toBeInTheDocument();
   });
 
   it('admite snippets nombrados y contenido predeterminado en PageState', () => {

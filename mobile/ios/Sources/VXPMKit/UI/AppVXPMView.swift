@@ -39,7 +39,6 @@ public struct AppVXPMView: View {
         }
         .background(paleta.fondo.ignoresSafeArea())
         .tint(paleta.acento)
-        .preferredColorScheme(estado.esquemaColorPreferido)
         .task {
             if !estado.inicializado {
                 await estado.arrancar()

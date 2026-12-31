@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canAccessPath, canManageCatalog, canManageSales, canManageSettings, canManageUsers, roleLabel } from './authz';
 import { clearOfflineData, createOperationId, enqueueOperation, flushPendingOperations, offlineCacheIsStale, operationForSync, pendingCount, pendingOperations, rememberProductId, removeOperation, resolveProductId } from './offline';
 import { availableStock, configureFormatting, errorMessage, formatDate, formatDay, formatMoney, getFormattingSettings, isLowStock } from './format';
-import { initTheme, setTheme, theme, toggleTheme } from './theme';
+import { initTheme, setTheme, theme } from './theme';
 import type { Product, Settings } from './types';
 
 const settings: Settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
@@ -48,7 +48,7 @@ describe('módulos de la PWA', () => {
     expect(roleLabel('reader')).toBe('Lector');
   });
 
-  it('persiste y alterna el tema sin perder el color de la meta', () => {
+  it('aplica el tema sin guardarlo y actualiza el color de la meta', () => {
     const meta = document.createElement('meta');
     meta.name = 'theme-color';
     document.head.append(meta);
@@ -57,19 +57,24 @@ describe('módulos de la PWA', () => {
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.documentElement.style.colorScheme).toBe('light');
     expect(meta).toHaveAttribute('content', '#f4f5f9');
-    expect(localStorage.getItem('vxp.theme')).toBe('light');
-    toggleTheme();
+    expect(localStorage.getItem('vxp.theme')).toBeNull();
+    setTheme('dark');
     expect(get(theme)).toBe('dark');
     expect(meta).toHaveAttribute('content', '#121212');
   });
 
-  it('restaura un tema guardado y usa oscuro si el valor es inválido', () => {
-    localStorage.setItem('vxp.theme', 'light');
-    initTheme();
-    expect(get(theme)).toBe('light');
-    localStorage.setItem('vxp.theme', 'inválido');
-    initTheme();
+  it('sigue prefers-color-scheme y retira el listener al desmontar', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: true, addEventListener, removeEventListener })
+    });
+    const stop = initTheme();
     expect(get(theme)).toBe('dark');
+    expect(addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+    stop();
+    expect(removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
   });
 
   it('formatea importes, fechas y stock con fallback regional', () => {

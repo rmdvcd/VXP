@@ -58,7 +58,6 @@ import cu.vxpm.android.textos.Textos
 import cu.vxpm.android.textos.texto
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cu.vxpm.android.datos.LicenciaUi
-import cu.vxpm.android.datos.PreferenciaTema
 import cu.vxpm.android.datos.RutaApp
 import cu.vxpm.android.datos.SeleccionLocalUi
 import cu.vxpm.android.estado.AppViewModel
@@ -129,12 +128,8 @@ fun AppVXPM(
     modifier: Modifier = Modifier,
 ) {
     val estado by vm.estado.collectAsStateWithLifecycle()
-    val temaSistemaOscuro = isSystemInDarkTheme()
-    val usarOscuro = when (estado.tema) {
-        PreferenciaTema.CLARO -> false
-        PreferenciaTema.OSCURO -> true
-        PreferenciaTema.SISTEMA -> temaSistemaOscuro
-    }
+    // Compose observa el cambio de tema del sistema mientras la app está abierta.
+    val usarOscuro = isSystemInDarkTheme()
 
     VXPMTheme(temaOscuro = usarOscuro) {
         val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -188,11 +183,9 @@ fun AppVXPM(
                     topBar = {
                         BarraSuperior(
                             estado = estado,
-                            usarOscuro = usarOscuro,
                             onAbrirMenu = { scope.launch { drawerState.open() } },
                             onSeleccionarLocal = { vm.seleccionarLocal(it) },
                             onAbrirSync = { vm.navegar(RutaApp.SINCRONIZACION) },
-                            onAlternarTema = { vm.alternarTemaRapido() },
                         )
                     },
                     bottomBar = {
@@ -296,11 +289,9 @@ fun AppVXPM(
 @Composable
 private fun BarraSuperior(
     estado: EstadoAppUi,
-    usarOscuro: Boolean,
     onAbrirMenu: () -> Unit,
     onSeleccionarLocal: (SeleccionLocalUi) -> Unit,
     onAbrirSync: () -> Unit,
-    onAlternarTema: () -> Unit,
 ) {
     var menuLocalAbierto by remember { mutableStateOf(false) }
     val localesActivos = remember(estado.locales) { estado.locales.filter { it.activo } }
@@ -388,17 +379,6 @@ private fun BarraSuperior(
                 icono = IconoVXPM.SinConexion.vector,
                 modifier = Modifier.padding(end = 4.dp),
             )
-            IconButton(
-                onClick = onAlternarTema,
-                modifier = Modifier
-                    .size(VXPMTactil.minimo)
-                    .testTag("btn-alternar-tema"),
-            ) {
-                Icon(
-                    imageVector = if (usarOscuro) IconoVXPM.Sol.vector else IconoVXPM.Luna.vector,
-                    contentDescription = if (usarOscuro) "Cambiar a tema claro" else "Cambiar a tema oscuro",
-                )
-            }
         },
     )
 }

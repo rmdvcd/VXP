@@ -6,7 +6,7 @@
   import { canManageSettings, canManageUsers, canReadCommercial } from '#lib/authz.ts';
   import { configureFormatting, errorMessage, formatDate } from '#lib/format.ts';
   import { clearOfflineData, pendingOperations } from '#lib/offline.ts';
-  import { setTheme, theme } from '#lib/theme.ts';
+  import { isDesktopHost, setTheme, theme } from '#lib/theme.ts';
   import { user } from '#lib/session.ts';
   import type { AuditEvent, BackupInput, Settings } from '#lib/types.ts';
   import Feedback from '#lib/components/Feedback.svelte';
@@ -14,6 +14,7 @@
   import PageHeader from '#lib/components/PageHeader.svelte';
 
   let health = $state('Comprobando…');
+  let desktopHost = $state(false);
   let pending = $state(0);
   let syncing = $state(false);
   let message = $state('');
@@ -124,6 +125,7 @@
   }
 
   onMount(() => {
+    desktopHost = isDesktopHost();
     void checkHealth();
     void loadSettings();
     void loadAudit();
@@ -142,10 +144,15 @@
 <div class="vxp-stack">
   <section class="vxp-card">
     <div class="section-header"><div><h2>Tema de la interfaz</h2></div><span class="badge badge-primary">{health}</span></div>
-    <div class="row"><button class="button {$theme === 'light' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('light')}><Icon name="sun" size={18} />Clara</button><button class="button {$theme === 'dark' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('dark')}><Icon name="moon" size={18} />Oscura</button></div>
+    {#if desktopHost}
+      <div class="row"><button class="button {$theme === 'light' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('light')}><Icon name="sun" size={18} />Clara</button><button class="button {$theme === 'dark' ? 'button-primary' : 'button-secondary'}" type="button" onclick={() => setTheme('dark')}><Icon name="moon" size={18} />Oscura</button></div>
+      <p class="field-hint">Estos controles están disponibles sólo en el host Desktop.</p>
+    {:else}
+      <p class="small">La Web y la PWA siguen el tema del sistema operativo; no hay una preferencia manual de tema.</p>
+    {/if}
   </section>
 
-  <section class="vxp-card">
+  <section class="vxp-card" data-detail="advanced">
     <div class="section-header"><div><h2>Moneda, idioma y zona horaria</h2></div>{#if !settingsAvailable}<span class="badge badge-warning">No disponible en este servidor</span>{/if}</div>
     {#if settingsAvailable}<form class="form-grid" onsubmit={preventDefault(saveRegional)}>
       <div class="field"><label for="settings-currency">Moneda ISO</label><input id="settings-currency" bind:value={settings.currency} maxlength="3" required disabled={!isAdmin} /></div>
@@ -166,7 +173,7 @@
   </section>
 
   {#if isAdmin}
-    <section class="vxp-card"><div class="section-header"><div><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" onclick={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" onchange={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
-    <section class="vxp-card"><div class="section-header"><div><h2>Auditoría reciente</h2></div><span class="badge badge-primary">{audit.length}</span></div>{#if audit.length}<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>{#each audit as event (event.id)}<tr><td data-label="Fecha">{formatDate(event.created_at)}</td><td data-label="Acción">{event.action}</td><td data-label="Entidad">{event.entity_type} · {event.entity_id}</td></tr>{/each}</tbody></table></div>{:else}<p class="small">Aún no hay eventos de las funciones extendidas.</p>{/if}</section>
+    <section class="vxp-card" data-detail="complete"><div class="section-header"><div><h2>JSON versionado</h2></div></div><div class="row"><button class="button button-secondary" type="button" onclick={backup}><Icon name="download" size={18} />Descargar respaldo</button><label class="button button-secondary" for="restore-file">Restaurar archivo<input id="restore-file" class="sr-only" type="file" accept="application/json" onchange={restoreFile} /></label></div><p class="field-hint">La restauración es transaccional y requiere confirmación.</p></section>
+    <section class="vxp-card" data-detail="complete"><div class="section-header"><div><h2>Auditoría reciente</h2></div><span class="badge badge-primary">{audit.length}</span></div>{#if audit.length}<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>{#each audit as event (event.id)}<tr><td data-label="Fecha">{formatDate(event.created_at)}</td><td data-label="Acción">{event.action}</td><td data-label="Entidad">{event.entity_type} · {event.entity_id}</td></tr>{/each}</tbody></table></div>{:else}<p class="small">Aún no hay eventos de las funciones extendidas.</p>{/if}</section>
   {/if}
 </div>

@@ -12,6 +12,8 @@
   import { onBranchChange } from '#lib/branchEvents.ts';
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
+  import TableTools from '#lib/components/TableTools.svelte';
+  import { downloadPromotionalCard } from '#lib/promotionalCard.ts';
 
   interface ProductForm {
     sku: string;
@@ -41,7 +43,16 @@
   let stockReason = $state('Ajuste manual');
   let form = $state<ProductForm>(emptyForm());
 
-  let filtered = $derived(products);
+  let sortAscending = $state(true);
+  let showInactive = $state(false);
+  let filtered = $derived(products
+    .filter((product) => showInactive || product.active)
+    .filter((product) => {
+      const query = search.trim().toLocaleLowerCase();
+      return !query || [product.name, product.sku, product.codigo_barras || '', product.category || '']
+        .some((value) => value.toLocaleLowerCase().includes(query));
+    })
+    .sort((a, b) => sortAscending ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)));
   let hasMore = $derived(totalProducts === null ? products.length >= 50 : products.length < totalProducts);
   let canEdit = $derived(canManageCatalog($user));
   let canAdjust = $derived(canManageInventory($user));
@@ -209,34 +220,49 @@
       removing = false;
     }
   }
+
+  function toggleSort(): void { sortAscending = !sortAscending; }
+  function toggleInactive(): void { showInactive = !showInactive; }
+
+  async function exportCard(product: Product): Promise<void> {
+    error = '';
+    try {
+      await downloadPromotionalCard({
+        name: product.name,
+        price: formatMoney(product.price_cents),
+        category: product.category,
+        sku: product.sku
+      });
+    } catch (cause) { error = errorMessage(cause); }
+  }
 </script>
 
 <svelte:head><title>Productos · VXP</title></svelte:head>
 
 <div class="page-header">
   <div><h1>Productos</h1></div>
-  <div class="page-actions">{#if canEdit}<button class="button button-primary" type="button" onclick={openCreate}><Icon name="plus" size={18} />Nuevo producto</button>{/if}</div>
+  <div class="page-actions">{#if canEdit}<button class="button button-primary" type="button" data-detail="advanced" onclick={openCreate}><Icon name="plus" size={18} />Nuevo producto</button>{/if}</div>
 </div>
 
 {#if error && !showForm && !stockProduct && !productToRemove}<p class="form-error" role="alert">{error}</p>{/if}
 <section class="vxp-card">
-  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} oninput={scheduleSearch} placeholder="Buscar por nombre, SKU, código de barras o categoría" aria-label="Buscar por nombre, SKU, código de barras o categoría" /></div><span class="badge badge-primary">{totalProducts ?? filtered.length} resultados</span></div>
+  <div class="section-header"><div class="search-box"><Icon name="search" size={18} /><input class="input" type="search" bind:value={search} oninput={scheduleSearch} placeholder="Buscar por nombre, SKU, código de barras o categoría" aria-label="Buscar por nombre, SKU, código de barras o categoría" /></div><div class="row"><span class="badge badge-primary">{filtered.length} resultados</span><TableTools title="Productos" headers={['Producto', 'SKU', 'Precio (centavos)', 'Existencias']} rows={filtered.map((product) => [product.name, product.sku, product.price_cents, availableStock(product)])} filename="vxp-productos" onSort={toggleSort} onFilter={toggleInactive} /></div></div>
   {#if loading}
     <div class="vxp-stack">{#each Array(4) as _}<span class="skeleton" style="height:48px"></span>{/each}</div>
   {:else if filtered.length}
-    <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Existencias</th><th>Estado</th>{#if canEdit || canAdjust}<th><span class="sr-only">Acciones</span></th>{/if}</tr></thead><tbody>
+    <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Existencias</th><th>Estado</th><th data-detail="complete"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       {#each filtered as product (product.id)}
         <tr>
-          <td data-label="Producto"><strong>{product.name}</strong><small>{product.sku}{product.codigo_barras ? ` · ${product.codigo_barras}` : ''}{product.category ? ` · ${product.category}` : ''}</small></td>
-          <td data-label="Precio">{formatMoney(product.price_cents)}</td>
-          <td data-label="Existencias"><strong>{formatQuantity(availableStock(product))} uds.</strong><small>{formatQuantity(product.stock_reserved_milesimas)} reservadas</small></td>
+          <td data-label="Producto"><strong>{product.name}</strong><small data-detail="advanced">{product.sku}{product.codigo_barras ? ` · ${product.codigo_barras}` : ''}{product.category ? ` · ${product.category}` : ''}</small></td>
+          <td data-label="Precio"><strong>{formatMoney(product.price_cents)}</strong></td>
+          <td data-label="Existencias"><strong>{formatQuantity(availableStock(product))} uds.</strong><small data-detail="advanced">{formatQuantity(product.stock_reserved_milesimas)} reservadas</small></td>
           <td data-label="Estado"><span class="badge {isLowStock(product) ? 'badge-warning' : 'badge-success'}">{isLowStock(product) ? 'Stock bajo' : 'Disponible'}</span></td>
-          {#if canEdit || canAdjust}<td data-label="Acciones"><div class="row" style="justify-content:flex-end">{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" onclick={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" onclick={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" onclick={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>{/if}
+          <td data-label="Acciones" data-detail="complete"><div class="row" style="justify-content:flex-end"><button class="icon-button" type="button" aria-label={`Exportar ${product.name} como imagen`} title="Tarjeta promocional PNG" onclick={() => exportCard(product)}><Icon name="image" size={17} /></button>{#if canEdit}<button class="icon-button" type="button" aria-label={`Editar ${product.name}`} title="Editar" onclick={() => openEdit(product)}><Icon name="edit" size={17} /></button>{/if}{#if canAdjust}<button class="icon-button" type="button" aria-label={`Ajustar stock de ${product.name}`} title="Ajustar stock" onclick={() => { stockProduct = product; stockDelta = 1; }}><Icon name="plus" size={17} /></button>{/if}{#if canEdit}<button class="icon-button" type="button" aria-label={`Desactivar ${product.name}`} title="Desactivar" onclick={() => requestRemove(product)}><Icon name="archive" size={17} /></button>{/if}</div></td>
         </tr>
       {/each}
     </tbody></table></div>
   {:else}
-    <div class="empty-state"><h3>{search ? 'Sin coincidencias' : 'Sin productos'}</h3>{#if !search && canEdit}<button class="button button-primary" type="button" onclick={openCreate}>Crear producto</button>{/if}</div>
+    <div class="empty-state"><h3>{search ? 'Sin coincidencias' : showInactive ? 'Sin productos' : 'Sin productos activos'}</h3>{#if !search && canEdit}<button class="button button-primary" type="button" onclick={openCreate}>Crear producto</button>{/if}</div>
   {/if}
   {#if hasMore && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMore} onclick={loadMore}>{loadingMore ? 'Cargando…' : 'Cargar más productos'}</button>{/if}
 </section>

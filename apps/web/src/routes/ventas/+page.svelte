@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { cancelSale, createSale, getSaleDetail, listContacts, listProducts, listSalesPage, pendingOfflineCount } from '#lib/api.ts';
-  import { canManageCatalog, canManageSales } from '#lib/authz.ts';
+  import { canManageCatalog, canManageSales, canMonitor } from '#lib/authz.ts';
   import { availableStock, errorMessage, formatDate, formatMoney, formatQuantity } from '#lib/format.ts';
   import { parseQuantity, subtotalCents as calculateSubtotalCents } from '#lib/quantity.ts';
   import { user } from '#lib/session.ts';
@@ -14,6 +14,7 @@
   import Icon from '#lib/components/Icon.svelte';
   import Modal from '#lib/components/Modal.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
+  import TableTools from '#lib/components/TableTools.svelte';
 
   interface SaleLineForm {
     product_id: string;
@@ -42,9 +43,15 @@
   let showCancel = $state(false);
   let cancelReason = $state('');
   let cancelling = $state(false);
+  let sortNewest = $state(true);
+  let hideEmptySales = $state(true);
 
+  let visibleSales = $derived(sales
+    .filter((sale) => !hideEmptySales || sale.lines.length > 0)
+    .sort((a, b) => sortNewest ? b.created_at.localeCompare(a.created_at) : a.created_at.localeCompare(b.created_at)));
   let canWrite = $derived(canManageSales($user));
   let canCancel = $derived(canManageCatalog($user));
+  let canViewReports = $derived(canMonitor($user));
   let subtotalCents = $derived(lines.reduce((total, line) => total + lineSubtotal(line), 0));
   let totalCents = $derived(subtotalCents + (Number(taxCents) || 0) - (Number(discountCents) || 0));
   let hasMoreSales = $derived(salesTotal === null ? sales.length >= 50 : sales.length < salesTotal);
@@ -131,6 +138,7 @@
   }
 
   async function submitSale(): Promise<void> {
+    if (!canWrite) return;
     error = '';
     success = '';
     if (!validLines()) { error = 'Completa productos, cantidades válidas (hasta tres decimales), precios y totales dentro del rango permitido.'; return; }
@@ -208,17 +216,19 @@
   }
 
   function productName(id: string): string { return products.find((product) => product.id === id)?.name || id; }
+  function toggleSort(): void { sortNewest = !sortNewest; }
+  function toggleEmptySales(): void { hideEmptySales = !hideEmptySales; }
 </script>
 
 <svelte:head><title>Ventas · VXP</title></svelte:head>
 
 <PageHeader title="Ventas">
-  <a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>
+  {#if canViewReports}<a class="button button-secondary" href="/reportes"><Icon name="chart" size={18} />Ver reportes</a>{/if}
 </PageHeader>
 <Feedback {error} {success} />
 
 <div class="dashboard-grid">
-  {#if canWrite}<section class="vxp-card">
+  {#if canWrite}<section class="vxp-card" data-detail="advanced">
     <div class="section-header"><div><h2>Detalle de la venta</h2></div><button class="button button-secondary button-small" type="button" onclick={addLine}><Icon name="plus" size={16} />Añadir línea</button></div>
     <form onsubmit={preventDefault(submitSale)}>
       <div class="vxp-stack" style="gap:1rem">{#each lines as line, index (index)}
@@ -245,10 +255,10 @@
   </section>{/if}
 
   <section class="vxp-card">
-    <div class="section-header"><div><h2>Ventas recientes</h2></div><span class="badge badge-primary">{salesTotal === null ? sales.length : `${sales.length} de ${salesTotal}`}</span></div>
-    {#if loading}<span class="skeleton" style="height:180px"></span>{:else if sales.length}
-      <div class="vxp-stack" style="gap:.75rem">{#each sales as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${formatQuantity(line.quantity_milesimas)}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" disabled={detailLoading} onclick={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
-    {:else}<div class="empty-state"><h3>Sin ventas</h3></div>{/if}
+    <div class="section-header"><div><h2>Ventas recientes</h2></div><div class="row"><span class="badge badge-primary">{visibleSales.length}</span><TableTools title="Ventas" headers={['Venta', 'Fecha', 'Líneas', 'Total']} rows={visibleSales.map((sale) => [sale.id, sale.created_at, sale.lines.length, sale.total_cents])} filename="vxp-ventas" onSort={toggleSort} onFilter={toggleEmptySales} /></div></div>
+    {#if loading}<span class="skeleton" style="height:180px"></span>{:else if visibleSales.length}
+      <div class="vxp-stack" style="gap:.75rem">{#each visibleSales as sale (sale.id)}<article class="vxp-card vxp-card-flat" style="padding:.85rem"><div class="row-between"><div><strong class="sale-id" title={sale.id}>#{sale.id}</strong><p class="small" style="margin:.2rem 0 0">{formatDate(sale.created_at)}</p></div><strong>{formatMoney(sale.total_cents)}</strong></div><p class="small muted" style="margin:.6rem 0 0">{sale.lines.map((line) => `${productName(line.product_id)} × ${formatQuantity(line.quantity_milesimas)}`).join(' · ')}</p><button class="button button-ghost button-small" type="button" data-detail="advanced" disabled={detailLoading} onclick={() => openDetail(sale)}>Ver detalle</button></article>{/each}</div>
+    {:else}<div class="empty-state"><h3>{sales.length ? 'No hay ventas que coincidan con el filtro' : 'Sin ventas'}</h3></div>{/if}
     {#if hasMoreSales && !loading}<button class="button button-secondary button-full" type="button" disabled={loadingMoreSales} onclick={loadMoreSales}>{loadingMoreSales ? 'Cargando…' : 'Cargar más ventas'}</button>{/if}
   </section>
 </div>

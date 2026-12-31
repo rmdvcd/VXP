@@ -89,7 +89,9 @@ export function canAccessPath(
     return canReadCommercial(subject) || canManageUsers(subject);
   }
 
-  if (isWithin(path, '/ventas')) return canManageSales(subject);
+  // El servidor permite consultar y exportar ventas a los tres permisos
+  // comerciales. La escritura se comprueba aparte en la pantalla de Ventas.
+  if (isWithin(path, '/ventas')) return canReadCommercial(subject);
   if (isWithin(path, '/reportes')) return canMonitor(subject);
   if (['/inventario', '/productos', '/clientes'].some((prefix) => isWithin(path, prefix))) {
     return canReadCommercial(subject);

@@ -1,13 +1,12 @@
 // FAS-08, SEC-01, FFI-06 — Actividad principal Jetpack Compose.
 // G11/DP-07: capturas de pantalla permitidas (sin bloqueo de ventana).
-// G18: el tema por defecto sigue al sistema (PreferenciaTema.SISTEMA).
+// G18: el tema siempre sigue al sistema operativo.
 package cu.vxpm.android
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import cu.vxpm.android.datos.PreferenciaTema
 import cu.vxpm.android.datos.RepositorioNucleoFfi
 import cu.vxpm.android.estado.AppViewModel
 import cu.vxpm.android.seguridad.AlmacenSeguroAndroid
@@ -24,13 +23,6 @@ class MainActivity : ComponentActivity() {
 
         val almacen = AlmacenSeguroAndroid.crear(applicationContext)
 
-        // G18: solo se respeta un tema guardado si el usuario lo eligió explícitamente.
-        val temaInicial = when (almacen.leerPreferencia("tema")) {
-            "OSCURO" -> PreferenciaTema.OSCURO
-            "CLARO" -> PreferenciaTema.CLARO
-            else -> PreferenciaTema.SISTEMA
-        }
-
         val claveHex = almacen.obtenerOCrearClaveBd { RepositorioNucleoFfi.generarLlaveHex() }
         val deviceId = almacen.obtenerOCrearDeviceId { RepositorioNucleoFfi.generarLlaveHex().take(24) }
         val rutaBd = File(applicationContext.noBackupFilesDir, "vxpm.db").absolutePath
@@ -44,13 +36,7 @@ class MainActivity : ComponentActivity() {
         )
         repositorio = repo
 
-        val vm = AppViewModel(
-            puente = repo,
-            onTemaGuardado = { pref ->
-                almacen.guardarPreferencia("tema", pref.name)
-            },
-            temaInicial = temaInicial,
-        )
+        val vm = AppViewModel(puente = repo)
         viewModel = vm
         vm.inicializar()
 

@@ -25,7 +25,7 @@
   });
 
   onMount(() => {
-    initTheme();
+    const stopTheme = initTheme();
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
     }
@@ -53,6 +53,7 @@
       mounted = true;
     })();
     return () => {
+      stopTheme();
       window.removeEventListener('online', online);
       document.removeEventListener('visibilitychange', visibility);
       window.clearInterval(interval);
