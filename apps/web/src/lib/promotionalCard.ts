@@ -1,3 +1,5 @@
+import { designTokens } from './designTokens.ts';
+
 export interface PromotionalCardData {
   name: string;
   price: string;
@@ -27,33 +29,34 @@ export async function downloadPromotionalCard(data: PromotionalCardData): Promis
   canvas.height = 1350;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('No se pudo crear la imagen de la tarjeta.');
+  const colors = designTokens.light;
 
-  context.fillStyle = '#f4f5f9';
+  context.fillStyle = colors.background;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = '#005fb3';
+  context.fillStyle = colors.primary;
   context.fillRect(0, 0, canvas.width, 24);
-  context.fillStyle = '#ffffff';
+  context.fillStyle = colors.surface;
   context.fillRect(64, 80, 952, 1190);
-  context.fillStyle = '#005fb3';
+  context.fillStyle = colors.primary;
   context.font = '700 54px system-ui, sans-serif';
   context.fillText('VXP', 128, 190);
-  context.fillStyle = '#62636a';
+  context.fillStyle = colors.muted;
   context.font = '500 30px system-ui, sans-serif';
   context.fillText((data.category || 'Producto o servicio').toUpperCase(), 128, 260);
 
-  context.fillStyle = '#26262a';
+  context.fillStyle = colors.text;
   context.font = '700 66px system-ui, sans-serif';
   const nameLines = wrapText(context, data.name, 824);
   nameLines.forEach((line, index) => context.fillText(line, 128, 390 + index * 82));
 
-  context.fillStyle = '#005fb3';
+  context.fillStyle = colors.primary;
   context.font = '700 82px system-ui, sans-serif';
   context.fillText(data.price, 128, 850);
-  context.fillStyle = '#62636a';
+  context.fillStyle = colors.muted;
   context.font = '400 30px system-ui, sans-serif';
   if (data.sku) context.fillText(`SKU: ${data.sku}`, 128, 930);
   context.fillText('Precios expresados en la moneda seleccionada.', 128, 1110);
-  context.fillStyle = '#08754f';
+  context.fillStyle = colors.success;
   context.font = '600 28px system-ui, sans-serif';
   context.fillText('Venta · atención · calidad', 128, 1170);
 

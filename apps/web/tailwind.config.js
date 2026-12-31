@@ -8,12 +8,12 @@ export default {
     extend: {
       colors: {
         brand: {
-          50: '#e8f3ff',
-          100: '#d0e7ff',
-          500: '#0189fd',
-          600: '#0074d9',
-          700: '#005fb3',
-          900: '#122433'
+          50: 'var(--primary-soft)',
+          100: 'var(--primary-soft)',
+          500: 'var(--primary)',
+          600: 'var(--primary-strong)',
+          700: 'var(--primary-strong)',
+          900: 'var(--text)'
         }
       },
       fontFamily: {

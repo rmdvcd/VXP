@@ -6,16 +6,23 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
     case advertencia
     case agregar
     case ajustes
+    case archivar
+    case archivo
     case ayuda
+    case basura
     case buscar
+    case caja
     case cerrar
     case cobrar
     case conexion
     case confirmar
+    case editar
     case empleados
     case error
     case exportar
     case filtrar
+    case grafico
+    case imagen
     case importar
     case informacion
     case inicio
@@ -25,6 +32,7 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
     case locales
     case luna
     case mas
+    case menu
     case moneda
     case ordenar
     case pago
@@ -37,6 +45,7 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
     case registros
     case reloj
     case respaldo
+    case salir
     case servicios
     case sin_conexion
     case sincronizar
@@ -49,16 +58,23 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
         case .advertencia: return "Advertencia"
         case .agregar: return "Agregar"
         case .ajustes: return "Ajustes"
+        case .archivar: return "Archivar"
+        case .archivo: return "Archivo"
         case .ayuda: return "Ayuda"
+        case .basura: return "Eliminar"
         case .buscar: return "Buscar"
+        case .caja: return "Caja de productos"
         case .cerrar: return "Cerrar"
         case .cobrar: return "Cobrar"
         case .conexion: return "Conectado"
         case .confirmar: return "Confirmar"
+        case .editar: return "Editar"
         case .empleados: return "Empleados"
         case .error: return "Error"
         case .exportar: return "Exportar"
         case .filtrar: return "Filtrar"
+        case .grafico: return "Gráfica de resultados"
+        case .imagen: return "Imagen"
         case .importar: return "Importar"
         case .informacion: return "Información"
         case .inicio: return "Inicio"
@@ -68,6 +84,7 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
         case .locales: return "Locales"
         case .luna: return "Tema oscuro"
         case .mas: return "Más opciones"
+        case .menu: return "Menú"
         case .moneda: return "Moneda"
         case .ordenar: return "Ordenar"
         case .pago: return "Pago electrónico"
@@ -80,6 +97,7 @@ public enum IconoVXPM: String, CaseIterable, Sendable {
         case .registros: return "Registros"
         case .reloj: return "Hora"
         case .respaldo: return "Respaldo"
+        case .salir: return "Cerrar sesión"
         case .servicios: return "Servicios"
         case .sin_conexion: return "Sin conexión"
         case .sincronizar: return "Sincronizar"

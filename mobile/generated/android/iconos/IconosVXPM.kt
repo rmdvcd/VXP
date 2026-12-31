@@ -12,16 +12,23 @@ enum class IconoVXPM(val nombre: String) {
     Advertencia("advertencia"),
     Agregar("agregar"),
     Ajustes("ajustes"),
+    Archivar("archivar"),
+    Archivo("archivo"),
     Ayuda("ayuda"),
+    Basura("basura"),
     Buscar("buscar"),
+    Caja("caja"),
     Cerrar("cerrar"),
     Cobrar("cobrar"),
     Conexion("conexion"),
     Confirmar("confirmar"),
+    Editar("editar"),
     Empleados("empleados"),
     Error("error"),
     Exportar("exportar"),
     Filtrar("filtrar"),
+    Grafico("grafico"),
+    Imagen("imagen"),
     Importar("importar"),
     Informacion("informacion"),
     Inicio("inicio"),
@@ -31,6 +38,7 @@ enum class IconoVXPM(val nombre: String) {
     Locales("locales"),
     Luna("luna"),
     Mas("mas"),
+    Menu("menu"),
     Moneda("moneda"),
     Ordenar("ordenar"),
     Pago("pago"),
@@ -43,6 +51,7 @@ enum class IconoVXPM(val nombre: String) {
     Registros("registros"),
     Reloj("reloj"),
     Respaldo("respaldo"),
+    Salir("salir"),
     Servicios("servicios"),
     SinConexion("sin_conexion"),
     Sincronizar("sincronizar"),
@@ -56,16 +65,23 @@ enum class IconoVXPM(val nombre: String) {
             Advertencia -> "Advertencia"
             Agregar -> "Agregar"
             Ajustes -> "Ajustes"
+            Archivar -> "Archivar"
+            Archivo -> "Archivo"
             Ayuda -> "Ayuda"
+            Basura -> "Eliminar"
             Buscar -> "Buscar"
+            Caja -> "Caja de productos"
             Cerrar -> "Cerrar"
             Cobrar -> "Cobrar"
             Conexion -> "Conectado"
             Confirmar -> "Confirmar"
+            Editar -> "Editar"
             Empleados -> "Empleados"
             Error -> "Error"
             Exportar -> "Exportar"
             Filtrar -> "Filtrar"
+            Grafico -> "Gráfica de resultados"
+            Imagen -> "Imagen"
             Importar -> "Importar"
             Informacion -> "Información"
             Inicio -> "Inicio"
@@ -75,6 +91,7 @@ enum class IconoVXPM(val nombre: String) {
             Locales -> "Locales"
             Luna -> "Tema oscuro"
             Mas -> "Más opciones"
+            Menu -> "Menú"
             Moneda -> "Moneda"
             Ordenar -> "Ordenar"
             Pago -> "Pago electrónico"
@@ -87,6 +104,7 @@ enum class IconoVXPM(val nombre: String) {
             Registros -> "Registros"
             Reloj -> "Hora"
             Respaldo -> "Respaldo"
+            Salir -> "Cerrar sesión"
             Servicios -> "Servicios"
             SinConexion -> "Sin conexión"
             Sincronizar -> "Sincronizar"
@@ -137,6 +155,20 @@ enum class IconoVXPM(val nombre: String) {
                         strokeLineWidth = 1.8f,
                     )
                     .build()
+                IconoVXPM.Archivar -> builder
+                    .addPath(
+                        pathData = addPathNodes("M21 8v13H3V8M1 3h22v5H1ZM10 12h4"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Archivo -> builder
+                    .addPath(
+                        pathData = addPathNodes("M6 3h8l4 4v14H6ZM14 3v5h5M9 13h6M9 17h6"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
                 IconoVXPM.Ayuda -> builder
                     .addPath(
                         pathData = addPathNodes("M12 3a9 9 0 1 0 0.01 0M9.2 9a2.8 2.8 0 0 1 5.4 1c0 1.9-2.8 2.5-2.8 4M12 17.5h0.01"),
@@ -144,9 +176,23 @@ enum class IconoVXPM(val nombre: String) {
                         strokeLineWidth = 1.8f,
                     )
                     .build()
+                IconoVXPM.Basura -> builder
+                    .addPath(
+                        pathData = addPathNodes("M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
                 IconoVXPM.Buscar -> builder
                     .addPath(
                         pathData = addPathNodes("M11 4a7 7 0 1 0 0.01 0M20 20l-4.2-4.2"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Caja -> builder
+                    .addPath(
+                        pathData = addPathNodes("M21 8l-9-5-9 5 9 5 9-5ZM3 8v8l9 5 9-5V8M12 13v8"),
                         stroke = SolidColor(Color.Black),
                         strokeLineWidth = 1.8f,
                     )
@@ -179,6 +225,13 @@ enum class IconoVXPM(val nombre: String) {
                         strokeLineWidth = 1.8f,
                     )
                     .build()
+                IconoVXPM.Editar -> builder
+                    .addPath(
+                        pathData = addPathNodes("M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
                 IconoVXPM.Empleados -> builder
                     .addPath(
                         pathData = addPathNodes("M9 11a3.5 3.5 0 1 0 0.01 0M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5a5 5 0 0 1 4 4.5"),
@@ -203,6 +256,20 @@ enum class IconoVXPM(val nombre: String) {
                 IconoVXPM.Filtrar -> builder
                     .addPath(
                         pathData = addPathNodes("M3 5h18l-7 8v6l-4 2v-8Z"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Grafico -> builder
+                    .addPath(
+                        pathData = addPathNodes("M4 20v-6M10 20V4M16 20v-10M22 20H2"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Imagen -> builder
+                    .addPath(
+                        pathData = addPathNodes("M3 3h18v18H3ZM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM21 15l-5-5L5 21"),
                         stroke = SolidColor(Color.Black),
                         strokeLineWidth = 1.8f,
                     )
@@ -266,6 +333,13 @@ enum class IconoVXPM(val nombre: String) {
                 IconoVXPM.Mas -> builder
                     .addPath(
                         pathData = addPathNodes("M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Menu -> builder
+                    .addPath(
+                        pathData = addPathNodes("M4 6h16M4 12h16M4 18h16"),
                         stroke = SolidColor(Color.Black),
                         strokeLineWidth = 1.8f,
                     )
@@ -350,6 +424,13 @@ enum class IconoVXPM(val nombre: String) {
                 IconoVXPM.Respaldo -> builder
                     .addPath(
                         pathData = addPathNodes("M12 3v11M7.5 9.5 12 14l4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"),
+                        stroke = SolidColor(Color.Black),
+                        strokeLineWidth = 1.8f,
+                    )
+                    .build()
+                IconoVXPM.Salir -> builder
+                    .addPath(
+                        pathData = addPathNodes("M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"),
                         stroke = SolidColor(Color.Black),
                         strokeLineWidth = 1.8f,
                     )

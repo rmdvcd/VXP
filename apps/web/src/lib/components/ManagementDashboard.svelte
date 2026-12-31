@@ -18,7 +18,7 @@
       <Icon name="box" size={24} /><h2>Catálogo y productos</h2><p>Precios, existencias y datos de los productos.</p>
     </a>
     <a class="vxp-card module-card" href="/inventario">
-      <Icon name="arrow" size={24} /><h2>Inventario</h2><p>Movimientos, reservas y transferencias entre sucursales.</p>
+      <Icon name="inventario" size={24} /><h2>Inventario</h2><p>Movimientos, reservas y transferencias entre sucursales.</p>
     </a>
     <a class="vxp-card module-card" href="/clientes">
       <Icon name="users" size={24} /><h2>Clientes</h2><p>Directorio comercial y datos de contacto.</p>

@@ -19,16 +19,16 @@
       </header>
 
       <nav class="section-tabs" aria-label="Secciones de Conexión" role="tablist">
-        <button id="tab-server" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="section-server" data-section="server">
+        <button id="tab-server" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="section-server" data-section="server" data-icon="servicios">
           Estado del servidor
         </button>
-        <button id="tab-connections" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-connections" data-section="connections">
+        <button id="tab-connections" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-connections" data-section="connections" data-icon="inventario">
           Conexiones activas
         </button>
-        <button id="tab-users" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-users" data-section="users">
+        <button id="tab-users" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-users" data-section="users" data-icon="empleados">
           Usuarios
         </button>
-        <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-console" data-section="console">
+        <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-console" data-section="console" data-icon="registros">
           Consola <span>(Servidor)</span>
         </button>
       </nav>
@@ -42,7 +42,7 @@
             <h2>Estado del servidor</h2>
             <p>Consulta el estado y prepara una nueva conexión.</p>
           </div>
-          <button id="refresh-server" class="button secondary compact" type="button">Actualizar</button>
+          <button id="refresh-server" class="button secondary compact" type="button" data-icon="sincronizar">Actualizar</button>
         </div>
 
         <div class="stat-grid">
@@ -90,7 +90,7 @@
               <input id="start-allow-lan" type="checkbox" />
               <span>Permitir acceso desde la red local (LAN)</span>
             </label>
-            <button id="start-button" class="button primary" type="submit">Iniciar servidor</button>
+            <button id="start-button" class="button primary" type="submit" data-icon="sincronizar">Iniciar servidor</button>
           </form>
 
           <div class="card existing-panel-card">
@@ -99,8 +99,8 @@
               <span class="step-label">PWA integrada</span>
             </div>
             <p>Abre las funciones ya disponibles en la aplicación, sin cambiar sus permisos.</p>
-            <button id="open-settings" class="button secondary" type="button">Abrir Ajustes <span>/ajustes</span></button>
-            <button id="open-users-short" class="button secondary" type="button">Abrir Usuarios <span>/usuarios</span></button>
+            <button id="open-settings" class="button secondary" type="button" data-icon="ajustes">Abrir Ajustes <span>/ajustes</span></button>
+            <button id="open-users-short" class="button secondary" type="button" data-icon="empleados">Abrir Usuarios <span>/usuarios</span></button>
             <p class="hint">Los paneles se abren en ventanas separadas; esta pantalla permanece disponible para gestionar las conexiones.</p>
           </div>
         </div>
@@ -113,7 +113,7 @@
             <h2>Conexiones activas</h2>
             <p>Lista, cambia de panel, configura o detén cada servidor.</p>
           </div>
-          <button id="refresh-connections" class="button secondary compact" type="button">Actualizar</button>
+          <button id="refresh-connections" class="button secondary compact" type="button" data-icon="sincronizar">Actualizar</button>
         </div>
 
         <div class="picker-row">
@@ -153,8 +153,8 @@
               <span>Permitir acceso desde la red local (LAN)</span>
             </label>
             <div class="button-row">
-              <button id="save-config" class="button primary" type="submit">Guardar configuración</button>
-              <button id="restart-connection" class="button secondary" type="button">Reiniciar y aplicar</button>
+              <button id="save-config" class="button primary" type="submit" data-icon="confirmar">Guardar configuración</button>
+              <button id="restart-connection" class="button secondary" type="button" data-icon="sincronizar">Reiniciar y aplicar</button>
             </div>
           </form>
 
@@ -163,9 +163,9 @@
               <h3>Acciones de la conexión</h3>
               <span class="step-label">Servidor activo</span>
             </div>
-            <button id="open-panel" class="button primary" type="button">Cambiar de panel</button>
-            <button id="open-settings-selected" class="button secondary" type="button">Abrir Ajustes</button>
-            <button id="stop-connection" class="button danger" type="button">Detener conexión</button>
+            <button id="open-panel" class="button primary" type="button" data-icon="inicio">Cambiar de panel</button>
+            <button id="open-settings-selected" class="button secondary" type="button" data-icon="ajustes">Abrir Ajustes</button>
+            <button id="stop-connection" class="button danger" type="button" data-icon="pausa">Detener conexión</button>
             <p class="hint">Detener conserva la conexión en la lista y sus registros para que puedas reinspeccionarla o reiniciarla.</p>
           </div>
         </div>
@@ -191,7 +191,7 @@
               <span class="step-label">/usuarios</span>
             </div>
             <p>Abre el panel existente para ver el estado, administrar usuarios y conservar sus permisos.</p>
-            <button id="open-users-management" class="button primary" type="button">Abrir gestión de Usuarios</button>
+            <button id="open-users-management" class="button primary" type="button" data-icon="empleados">Abrir gestión de Usuarios</button>
           </div>
         </div>
       </section>
@@ -203,7 +203,7 @@
             <h2>Consola (Servidor)</h2>
             <p>Mensajes, errores y registros generados por los servidores VXP.</p>
           </div>
-          <button id="refresh-logs" class="button secondary compact" type="button">Actualizar registros</button>
+          <button id="refresh-logs" class="button secondary compact" type="button" data-icon="registros">Actualizar registros</button>
         </div>
         <div class="console-toolbar">
           <label class="field inline-field">
@@ -221,6 +221,7 @@
         <p class="hint">Esta consola no es una terminal del sistema ni una consola HTTP. “Servidor general” incluye eventos internos de VXP; cada conexión conserva sus mensajes de ciclo de vida y proxy. Los registros se guardan en memoria, con un máximo de 500 entradas por buffer.</p>
       </section>
     </main>
+    <script src="/icons.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

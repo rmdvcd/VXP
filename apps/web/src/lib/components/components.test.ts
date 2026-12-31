@@ -9,6 +9,7 @@ import ConnectionStatus from './ConnectionStatus.svelte';
 import ContactsPage from './ContactsPage.svelte';
 import Feedback from './Feedback.svelte';
 import Icon from './Icon.svelte';
+import ManagementDashboard from './ManagementDashboard.svelte';
 import Modal from './Modal.svelte';
 import PageHeader from './PageHeader.svelte';
 import PageState from './PageState.svelte';
@@ -161,5 +162,26 @@ describe('componentes compartidos', () => {
     single.unmount();
     const zero = render(SalesChart, { days: [{ label: 'Cero', total: 0 }] });
     expect(zero.getByText('Sin ventas en este periodo')).toBeInTheDocument();
+  });
+
+  it('muestra en Gestión solo los módulos permitidos y sus iconos semánticos', async () => {
+    user.set({ id: 'user-1', username: 'admin', role: 'admin', active: true });
+    const admin = render(ManagementDashboard);
+    expect(admin.getByRole('link', { name: /Catálogo y productos/ })).toHaveAttribute('href', '/productos');
+    expect(admin.getByRole('link', { name: /Inventario/ }).querySelector('svg')).toHaveAttribute('data-icon-name', 'inventario');
+    expect(admin.getByRole('link', { name: /Reportes/ })).toBeInTheDocument();
+    expect(admin.getByRole('link', { name: /Usuarios y permisos/ })).toBeInTheDocument();
+    expect(admin.getByRole('link', { name: /Ajustes y respaldos/ })).toBeInTheDocument();
+    admin.unmount();
+
+    user.set({ id: 'user-2', username: 'lector', role: 'reader', active: true, permissions: [] });
+    const reader = render(ManagementDashboard);
+    expect(reader.container.querySelectorAll('.module-card')).toHaveLength(0);
+    reader.unmount();
+
+    user.set({ id: 'user-3', username: 'operador', role: 'operator', active: true });
+    const operator = render(ManagementDashboard);
+    expect(operator.container.querySelectorAll('.module-card')).toHaveLength(1);
+    expect(operator.getByRole('link', { name: /Reportes/ })).toBeInTheDocument();
   });
 });

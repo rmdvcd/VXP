@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera y sincroniza los recursos móviles desde los catálogos canónicos."""
+"""Genera y sincroniza los recursos móviles, Web y Desktop desde los catálogos canónicos."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import generar_i18n
 import generar_iconos
+import generar_superficies
 import generar_tokens
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -74,6 +75,12 @@ def main(argv: list[str] | None = None) -> int:
     generar_iconos.generar(
         RAIZ / "shared/design/iconos.json", GENERADO, verificar=verificar
     )
+    generar_superficies.generar(
+        RAIZ / "shared/design/iconos.json",
+        RAIZ / "shared/design/tokens.json",
+        RAIZ.parent,
+        verificar=verificar,
+    )
 
     problemas: list[str] = []
     copias = (
@@ -102,11 +109,15 @@ def main(argv: list[str] | None = None) -> int:
     if problemas:
         for problema in problemas:
             print(f"ERROR: {problema}", file=sys.stderr)
-        print("Ejecuta python3 tools/regenerar_movil.py", file=sys.stderr)
+        print(
+            "Ejecuta python3 tools/regenerar_movil.py desde mobile/ "
+            "o python3 mobile/tools/regenerar_movil.py desde la raíz del repositorio",
+            file=sys.stderr,
+        )
         return 1
 
     accion = "Verificados" if verificar else "Generados y sincronizados"
-    print(f"OK: {accion} recursos móviles en {GENERADO.relative_to(RAIZ)}")
+    print(f"OK: {accion} recursos móviles y superficies Web/Desktop desde {GENERADO.relative_to(RAIZ)}")
     return 0
 
 

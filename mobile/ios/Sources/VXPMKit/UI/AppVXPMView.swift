@@ -28,7 +28,7 @@ public struct AppVXPMView: View {
                     if let error = estado.info?.permisosError, estado.inicializado {
                         Text(error)
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(paleta.error)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
                     }

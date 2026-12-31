@@ -25,10 +25,22 @@ function errorMessage(error) {
   return error?.message || String(error || 'No se pudo completar la acción.');
 }
 
+function createIcon(name, size = 18) {
+  return window.VXPIcons?.createIcon(name, size) ?? null;
+}
+
+function prependIcon(element, name, size = 18) {
+  const icon = createIcon(name, size);
+  if (icon) element.prepend(icon);
+}
+
 function setStatus(message, tone = 'info') {
   const element = $('status');
-  element.textContent = message;
   element.className = `status-message ${tone}`;
+  element.replaceChildren();
+  const iconName = tone === 'error' ? 'error' : tone === 'success' ? 'confirmar' : 'informacion';
+  prependIcon(element, iconName, 16);
+  element.append(document.createTextNode(message));
 }
 
 function selectedConnection() {
@@ -141,12 +153,13 @@ function renderConnectionPicker() {
   $('connections-summary').textContent = `${activeCount} de ${state.connections.length} activas.`;
 }
 
-function addAction(container, label, className, action, disabled = false) {
+function addAction(container, label, className, action, disabled = false, icon = '') {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
   button.textContent = label;
   button.disabled = disabled;
+  if (icon) prependIcon(button, icon, 16);
   button.addEventListener('click', action);
   container.append(button);
 }
@@ -163,6 +176,7 @@ function renderConnectionList() {
     button.type = 'button';
     button.className = 'button secondary compact';
     button.textContent = 'Ir a Estado del servidor';
+    prependIcon(button, 'inicio', 16);
     button.addEventListener('click', () => setSection('server'));
     empty.append(text, button);
     list.append(empty);
@@ -186,6 +200,7 @@ function renderConnectionList() {
     const badge = document.createElement('span');
     badge.className = `connection-badge ${connection.active ? 'active' : 'stopped'}`;
     badge.textContent = connection.active ? 'Activa' : 'Detenida';
+    prependIcon(badge, connection.active ? 'confirmar' : 'pausa', 13);
     heading.append(title, badge);
 
     const details = document.createElement('p');
@@ -202,6 +217,7 @@ function renderConnectionList() {
       'button primary compact',
       () => run(() => openConnection(connection.id, 'panel')),
       !connection.active,
+      'inicio',
     );
     addAction(
       actions,
@@ -213,6 +229,8 @@ function renderConnectionList() {
         renderConfigForm(true);
         $('config-listen').focus();
       }),
+      false,
+      'ajustes',
     );
     if (connection.active) {
       addAction(
@@ -224,7 +242,9 @@ function renderConnectionList() {
           await refreshConnections();
           setStatus(`Conexión #${connection.id} detenida. Sus registros se conservan.`, 'success');
         }),
-      );
+      false,
+      'pausa',
+    );
     } else {
       addAction(
         actions,
@@ -235,7 +255,9 @@ function renderConnectionList() {
           await refreshConnections();
           setStatus(`Conexión #${connection.id} reiniciada.`, 'success');
         }),
-      );
+      false,
+      'sincronizar',
+    );
     }
     card.append(heading, details, actions);
     list.append(card);
@@ -302,6 +324,7 @@ function renderLogs() {
     const level = document.createElement('span');
     level.className = 'log-level';
     level.textContent = entry.level === 'error' ? 'ERROR' : entry.level === 'warn' ? 'WARN' : 'INFO';
+    prependIcon(level, entry.level === 'error' ? 'error' : entry.level === 'warn' ? 'advertencia' : 'informacion', 13);
     const message = document.createElement('span');
     message.className = 'log-message';
     message.textContent = entry.message;
@@ -490,6 +513,7 @@ function bindEvents() {
 }
 
 function init() {
+  window.VXPIcons?.hydrateIcons();
   bindEvents();
   updateRoleFields('start');
   updateRoleFields('config');
