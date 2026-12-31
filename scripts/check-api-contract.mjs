@@ -6,7 +6,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = fs.readFileSync(path.join(root, 'crates/vxp-server/src/handlers.rs'), 'utf8');
 const document = JSON.parse(fs.readFileSync(path.join(root, 'packages/api/openapi.json'), 'utf8'));
 const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete']);
-const internalFallbacks = new Set(['/api', '/api/{*path}']);
+const internalFallbacks = new Set(['/api', '/api/{*path}', '/healthz/{*path}']);
 const publicRoutes = new Set([
   '/healthz',
   '/api/auth/status',

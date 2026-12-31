@@ -1,6 +1,7 @@
-const CACHE_NAME = 'vxp-static-v3';
+const CACHE_NAME = 'vxp-static-v4';
 const APP_SHELL = [
   '/index.html',
+  '/spa.html',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/icon-192.png',
@@ -37,7 +38,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/healthz';
+  const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/healthz' || url.pathname.startsWith('/healthz/');
   if (url.origin !== self.location.origin || isApi || url.pathname === '/sw.js') return;
 
   if (request.mode === 'navigate') {
@@ -56,7 +57,7 @@ self.addEventListener('fetch', (event) => {
       } catch {
         if (cache) {
           try {
-            return (await cache.match(request)) || (await cache.match('/index.html')) || Response.error();
+            return (await cache.match(request)) || (await cache.match('/spa.html')) || (await cache.match('/index.html')) || Response.error();
           } catch { /* almacenamiento no disponible */ }
         }
         return Response.error();

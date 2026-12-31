@@ -20,20 +20,24 @@ updateRole();
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   button.disabled = true;
-  status.textContent = 'Iniciando…';
+  status.textContent = 'Abriendo VXP…';
+  const role = selectedRole();
   try {
     if (!window.__TAURI__?.core?.invoke) {
-      throw new Error('No se pudo inicializar la integración de escritorio.');
+      throw new Error('La integración de escritorio no está disponible.');
     }
-    const role = selectedRole();
     const serverUrl = role === 'secondary' ? serverInput.value.trim() : null;
-    const url = await window.__TAURI__.core.invoke('desktop_start', {
+    await window.__TAURI__.core.invoke('desktop_start', {
       role,
       serverUrl,
     });
-    window.location.assign(url);
+    // Rust abre la ventana principal y cierra esta pantalla de conexión.
+    status.textContent = 'Panel abierto. Si se cerró, ábrelo desde el icono de VXP.';
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
+    console.error('No se pudo abrir VXP', error);
+    status.textContent = role === 'secondary'
+      ? 'No se pudo conectar con el otro equipo. Revisa la dirección e inténtalo de nuevo.'
+      : 'No se pudo abrir VXP en este equipo. Inténtalo de nuevo.';
     button.disabled = false;
   }
 });

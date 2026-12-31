@@ -35,10 +35,7 @@ pub(crate) fn ensure_user_permission_overrides_column(conn: &Connection) -> AppR
         .query_map([], |row| row.get::<_, String>(1))?
         .collect::<Result<Vec<_>, _>>()?;
     if !columns.iter().any(|name| name == "permission_overrides") {
-        conn.execute(
-            "ALTER TABLE users ADD COLUMN permission_overrides TEXT",
-            [],
-        )?;
+        conn.execute("ALTER TABLE users ADD COLUMN permission_overrides TEXT", [])?;
     }
     Ok(())
 }
@@ -506,23 +503,19 @@ fn declared_quantity_scale(tx: &Transaction) -> AppResult<Option<String>> {
         .optional()?)
 }
 
-fn convertir_columna_a_milesimas(
-    tx: &Transaction,
-    table: &str,
-    column: &str,
-) -> AppResult<()> {
+fn convertir_columna_a_milesimas(tx: &Transaction, table: &str, column: &str) -> AppResult<()> {
     let mut statement = tx.prepare(&format!("SELECT rowid,{column} FROM {table}"))?;
     let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })?
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     for (rowid, unidades) in rows {
-        let milesimas = unidades.checked_mul(i64::from(vxp_contracts::FACTOR_CANTIDAD)).ok_or_else(|| {
-            AppError::Internal(format!(
-                "La cantidad de {table}.{column} en rowid {rowid} desborda la escala 3"
-            ))
-        })?;
+        let milesimas = unidades
+            .checked_mul(i64::from(vxp_contracts::FACTOR_CANTIDAD))
+            .ok_or_else(|| {
+                AppError::Internal(format!(
+                    "La cantidad de {table}.{column} en rowid {rowid} desborda la escala 3"
+                ))
+            })?;
         tx.execute(
             &format!("UPDATE {table} SET {column}=?1 WHERE rowid=?2"),
             params![milesimas, rowid],
@@ -531,13 +524,9 @@ fn convertir_columna_a_milesimas(
     Ok(())
 }
 
-fn validar_lineas_venta(
-    tx: &Transaction,
-    quantities_are_milesimas: bool,
-) -> AppResult<()> {
-    let mut statement = tx.prepare(
-        "SELECT id,quantity,unit_price_cents,line_total_cents FROM sale_items",
-    )?;
+fn validar_lineas_venta(tx: &Transaction, quantities_are_milesimas: bool) -> AppResult<()> {
+    let mut statement =
+        tx.prepare("SELECT id,quantity,unit_price_cents,line_total_cents FROM sale_items")?;
     let rows = statement
         .query_map([], |row| {
             Ok((

@@ -1084,8 +1084,9 @@ impl Database {
 
                 if !backup.users.is_empty() {
                     for user in &backup.users {
-                        let role = Role::parse(&user.role)
-                            .ok_or_else(|| AppError::Validation("Rol no válido en el respaldo".into()))?;
+                        let role = Role::parse(&user.role).ok_or_else(|| {
+                            AppError::Validation("Rol no válido en el respaldo".into())
+                        })?;
                         if let Some(raw) = user.permission_overrides.as_deref() {
                             permissions_for(role, Some(raw))?;
                         }

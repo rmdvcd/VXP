@@ -139,8 +139,8 @@ pub struct UserRecord {
 
 impl UserRecord {
     pub fn permissions(&self) -> AppResult<BTreeSet<Permission>> {
-        let role = Role::parse(&self.role)
-            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        let role =
+            Role::parse(&self.role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
         crate::auth::permissions_for(role, self.permission_overrides.as_deref())
     }
 }
@@ -227,7 +227,9 @@ fn canonical_product_raw_body(
             "price_cents" => serde_json::to_value(input.price_cents).ok()?,
             "standard_cost_cents" => serde_json::to_value(input.standard_cost_cents).ok()?,
             "stock_on_hand_milesimas" => serde_json::to_value(input.stock_on_hand).ok()?,
-            "low_stock_threshold_milesimas" => serde_json::to_value(input.low_stock_threshold).ok()?,
+            "low_stock_threshold_milesimas" => {
+                serde_json::to_value(input.low_stock_threshold).ok()?
+            }
             _ => return None,
         };
         canonical.insert(key.clone(), typed_value);
@@ -631,7 +633,8 @@ impl Database {
                 "El usuario debe tener entre 1 y 64 caracteres".into(),
             ));
         }
-        let parsed_role = Role::parse(role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        let parsed_role =
+            Role::parse(role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
         // Validar también en la capa de persistencia: otros clientes pueden
         // llamar directamente a Database sin pasar por los handlers HTTP.
         crate::auth::permissions_for(parsed_role, permission_overrides)?;
@@ -742,8 +745,8 @@ impl Database {
         }
         let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
         let new_role = role.unwrap_or(&target.role).trim().to_ascii_lowercase();
-        let parsed_role = Role::parse(&new_role)
-            .ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        let parsed_role =
+            Role::parse(&new_role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
         let new_overrides = match permission_overrides {
             Some(Some(raw)) => {
                 crate::auth::permissions_for(parsed_role, Some(raw))?;
@@ -1506,8 +1509,8 @@ impl Database {
             })?;
             for value in rows {
                 let (price, stock) = value?;
-                let line_value = subtotal_centavos(price, stock)
-                    .map_err(|_| CoreError::Overflow)?;
+                let line_value =
+                    subtotal_centavos(price, stock).map_err(|_| CoreError::Overflow)?;
                 inventory_value_cents = inventory_value_cents
                     .checked_add(line_value)
                     .ok_or(CoreError::Overflow)?;
@@ -1823,7 +1826,9 @@ mod tests {
         }
         let quantity: i64 = db
             .conn()
-            .query_row("SELECT quantity FROM purchase_order_items", [], |row| row.get(0))
+            .query_row("SELECT quantity FROM purchase_order_items", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(quantity, 7);
     }
@@ -1999,8 +2004,11 @@ mod tests {
     fn revisions_prevent_lost_updates() {
         let mut db = Database::in_memory().unwrap();
         let product = db.create_product(input("B-1", q(5)), None).unwrap();
-        db.adjust_stock(&product.id, q(1), "Entrada", 1, None).unwrap();
-        assert!(db.adjust_stock(&product.id, q(1), "Entrada", 1, None).is_err());
+        db.adjust_stock(&product.id, q(1), "Entrada", 1, None)
+            .unwrap();
+        assert!(db
+            .adjust_stock(&product.id, q(1), "Entrada", 1, None)
+            .is_err());
     }
 
     #[test]
@@ -2323,7 +2331,10 @@ mod tests {
         )
         .unwrap();
         let current = db.get_product(&product.id).unwrap().unwrap();
-        assert_eq!((current.stock_on_hand, current.stock_reserved), (q(18), q(5)));
+        assert_eq!(
+            (current.stock_on_hand, current.stock_reserved),
+            (q(18), q(5))
+        );
         let current_reservation = db
             .list_reservations()
             .unwrap()
@@ -2353,7 +2364,10 @@ mod tests {
         )
         .unwrap();
         let current = db.get_product(&product.id).unwrap().unwrap();
-        assert_eq!((current.stock_on_hand, current.stock_reserved), (q(20), q(7)));
+        assert_eq!(
+            (current.stock_on_hand, current.stock_reserved),
+            (q(20), q(7))
+        );
         let current_reservation = db
             .list_reservations()
             .unwrap()
@@ -2370,7 +2384,11 @@ mod tests {
     fn user_permission_reset_and_empty_override_are_distinct() {
         let mut db = Database::in_memory().unwrap();
         let actor = db
-            .create_user("actor", hash_password("una-clave-segura-de-prueba").unwrap(), "admin")
+            .create_user(
+                "actor",
+                hash_password("una-clave-segura-de-prueba").unwrap(),
+                "admin",
+            )
             .unwrap();
         let target = db
             .create_user_with_permissions(
@@ -2381,14 +2399,7 @@ mod tests {
             )
             .unwrap();
         let inherited = db
-            .update_user_with_permissions(
-                &actor.id,
-                &target.id,
-                None,
-                None,
-                None,
-                Some(None),
-            )
+            .update_user_with_permissions(&actor.id, &target.id, None, None, None, Some(None))
             .unwrap();
         assert_eq!(inherited.permission_overrides, None);
         assert_eq!(
@@ -2397,14 +2408,7 @@ mod tests {
         );
 
         let empty = db
-            .update_user_with_permissions(
-                &actor.id,
-                &target.id,
-                None,
-                None,
-                None,
-                Some(Some("[]")),
-            )
+            .update_user_with_permissions(&actor.id, &target.id, None, None, None, Some(Some("[]")))
             .unwrap();
         assert_eq!(empty.permission_overrides.as_deref(), Some("[]"));
         assert!(empty.permissions().unwrap().is_empty());
@@ -2414,7 +2418,11 @@ mod tests {
     fn cannot_remove_the_last_active_administrator() {
         let mut db = Database::in_memory().unwrap();
         let actor = db
-            .create_user("actor", hash_password("una-clave-segura-de-prueba").unwrap(), "admin")
+            .create_user(
+                "actor",
+                hash_password("una-clave-segura-de-prueba").unwrap(),
+                "admin",
+            )
             .unwrap();
         let result = db.update_user_with_permissions(
             &actor.id,

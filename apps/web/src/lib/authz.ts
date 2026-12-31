@@ -68,13 +68,15 @@ export function canReadCommercial(subject: PermissionSubject): boolean {
 }
 
 /**
- * Protege también las rutas, no solo los enlaces. Desktop es la superficie de
- * gestión/administrador; la PWA conserva las operaciones comerciales.
+ * Protege también las rutas, no solo los enlaces. Desktop abre el mismo
+ * servidor y la misma aplicación que usan la PWA y las apps móviles; el
+ * parámetro `desktop` se conserva por compatibilidad, pero no cambia los
+ * permisos comerciales ni administrativas.
  */
 export function canAccessPath(
   path: string,
   subject: PermissionSubject,
-  desktop = false
+  _desktop = false
 ): boolean {
   if (!subject) return false;
 
@@ -82,19 +84,9 @@ export function canAccessPath(
     return canManageUsers(subject);
   }
 
-  if (!desktop && (path === '/' || path === '')) {
+  if (path === '/' || path === '') {
     // Administración también puede entrar al panel sin cargar datos comerciales.
     return canReadCommercial(subject) || canManageUsers(subject);
-  }
-
-  if (desktop) {
-    // El POS no forma parte de la navegación de gestión de Desktop.
-    if (isWithin(path, '/ventas')) return false;
-    if (isWithin(path, '/reportes')) return canMonitor(subject);
-    if (['/productos', '/inventario', '/clientes'].some((prefix) => isWithin(path, prefix))) {
-      return canManageCatalog(subject);
-    }
-    return canManageCatalog(subject) || canMonitor(subject) || canManageUsers(subject);
   }
 
   if (isWithin(path, '/ventas')) return canManageSales(subject);

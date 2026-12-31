@@ -1,6 +1,6 @@
 # VXP
 
-VXP es una **PWA en SvelteKit con un núcleo y servidor en Rust** para gestionar productos, existencias, ventas y reportes. En Windows también se puede compilar un **EXE portable** que embebe la PWA; la instancia primaria inicia la API con SQLite y la secundaria se conecta a ella. La aplicación web conserva datos y operaciones pendientes cuando pierde la conexión; el servidor Rust con SQLite es la fuente autoritativa cuando está disponible.
+VXP es una **PWA en SvelteKit con un núcleo y servidor en Rust** para gestionar productos, existencias, ventas y reportes. En Windows y Linux también se puede compilar un **Desktop portable** que actúa como launcher del servidor del sistema, con icono en la barra de tareas; la instancia primaria inicia la API y la PWA completas con SQLite y la secundaria se conecta a esa primaria. Las PWA y las apps móviles se conectan al mismo servidor: Desktop no bloquea las rutas ni las API comerciales. La aplicación web conserva datos y operaciones pendientes cuando pierde la conexión; el servidor Rust con SQLite es la fuente autoritativa cuando está disponible.
 
 ## Arquitectura
 
@@ -16,13 +16,13 @@ Servidor Axum (crates/vxp-server) + SQLite
 Núcleo de dominio (crates/vxp-core)
 ```
 
-La extensión **VXP-M** se encuentra en `mobile/` e incluye Android, iOS y la fachada UniFFI heredada; consulta [su guía](mobile/README.md). No se importaron Web-Desktop, Tauri, el puente PWA/WASM ni el servicio relay de la fuente móvil; el transporte relay heredado está deshabilitado. `crates/vxp-desktop` sigue siendo el envoltorio Windows existente de la PWA actual, no el antiguo panel nativo: genera un único `.exe` portable y no abre consola en las compilaciones de release. La web responsive también puede abrirse en cualquier navegador compatible. La equivalencia del FFI móvil con `crates/vxp-core` todavía no está implementada y se documenta como brecha.
+La extensión **VXP-M** se encuentra en `mobile/` e incluye Android, iOS y la fachada UniFFI heredada; consulta [su guía](mobile/README.md). No se importaron Web-Desktop, Tauri, el puente PWA/WASM ni el servicio relay de la fuente móvil; el transporte relay heredado está deshabilitado. `crates/vxp-desktop` es el launcher Desktop para Windows y Linux: está configurado para generar un `.exe` portable en Windows y un AppImage en Linux y abre la misma aplicación web que usan la PWA y los clientes móviles. En Windows no abre consola en release. Su menú de icono ofrece **Abrir panel, Conexiones, Ajustes y Salir**. La PWA comercial y las APIs de productos, ventas, reportes, auditoría y respaldos permanecen disponibles en el servidor según los permisos del usuario. La equivalencia del FFI móvil con `crates/vxp-core` todavía no está implementada y se documenta como brecha.
 
 Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md), [recomendaciones.md](docs/recomendaciones.md) y [Especificacion-proyecto.md](docs/Especificacion-proyecto.md).
 
 ## Instalación rápida
 
-Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; el EXE requiere además Windows, PowerShell y WebView2.
+Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; Desktop requiere además WebView2 y PowerShell en Windows, o GTK/WebKit2GTK y las herramientas de empaquetado en Linux.
 
 ### Desarrollo con API de demostración
 
@@ -69,7 +69,7 @@ npm --prefix apps/web run build
 SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs
 ```
 
-Las secundarias de demo escuchan en `8788`–`8792`, sirven la PWA compilada y reenvían `/api` y `/healthz` a la primaria. Son una demostración Node de la topología, **no** el EXE Desktop de Windows. La prueba real de una primaria y varias secundarias Desktop sigue requiriendo Windows, PowerShell y el ejecutable compilado.
+Las secundarias de demo escuchan en `8788`–`8792`, sirven la PWA compilada y reenvían `/api` y `/healthz` a la primaria. Son una demostración Node de la topología, **no** el binario Desktop. La prueba real de una primaria y varias secundarias Desktop requiere el ejecutable compilado y PowerShell en Windows, o el AppImage y las herramientas GUI en Linux.
 
 ### Web y servidor Rust persistentes
 
@@ -106,6 +106,7 @@ Variables de configuración:
 | `VXP_LISTEN` | `127.0.0.1:8787` | Dirección y puerto de escucha. |
 | `VXP_ALLOW_LAN` | `false` | Debe ser `true` para escuchar en una interfaz no local. |
 | `VXP_WEB_DIST` | `apps/web/build` | Directorio de la PWA compilada. |
+| `VXP_ALLOW_ORIGINS` | Sin orígenes cruzados | Lista separada por comas de orígenes permitidos cuando la PWA estática usa otro origen para la API. |
 | `VXP_TLS_CERT`, `VXP_TLS_KEY` | Sin TLS | Certificado y clave PEM; deben configurarse juntos. |
 
 Para acceder desde otros dispositivos en una LAN de confianza:
@@ -116,11 +117,13 @@ VXP_LISTEN=0.0.0.0:8787 VXP_ALLOW_LAN=true cargo run -p vxp-server
 
 Los demás dispositivos deben usar la IP del servidor, no `localhost`. En redes no confiables configura TLS o un túnel HTTPS seguro.
 
-Si la PWA se publica como archivos estáticos en otro origen, compila con `VXP_API_BASE_URL=https://api.ejemplo.test` (sin barra final). El despliegue recomendado de un solo origen no necesita esa variable.
+Si la PWA se publica como archivos estáticos en otro origen, compila con `VXP_API_BASE_URL=https://api.ejemplo.test` (sin barra final) y configura en el servidor `VXP_ALLOW_ORIGINS=https://pwa.ejemplo.test`. El CSP de la build permite ese origen de API. El despliegue recomendado de un solo origen no necesita esas variables.
 
-## EXE portable para Windows
+## Desktop portable para Windows y Linux
 
-La compilación de release usa `windows_subsystem = "windows"`, por lo que no muestra una consola al usuario. La PWA compilada se embebe en el binario; no necesita una carpeta web junto al EXE. Windows necesita el runtime WebView2 (incluido en Windows 11 y disponible para las versiones compatibles de Windows 10).
+En Windows, la compilación de release usa `windows_subsystem = "windows"`, por lo que no muestra una consola al usuario. La interfaz compilada se embebe en el binario; no necesita una carpeta web junto al ejecutable. Windows necesita el runtime WebView2 (incluido en Windows 11 y disponible para las versiones compatibles de Windows 10). En Linux se genera un AppImage con `tauri build --bundles appimage`, con las dependencias GTK/WebKit2GTK instaladas.
+
+Al ejecutarse, Desktop crea un icono en la barra de tareas. En Windows, el clic derecho abre **Abrir panel, Conexiones, Ajustes y Salir** y el clic izquierdo abre el panel activo. En Linux, Tauri no permite configurar esos botones: el menú contextual nativo se abre con el clic derecho y el evento de clic izquierdo requiere la feature `linux-ksni`, que no se activa automáticamente; su comportamiento visual queda pendiente de validación. **Conexiones** reutiliza la pantalla de primaria/secundaria y **Ajustes** abre la pantalla de ajustes de la misma aplicación. La primaria expone el servidor completo —usuarios, permisos, ajustes, PWA, móviles y operaciones comerciales— y la secundaria proxifica todas las peticiones a esa primaria sin abrir SQLite local. Los permisos `administration`, `management`, `sales` y `monitoring` se aplican por las APIs del servidor a cualquier cliente; no hay una allowlist de Desktop ni se retiran el service worker o el manifest comercial.
 
 ```powershell
 npm --prefix apps/web ci --no-audit --no-fund
@@ -129,7 +132,7 @@ cargo test --workspace --locked
 cargo build -p vxp-desktop --release --locked
 ```
 
-El ejecutable se genera en `target/release/vxp-desktop.exe`. Al abrirlo sin argumentos aparece una pantalla para elegir **Primaria** o **Secundaria**. La primaria guarda `vxp.db` en `vxp-data` junto al ejecutable; la secundaria necesita la URL de la primaria. Para pruebas automatizadas también se pueden pasar argumentos:
+El ejecutable se genera en `target/release/vxp-desktop.exe`. Al abrirlo sin argumentos aparece una pantalla para elegir **Este equipo** (`primary`) u **Otro equipo** (`secondary`). La primaria guarda `vxp.db` en el directorio de datos de la aplicación; la secundaria necesita la URL de la primaria. Para pruebas automatizadas también se pueden pasar argumentos:
 
 ```powershell
 # Instancia primaria
@@ -139,7 +142,15 @@ El ejecutable se genera en `target/release/vxp-desktop.exe`. Al abrirlo sin argu
 .\target\release\vxp-desktop.exe --role secondary --listen 127.0.0.1:15174 --server-url http://127.0.0.1:18787
 ```
 
-La interfaz secundaria siempre escucha en loopback. Para exponer la API primaria en una LAN de confianza se requiere `--allow-lan`; no uses una red no fiable sin TLS. `scripts/test-desktop.ps1` ejecuta los dos procesos reales, comprueba el subsistema GUI del PE y verifica que la secundaria lee los datos creados por la primaria.
+En Linux, después de instalar las dependencias GUI y compilar la web:
+
+```bash
+TAURI_APP_PATH="$PWD/crates/vxp-desktop" \
+TAURI_FRONTEND_PATH="$PWD/apps/web" \
+apps/web/node_modules/.bin/tauri build --bundles appimage
+```
+
+La interfaz secundaria siempre escucha en loopback. Para exponer el servidor primario en una LAN de confianza se requiere `--allow-lan`; no uses una red no fiable sin TLS. Por defecto, `VXP_DATA_DIR` tiene prioridad; en Windows se usa `%APPDATA%\VXP` (o `%LOCALAPPDATA%\VXP`) y en Linux/Unix `$XDG_DATA_HOME/vxp` (o `~/.local/share/vxp`). `--data-dir` permite elegir otra ubicación. `scripts/test-desktop.ps1` y `scripts/test-desktop.sh` ejecutan los procesos reales, comprueban el subsistema GUI del PE cuando corresponde y verifican que usuarios, ajustes y productos se compartan mediante la secundaria y comprueban que las rutas y API comerciales y los assets PWA responden correctamente. El smoke HTTP no certifica el aspecto visual del tray ni los botones del ratón; estos requieren revisión manual en Windows y Linux.
 
 ## Pruebas locales
 
@@ -156,7 +167,7 @@ node scripts/check-api-contract.mjs
 Para Rust:
 
 ```bash
-cargo fmt --all -- --check
+cargo fmt -p vxp-server -p vxp-desktop -- --check
 cargo check --workspace --locked
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -171,7 +182,7 @@ npm run test:e2e
 cd ..
 ```
 
-Ninguna de estas pruebas valida por sí sola el EXE Windows: esa prueba se ejecuta en el host Windows con PowerShell. Consulta [AGENTE.md](AGENTE.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
+Ninguna de estas pruebas valida por sí sola la aplicación Desktop: el EXE se prueba en Windows con PowerShell y el AppImage en un host Linux con las herramientas GUI. Consulta [AGENTE.md](AGENTE.md) para el flujo de revisión con un asistente de IA y para registrar resultados sin confundir la demo con Rust.
 
 ## Funcionalidad
 
@@ -199,7 +210,7 @@ make rust-clippy               # Clippy con advertencias como error
 make check
 ```
 
-GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. El workflow `.github/workflows/desktop.yml` compila en Windows el EXE portable, ejecuta las pruebas Rust/Desktop y el smoke test de las dos instancias. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.
+GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/workflows/ci.yml`. El workflow `.github/workflows/desktop.yml` compila el EXE en Windows y el AppImage en Linux, ejecuta las pruebas Rust/Desktop y los smoke tests de las instancias primaria/secundaria. Un resultado solo se considera verificado cuando su comando se ejecutó y se observó el resultado real.
 
 ## Documentación
 

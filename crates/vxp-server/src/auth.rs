@@ -57,9 +57,8 @@ pub fn permissions_for(role: Role, overrides: Option<&str>) -> AppResult<BTreeSe
 pub fn encode_permissions(values: &[String]) -> AppResult<String> {
     let mut permissions = BTreeSet::new();
     for value in values {
-        let permission = Permission::parse(value).ok_or_else(|| {
-            AppError::Validation(format!("Permiso no válido: {value}"))
-        })?;
+        let permission = Permission::parse(value)
+            .ok_or_else(|| AppError::Validation(format!("Permiso no válido: {value}")))?;
         permissions.insert(permission);
     }
     serde_json::to_string(
@@ -294,8 +293,8 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
 
     match user {
         Some((id, username, role, overrides)) => {
-            let role = Role::parse(&role)
-                .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+            let role =
+                Role::parse(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
             let permissions = permissions_for(role, overrides.as_deref())?;
             Ok(AuthUser {
                 id,
@@ -323,7 +322,10 @@ pub fn require_permission(user: &AuthUser, permission: Permission) -> AppResult<
 }
 
 pub fn require_any_permission(user: &AuthUser, allowed: &[Permission]) -> AppResult<()> {
-    if allowed.iter().any(|permission| user.has_permission(*permission)) {
+    if allowed
+        .iter()
+        .any(|permission| user.has_permission(*permission))
+    {
         Ok(())
     } else {
         Err(AppError::Forbidden)

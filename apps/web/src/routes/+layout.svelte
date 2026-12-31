@@ -7,7 +7,6 @@
   import { getSettings, syncPendingOperations } from '#lib/api.ts';
   import { configureFormatting } from '#lib/format.ts';
   import { canAccessPath, canReadCommercial, hasAnyPermission } from '#lib/authz.ts';
-  import { appMode, resolveAppMode, setAppMode } from '#lib/appMode.ts';
   import { initTheme } from '#lib/theme.ts';
   import '../app.css';
   interface Props {
@@ -18,11 +17,7 @@
 
   let mounted = $state(false);
   let isStandalone = $derived(page.url.pathname === '/acceso');
-  let mode = $derived(resolveAppMode(page.url.search, $appMode));
-  let allowed = $derived(canAccessPath(page.url.pathname, $user, mode === 'desktop'));
-  $effect(() => {
-    if (mode !== $appMode) setAppMode(mode);
-  });
+  let allowed = $derived(canAccessPath(page.url.pathname, $user));
   $effect(() => {
     if (mounted && $sessionReady && !isStandalone && !$user) {
       void goto('/acceso', { replaceState: true });
@@ -66,7 +61,7 @@
 </script>
 
 <svelte:head>
-  <title>{mode === 'desktop' ? 'VXP Desktop · Gestión' : 'VXP · Ventas e inventario'}</title>
+  <title>VXP · Ventas e inventario</title>
   <meta name="color-scheme" content="light dark" />
 </svelte:head>
 
@@ -81,5 +76,5 @@
 {:else if !allowed}
   <div class="centered-state"><h1>Acceso restringido</h1><p>Permisos insuficientes para este módulo.</p><a class="button button-primary" href="/">Panel</a></div>
 {:else}
-  <AppShell mode={mode}>{@render children?.()}</AppShell>
+  <AppShell>{@render children?.()}</AppShell>
 {/if}

@@ -16,6 +16,24 @@ if (!Number.isInteger(count) || count < 1 || count > 20) throw new Error('SECOND
 if (!Number.isInteger(basePort) || basePort < 0 || basePort > 65535) throw new Error('SECONDARY_BASE_PORT no es válido');
 if (!/^https?:\/\//.test(primaryUrl)) throw new Error('VXP_PRIMARY_URL debe ser HTTP o HTTPS');
 
+const hopByHopHeaders = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length'
+]);
+
+function hopByHopHeaderNames(headers) {
+  const names = new Set(hopByHopHeaders);
+  const connection = typeof headers.get === 'function' ? headers.get('connection') : headers.connection;
+  for (const value of Array.isArray(connection) ? connection : [connection]) {
+    if (value === undefined || value === null) continue;
+    for (const name of String(value).split(',')) {
+      const normalized = name.trim().toLowerCase();
+      if (normalized) names.add(normalized);
+    }
+  }
+  return names;
+}
+
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -42,9 +60,11 @@ async function requestBody(request) {
 async function proxy(request, response) {
   try {
     const headers = {};
-    for (const name of ['authorization', 'content-type', 'accept', 'idempotency-key']) {
-      const value = request.headers[name];
-      if (value !== undefined) headers[name] = value;
+    const requestHopByHop = hopByHopHeaderNames(request.headers);
+    // Conserva la autenticación, la sincronización, CORS, Range y las demás
+    // cabeceras de extremo a extremo; recalcula las de cada salto HTTP.
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value !== undefined && !requestHopByHop.has(name)) headers[name] = value;
     }
     const method = request.method || 'GET';
     const body = method === 'GET' || method === 'HEAD' ? undefined : await requestBody(request);
@@ -55,10 +75,10 @@ async function proxy(request, response) {
       redirect: 'manual'
     });
     const responseHeaders = {};
-    for (const name of ['content-type', 'content-disposition', 'cache-control']) {
-      const value = upstream.headers.get(name);
-      if (value) responseHeaders[name] = value;
-    }
+    const responseHopByHop = hopByHopHeaderNames(upstream.headers);
+    upstream.headers.forEach((value, name) => {
+      if (!responseHopByHop.has(name)) responseHeaders[name] = value;
+    });
     response.writeHead(upstream.status, responseHeaders);
     response.end(Buffer.from(await upstream.arrayBuffer()));
   } catch (error) {
@@ -81,11 +101,17 @@ async function serveWeb(request, response, pathname) {
     const stat = await fs.stat(candidate);
     if (stat.isDirectory()) candidate = path.join(candidate, 'index.html');
   } catch {
-    // Las rutas de la PWA no tienen extensión y usan index.html como fallback.
+    // Las rutas de la PWA no tienen extensión y usan el fallback SPA separado.
     if (path.extname(candidate)) {
       response.writeHead(404); response.end('Recurso no encontrado'); return;
     }
-    candidate = path.join(webDist, 'index.html');
+    const spa = path.join(webDist, 'spa.html');
+    try {
+      await fs.access(spa);
+      candidate = spa;
+    } catch {
+      candidate = path.join(webDist, 'index.html');
+    }
   }
   try {
     const contents = await fs.readFile(candidate);
@@ -106,7 +132,7 @@ const servers = [];
 for (let index = 0; index < count; index += 1) {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url || '/', 'http://localhost');
-    if (url.pathname === '/healthz' || url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/healthz' || url.pathname.startsWith('/healthz/') || url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       void proxy(request, response);
     } else {
       void serveWeb(request, response, url.pathname);
