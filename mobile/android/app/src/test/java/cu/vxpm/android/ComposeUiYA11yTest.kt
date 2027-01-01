@@ -1,6 +1,8 @@
 package cu.vxpm.android
 
+import android.provider.Settings
 import android.view.View
+import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,6 +28,8 @@ import cu.vxpm.android.datos.RutaApp
 import cu.vxpm.android.datos.SeleccionLocalUi
 import cu.vxpm.android.estado.AppViewModel
 import cu.vxpm.android.ui.AppVXPM
+import cu.vxpm.android.ui.componentes.ProveerMovimientoReducido
+import cu.vxpm.android.ui.componentes.recordarMovimientoReducido
 import cu.vxpm.android.ui.pantallas.BloqueoActualizacionOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +73,33 @@ class ComposeUiYA11yTest {
         assertFalse("ARQ-05 violado: permiso INTERNET declarado", permisos.contains(android.Manifest.permission.INTERNET))
         val appFlags = ctx.applicationInfo.flags
         assertEquals(0, appFlags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP)
+    }
+
+    @Test
+    fun proveedor_lee_reducir_movimiento_del_sistema() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val escalas = listOf(
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            Settings.Global.TRANSITION_ANIMATION_SCALE,
+            Settings.Global.WINDOW_ANIMATION_SCALE,
+        )
+        val anteriores = escalas.associateWith {
+            Settings.Global.getFloat(context.contentResolver, it, 1f)
+        }
+        try {
+            escalas.forEach { Settings.Global.putFloat(context.contentResolver, it, "0", 1f) }
+            compose.setContent {
+                ProveerMovimientoReducido {
+                    Text(if (recordarMovimientoReducido()) "movimiento reducido" else "movimiento normal")
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("movimiento reducido").assertIsDisplayed()
+        } finally {
+            anteriores.forEach { (escala, valor) ->
+                Settings.Global.putFloat(context.contentResolver, escala, valor.toString(), 1f)
+            }
+        }
     }
 
     @Test

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { preventDefault } from 'svelte/legacy';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import {
     addFiadoMovement, closeBusinessRecord, convertBusinessMoney, createBusinessRecord,
     deleteBusinessRecord, listBusinessRecords, printBusinessRecord, reopenBusinessRecord,
@@ -91,6 +93,7 @@
 
   const visibleModules = $derived(modules.filter((module) => canAccessBusinessModule($user, module.id)));
   let selected = $state<BusinessModule>('cuadre');
+  let mounted = $state(false);
   let records = $state<BusinessRecord[]>([]);
   let loading = $state(true);
   let saving = $state(false);
@@ -148,7 +151,28 @@
     error = '';
     success = '';
     formValues = draftFromData(defaultData(module));
-    if (typeof window !== 'undefined') window.history.replaceState({}, '', `/operaciones?modulo=${module}`);
+    // Shallow routing mantiene el estado de SvelteKit y crea una entrada real
+    // para que los botones atrás/adelante restauren también el módulo.
+    void goto(`/operaciones?modulo=${module}`, { shallow: true, state: {} });
+    void load();
+  }
+
+  function syncModuleFromUrl(): void {
+    // En shallow routing page.url conserva la ruta anterior; el destino real
+    // está en page.shallow.url. También este valor cambia al volver/avanzar.
+    const url = page.shallow?.url ?? page.url;
+    const requested = url.searchParams.get('modulo') as BusinessModule | null;
+    const next = requested && modules.some((module) => module.id === requested && canAccessBusinessModule($user, requested))
+      ? requested
+      : visibleModules[0]?.id;
+    if (!next || next === selected) return;
+    selected = next;
+    editing = null;
+    showForm = false;
+    includeDeleted = false;
+    error = '';
+    success = '';
+    formValues = draftFromData(defaultData(next));
     void load();
   }
 
@@ -336,14 +360,25 @@
     }
   }
 
+  $effect(() => {
+    const url = page.shallow?.url ?? page.url;
+    if (mounted && url.pathname === '/operaciones') syncModuleFromUrl();
+  });
+
   onMount(() => {
-    const requested = new URLSearchParams(window.location.search).get('modulo') as BusinessModule | null;
+    mounted = true;
+    const url = page.shallow?.url ?? page.url;
+    const requested = url.searchParams.get('modulo') as BusinessModule | null;
     if (requested && modules.some((module) => module.id === requested && canAccessBusinessModule($user, requested))) {
       selected = requested;
     } else if (visibleModules.length) selected = visibleModules[0].id;
     formValues = draftFromData(defaultData(selected));
     void load();
-    return onBranchChange(() => { void load(); });
+    const stopBranchChange = onBranchChange(() => { void load(); });
+    return () => {
+      mounted = false;
+      stopBranchChange();
+    };
   });
 </script>
 

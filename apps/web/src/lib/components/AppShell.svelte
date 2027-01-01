@@ -150,7 +150,7 @@
     </nav>
 
     <main id="main-content" tabindex="-1" data-detail-mode={$detailMode}>
-      {#key `${$currencyPreference.selected}:${$currencyPreference.rates.USD}:${$currencyPreference.rates.EUR}`}
+      {#key `${currentPath}:${$currencyPreference.selected}:${$currencyPreference.rates.USD}:${$currencyPreference.rates.EUR}`}
         <div class="page-content">{@render children?.()}</div>
       {/key}
     </main>

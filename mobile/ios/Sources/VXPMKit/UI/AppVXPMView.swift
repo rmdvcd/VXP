@@ -12,8 +12,10 @@ private enum PestanaCompacta: String, Hashable {
 public struct AppVXPMView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var estado: AppEstado
     @State private var pestanaCompacta: PestanaCompacta = .inicio
+    @State private var rutaMas: [RutaApp] = []
 
     public init(estado: AppEstado) {
         self.estado = estado
@@ -40,6 +42,7 @@ public struct AppVXPMView: View {
         .background(paleta.fondo.ignoresSafeArea())
         .tint(paleta.acento)
         .task {
+            sincronizarPestana(con: estado.rutaActual)
             if !estado.inicializado {
                 await estado.arrancar()
             }
@@ -184,6 +187,12 @@ public struct AppVXPMView: View {
         } detail: {
             NavigationStack {
                 pantalla(para: estado.rutaActual)
+                    .id(estado.rutaActual)
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .animation(
+                        reduceMotion ? nil : .easeOut(duration: VXPMMovimiento.pantallaSeg),
+                        value: estado.rutaActual
+                    )
                     .toolbar {
                         ToolbarItem(placement: .automatic) {
                             SelectorLocalBar(estado: estado)
@@ -243,15 +252,24 @@ public struct AppVXPMView: View {
                 .tag(PestanaCompacta.inventario)
             }
 
-            NavigationStack {
+            NavigationStack(path: $rutaMas) {
                 menuMas
                     .toolbar { barraLocal }
+                    .navigationDestination(for: RutaApp.self) { ruta in
+                        pantalla(para: ruta)
+                            .id(ruta)
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
             }
             .tabItem {
                 Label { Text("Más") } icon: { IconoVXPM.mas.imagen }
             }
             .tag(PestanaCompacta.mas)
         }
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: VXPMMovimiento.contenidoSeg),
+            value: pestanaCompacta
+        )
         .onChange(of: pestanaCompacta) { nueva in
             switch nueva {
             case .inicio: estado.rutaActual = .inicio
@@ -260,6 +278,14 @@ public struct AppVXPMView: View {
             case .inventario: estado.rutaActual = .inventario
             case .mas: break
             }
+        }
+        .onChange(of: rutaMas) { nueva in
+            if let destino = nueva.last, destino != estado.rutaActual {
+                estado.rutaActual = destino
+            }
+            // La raíz de “Más” es un menú, no una RutaApp. Al vaciar el stack
+            // conservamos la referencia anterior sin cambiar de pestaña; una
+            // ruta externa posterior todavía pasa por el sincronizador superior.
         }
     }
 
@@ -270,7 +296,7 @@ public struct AppVXPMView: View {
         }
         ToolbarItem(placement: .automatic) {
             Button {
-                estado.navegar(a: .sincronizacion)
+                abrirModulo(.sincronizacion)
             } label: {
                 IconoVXPM.sincronizar.imagen
                     .frame(minWidth: VXPMTactil.minimo, minHeight: VXPMTactil.minimo)
@@ -290,12 +316,13 @@ public struct AppVXPMView: View {
                 if !grupo.isEmpty {
                     Section(seccion) {
                         ForEach(grupo) { ruta in
-                            NavigationLink {
-                                pantalla(para: ruta)
+                            Button {
+                                abrirModulo(ruta)
                             } label: {
                                 Label { Text(ruta.etiqueta) } icon: { ruta.icono.imagen }
                                     .frame(minHeight: VXPMTactil.minimo)
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("mas-\(ruta.rawValue)")
                         }
                     }
@@ -329,13 +356,39 @@ public struct AppVXPMView: View {
         }
     }
 
+    private func abrirModulo(_ ruta: RutaApp) {
+        estado.navegar(a: ruta)
+        guard estado.puedeAcceder(a: ruta), estado.rutaActual == ruta,
+              pestanaCompacta == .mas else { return }
+        // El sincronizador superior puede haber creado el destino antes; sólo
+        // lo añadimos si el stack todavía no termina en esa ruta.
+        if rutaMas.isEmpty || rutaMas.last != ruta {
+            rutaMas.append(ruta)
+        }
+    }
+
     private func sincronizarPestana(con ruta: RutaApp) {
+        let destino: PestanaCompacta
         switch ruta {
-        case .inicio: pestanaCompacta = .inicio
-        case .venta: pestanaCompacta = .venta
-        case .turno: pestanaCompacta = .turno
-        case .inventario: pestanaCompacta = .inventario
-        default: pestanaCompacta = .mas
+        case .inicio: destino = .inicio
+        case .venta: destino = .venta
+        case .turno: destino = .turno
+        case .inventario: destino = .inventario
+        default: destino = .mas
+        }
+
+        if destino != .mas {
+            pestanaCompacta = destino
+            rutaMas.removeAll()
+            return
+        }
+
+        let estabaEnMas = pestanaCompacta == .mas
+        pestanaCompacta = .mas
+        if !estabaEnMas || rutaMas.isEmpty {
+            rutaMas = [ruta]
+        } else if rutaMas.last != ruta {
+            rutaMas.append(ruta)
         }
     }
 }

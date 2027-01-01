@@ -59,4 +59,32 @@ test('critical product and sale flow', async ({ page }) => {
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe(filename);
   }
+
+  await page.getByRole('link', { name: 'Operaciones', exact: true }).click();
+  await expect(page).toHaveURL(/\/operaciones$/);
+  const moduleTitle = page.locator('.records-card h2');
+  await expect(moduleTitle).toHaveText('Cuadre');
+  await page.getByRole('button', { name: 'Tasas', exact: true }).click();
+  await expect(page).toHaveURL(/\/operaciones\?modulo=monedas$/);
+  await expect(moduleTitle).toHaveText('Tasas');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/operaciones$/);
+  await expect(moduleTitle).toHaveText('Cuadre');
+  await page.goForward();
+  await expect(page).toHaveURL(/\/operaciones\?modulo=monedas$/);
+  await expect(moduleTitle).toHaveText('Tasas');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const durations = await page.locator('.page-content').evaluate((element) => {
+    const style = window.getComputedStyle(element);
+    return [style.animationDuration, style.transitionDuration].flatMap((value) =>
+      value.split(',').map((duration) => {
+        const normalized = duration.trim();
+        const amount = Number.parseFloat(normalized);
+        return normalized.endsWith('ms') ? amount : amount * 1000;
+      })
+    );
+  });
+  expect(durations.length).toBeGreaterThan(0);
+  expect(durations.every((duration) => duration <= 0.02)).toBe(true);
 });

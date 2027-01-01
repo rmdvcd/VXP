@@ -178,6 +178,7 @@ public struct PantallaInicio: View {
                             BotonSecundario(Textos.t("nav_respaldo"), icono: .respaldo, expandir: true) {
                                 estado.navegar(a: .respaldo)
                             }
+                            .accessibilityIdentifier("acceso-respaldo")
                         }
                     }
                 }
