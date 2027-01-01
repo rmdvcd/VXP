@@ -71,8 +71,13 @@ iconos semánticos o estado accesible.
 
 ## 4. Tipografía, forma y movimiento
 
-- La familia base, la monoespaciada y la transición provienen de `tokens.json` y se
-  exponen como `--font-sans`, `--font-mono` y `--transition`.
+- La familia base, la monoespaciada y las transiciones provienen de `tokens.json` y se
+  exponen como `--font-sans`, `--font-mono`, `--transition` (150 ms),
+  `--transition-content` (240 ms) y `--transition-screen` (320 ms).
+- Las transiciones de pantalla, modales y menús usan esos tokens. Web y Desktop
+  respetan `prefers-reduced-motion: reduce`; Android observa las escalas globales
+  de animación e iOS lee `accessibilityReduceMotion`, desactivando el movimiento
+  personalizado cuando el sistema lo solicita.
 - Los títulos y números importantes usan tracking negativo leve y
   `font-variant-numeric: tabular-nums` cuando corresponde.
 - Tarjetas: radio de `1rem`; controles: radio existente de `.5rem`–`.75rem`, sin

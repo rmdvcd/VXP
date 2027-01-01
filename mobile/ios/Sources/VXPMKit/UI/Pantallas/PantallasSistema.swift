@@ -208,6 +208,7 @@ public struct PantallaRespaldo: View {
         }
         .background(paleta.fondo)
         .navigationTitle(Textos.t("nav_respaldo"))
+        .accessibilityIdentifier("vista-respaldo")
         .fileExporter(
             isPresented: $mostrarExportador,
             document: documentoExportado,

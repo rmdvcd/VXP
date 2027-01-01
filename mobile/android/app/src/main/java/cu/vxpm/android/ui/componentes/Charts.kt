@@ -4,8 +4,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
@@ -56,6 +56,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cu.vxpm.designsystem.VXPMMovimiento
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 
@@ -123,8 +124,10 @@ data class ChartSeries(val label: String, val values: List<Double>, val color: C
 @Composable
 private fun rememberEntrada(): Animatable<Float, *> {
     val progreso = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        progreso.animateTo(1f, VXPMMotion.muelle())
+    val reducedMotion = recordarMovimientoReducido()
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) progreso.snapTo(1f)
+        else progreso.animateTo(1f, VXPMMotion.muelle())
     }
     return progreso
 }
@@ -152,11 +155,12 @@ fun VXPMBarChart(
             .filter { it.isNotBlank() }.joinToString(" · ")
     }
     val progreso = rememberEntrada()
+    val reducedMotion = recordarMovimientoReducido()
     Box(modifier.fillMaxWidth().semantics {
         contentDescription = description
         textoTooltip?.let { stateDescription = it }
     }) {
-        Crossfade(targetState = values to labels, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT), label = "barras") { (datos, nombres) ->
+        Crossfade(targetState = values to labels, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT, reducedMotion), label = "barras") { (datos, nombres) ->
             BarrasContenido(datos, nombres, color, progreso, valueUnit, indiceSeleccionado) { elegido ->
                 indiceSeleccionado = if (indiceSeleccionado == elegido) null else elegido
             }
@@ -244,8 +248,9 @@ fun VXPMAreaChart(
     modifier: Modifier = Modifier,
 ) {
     val progreso = rememberEntrada()
+    val reducedMotion = recordarMovimientoReducido()
     Box(modifier.fillMaxWidth().semantics { contentDescription = description }) {
-        Crossfade(targetState = series to labels, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT), label = "área") { (datos, nombres) ->
+        Crossfade(targetState = series to labels, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT, reducedMotion), label = "área") { (datos, nombres) ->
             AreaContenido(datos, nombres, progreso)
         }
     }
@@ -327,8 +332,9 @@ fun VXPMDonutChart(
     colors: List<Color> = VXPMTheme.colors.chart,
 ) {
     val progreso = rememberEntrada()
+    val reducedMotion = recordarMovimientoReducido()
     Box(modifier.fillMaxWidth().semantics { contentDescription = description }) {
-        Crossfade(targetState = slices to centerText, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT), modifier = Modifier.clearAndSetSemantics { }, label = "dona") { (datos, centro) ->
+        Crossfade(targetState = slices to centerText, animationSpec = VXPMMotion.tween(VXPMMotion.SHORT, reducedMotion), modifier = Modifier.clearAndSetSemantics { }, label = "dona") { (datos, centro) ->
             DonaContenido(datos, centro, colors, progreso)
         }
     }
@@ -440,13 +446,13 @@ private object VXPMSize {
 }
 
 private object VXPMMotion {
-    const val SHORT = 220
+    const val SHORT = VXPMMovimiento.contenidoMs
 
     fun <T> muelle(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = VXPMMovimiento.springRigidez)
 
-    fun <T> tween(durationMillis: Int): FiniteAnimationSpec<T> =
-        androidx.compose.animation.core.tween(durationMillis = durationMillis)
+    fun <T> tween(durationMillis: Int, reducedMotion: Boolean): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else androidx.compose.animation.core.tween(durationMillis = durationMillis)
 }
 
 private data class VXPMColores(val chart: List<Color>)

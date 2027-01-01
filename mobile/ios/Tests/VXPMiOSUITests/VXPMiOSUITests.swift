@@ -172,6 +172,42 @@ final class VXPMiOSUITests: XCTestCase {
         try auditarAccesibilidadSiDisponible(app, pantalla: "Inicio-post-onboarding")
     }
 
+    func testSincronizacionYAccesoExternoMantienenNavegacionCompacta() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITEST_MEMORIA", "-UITEST_SEED"]
+        app.launch()
+
+        let inicio = app.staticTexts["kpi-ventas-total"]
+        XCTAssertTrue(inicio.waitForExistence(timeout: 12))
+
+        // Este acceso llama directamente a estado.navegar: debe seleccionar
+        // la pestaña Más y crear el destino correspondiente en su stack.
+        let accesoRespaldo = app.buttons["acceso-respaldo"]
+        XCTAssertTrue(accesoRespaldo.waitForExistence(timeout: 8))
+        desplazarHastaVisible(accesoRespaldo, en: app)
+        accesoRespaldo.tap()
+        let vistaRespaldo = app.descendants(matching: .any)
+            .matching(identifier: "vista-respaldo")
+            .firstMatch
+        XCTAssertTrue(
+            vistaRespaldo.waitForExistence(timeout: 10),
+            "Una ruta externa no abrió Respaldo en el TabView compacto"
+        )
+
+        app.tabBars.buttons["Inicio"].tap()
+        XCTAssertTrue(inicio.waitForExistence(timeout: 10))
+
+        // El botón de la barra parte de Inicio y debe abrir Sincronización,
+        // no limitarse a cambiar rutaActual sin mostrar la pantalla.
+        let syncButton = app.buttons["btn-barra-sync"].firstMatch
+        XCTAssertTrue(syncButton.waitForExistence(timeout: 8))
+        syncButton.tap()
+        let pantalla = app.descendants(matching: .any)
+            .matching(identifier: "pantalla-sincronizacion")
+            .firstMatch
+        XCTAssertTrue(pantalla.waitForExistence(timeout: 10), "Sincronización no abrió desde la pestaña compacta")
+    }
+
     func testFlujoPosCompletoEAuditoriaAccesibilidad() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-UITEST_MEMORIA", "-UITEST_SEED"]

@@ -68,8 +68,12 @@ class TestGeneradoresMoviles(unittest.TestCase):
             self.assertTrue((web / "lib/iconCatalog.ts").is_file())
             self.assertTrue((web / "lib/designTokens.ts").is_file())
             self.assertTrue((desktop / "icons.js").is_file())
-            self.assertIn("--primary: #0F6E5C", (web / "app.css").read_text(encoding="utf-8"))
-            self.assertIn("--primary: #4DD0B4", (desktop / "style.css").read_text(encoding="utf-8"))
+            css_web = (web / "app.css").read_text(encoding="utf-8")
+            css_desktop = (desktop / "style.css").read_text(encoding="utf-8")
+            self.assertIn("--primary: #0F6E5C", css_web)
+            self.assertIn("--primary: #4DD0B4", css_desktop)
+            self.assertIn("--transition-content: 240ms ease-out;", css_web)
+            self.assertIn("--transition-screen: 320ms ease-out;", css_desktop)
             self.assertEqual(
                 generar_superficies.generar(
                     RAIZ / "shared/design/iconos.json",

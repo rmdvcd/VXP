@@ -5,6 +5,8 @@
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --transition: 150ms ease;
+  --transition-content: 240ms ease-out;
+  --transition-screen: 320ms ease-out;
   --bg: #F4F6F5;
   --surface: #FBFCFB;
   --surface-alt: #E6ECE9;
@@ -140,7 +142,7 @@
 /* VXP DESIGN TOKENS:END */
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); color: var(--text); transition: background-color 150ms ease, color 150ms ease; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); color: var(--text); transition: background-color var(--transition), color var(--transition); }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .5; }
@@ -157,7 +159,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .count-pill { flex: 0 0 auto; padding: 7px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .78rem; font-weight: 700; white-space: nowrap; }
 
 .section-tabs { display: flex; gap: 5px; padding: 5px; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-alt); }
-.tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 0 auto; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: .84rem; font-weight: 700; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 0 auto; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: .84rem; font-weight: 700; white-space: nowrap; transition: background-color var(--transition), color var(--transition), box-shadow var(--transition); }
 .vxp-icon { flex: 0 0 auto; }
 .tab span { font-weight: 500; }
 .tab:hover { color: var(--text); background: var(--surface); }
@@ -165,7 +167,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .status-message { min-height: 24px; margin: 12px 2px; color: var(--muted); font-size: .85rem; }
 .status-message.error { color: var(--danger); }
 .status-message.success { color: var(--success); }
-.section { animation: enter 180ms ease-out; }
+.section { animation: enter var(--transition-screen); }
 .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin: 18px 0; }
 .section-heading h2 { margin: 0; font-size: 1.35rem; line-height: 1.25; letter-spacing: -.025em; }
 .section-heading p:not(.eyebrow) { margin: 5px 0 0; color: var(--muted); font-size: .88rem; }
@@ -188,14 +190,14 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .field { display: grid; gap: 6px; margin: 0 0 14px; color: var(--text); font-size: .8rem; font-weight: 700; }
 .field small { color: var(--muted); font-size: .72rem; font-weight: 400; }
-.field input, .field select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: .85rem; font-weight: 400; transition: border-color 150ms ease, box-shadow 150ms ease; }
+.field input, .field select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: .85rem; font-weight: 400; transition: border-color var(--transition), box-shadow var(--transition); }
 .field input:focus, .field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); outline: none; }
 .field input::placeholder { color: var(--muted); opacity: .75; }
 .inline-field { min-width: 220px; margin: 0; }
 .check-field { display: flex; align-items: flex-start; gap: 9px; margin: 4px 0 16px; color: var(--text); font-size: .8rem; cursor: pointer; }
 .check-field input { flex: 0 0 auto; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--primary); }
 .button-row { display: flex; flex-wrap: wrap; gap: 9px; }
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; font-size: .82rem; font-weight: 700; line-height: 1.25; text-align: center; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; font-size: .82rem; font-weight: 700; line-height: 1.25; text-align: center; transition: background-color var(--transition), border-color var(--transition), color var(--transition); }
 .button span { font-size: .7rem; font-weight: 500; opacity: .75; }
 .button.primary { background: var(--primary); color: var(--on-primary); }
 .button.primary:hover:not(:disabled) { background: var(--primary-strong); }

@@ -3,6 +3,12 @@
 // Medium/Expanded (>= 600 dp): TopAppBar + NavigationRail + ModalNavigationDrawer + split POS 68/32.
 package cu.vxpm.android.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,7 +74,9 @@ import cu.vxpm.android.ui.componentes.HostToasts
 import cu.vxpm.android.ui.componentes.PantallaBloqueoLicencia
 import cu.vxpm.android.ui.componentes.PantallaBloqueoRevocado
 import cu.vxpm.android.ui.componentes.PildoraEstado
+import cu.vxpm.android.ui.componentes.ProveerMovimientoReducido
 import cu.vxpm.android.ui.componentes.TipoBanner
+import cu.vxpm.android.ui.componentes.recordarMovimientoReducido
 import cu.vxpm.android.ui.pantallas.PantallaAjustes
 import cu.vxpm.android.ui.pantallas.PantallaAyuda
 import cu.vxpm.android.ui.pantallas.PantallaEmpleados
@@ -88,6 +96,7 @@ import cu.vxpm.android.ui.pantallas.PantallaSincronizacion
 import cu.vxpm.android.ui.pantallas.PantallaTurno
 import cu.vxpm.android.ui.pantallas.PantallaVenta
 import cu.vxpm.designsystem.VXPMEspaciado
+import cu.vxpm.designsystem.VXPMMovimiento
 import cu.vxpm.designsystem.VXPMTactil
 import cu.vxpm.designsystem.VXPMTheme
 import kotlinx.coroutines.launch
@@ -120,9 +129,24 @@ private fun iconoDeRuta(ruta: RutaApp): ImageVector = when (ruta) {
     RutaApp.AYUDA -> IconoVXPM.Ayuda.vector
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppVXPM(
+    vm: AppViewModel,
+    rutaRespaldoSugerida: String,
+    modifier: Modifier = Modifier,
+) {
+    ProveerMovimientoReducido {
+        AppVXPMContenido(
+            vm = vm,
+            rutaRespaldoSugerida = rutaRespaldoSugerida,
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppVXPMContenido(
     vm: AppViewModel,
     rutaRespaldoSugerida: String,
     modifier: Modifier = Modifier,
@@ -406,6 +430,7 @@ private fun ContenidoPrincipal(
     rutaRespaldoSugerida: String,
     modifier: Modifier = Modifier,
 ) {
+    val movimientoReducido = recordarMovimientoReducido()
     when {
         estado.cargando -> {
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -458,25 +483,45 @@ private fun ContenidoPrincipal(
                 }
             }
         }
-        else -> when (estado.ruta) {
-            RutaApp.INICIO -> PantallaInicio(estado, vm, modifier)
-            RutaApp.VENTA -> PantallaVenta(estado, vm, esAncha, modifier)
-            RutaApp.TURNO -> PantallaTurno(estado, vm, modifier)
-            RutaApp.INVENTARIO -> PantallaInventario(estado, vm, modifier)
-            RutaApp.PRODUCTOS -> PantallaProductos(estado, vm, modifier)
-            RutaApp.INSUMOS -> PantallaInsumos(estado, vm, modifier)
-            RutaApp.SERVICIOS -> PantallaServicios(estado, vm, modifier)
-            RutaApp.PRECIOS -> PantallaPrecios(estado, vm, modifier)
-            RutaApp.REGISTROS -> PantallaRegistros(estado, vm, modifier)
-            RutaApp.PAGO_ELECTRONICO -> PantallaPagoElectronico(estado, vm, modifier)
-            RutaApp.LOCALES -> PantallaLocales(estado, vm, modifier)
-            RutaApp.EMPLEADOS -> PantallaEmpleados(estado, vm, modifier)
-            RutaApp.PERFIL -> PantallaPerfil(estado, vm, modifier)
-            RutaApp.SINCRONIZACION -> PantallaSincronizacion(estado, vm, modifier)
-            RutaApp.LICENCIA -> PantallaLicencia(estado, vm, modifier)
-            RutaApp.RESPALDO -> PantallaRespaldo(estado, vm, rutaRespaldoSugerida, modifier)
-            RutaApp.AJUSTES -> PantallaAjustes(estado, vm, modifier)
-            RutaApp.AYUDA -> PantallaAyuda(estado, modifier)
+        else -> AnimatedContent(
+            targetState = estado.ruta,
+            modifier = modifier,
+            transitionSpec = {
+                val entrada = if (movimientoReducido) {
+                    fadeIn(animationSpec = snap())
+                } else {
+                    fadeIn(animationSpec = tween(VXPMMovimiento.pantallaMs))
+                }
+                val salida = if (movimientoReducido) {
+                    fadeOut(animationSpec = snap())
+                } else {
+                    fadeOut(animationSpec = tween(VXPMMovimiento.pantallaMs))
+                }
+                entrada togetherWith salida
+            },
+            label = "cambio-pantalla",
+        ) { ruta ->
+            val pantallaModifier = Modifier.fillMaxSize()
+            when (ruta) {
+                RutaApp.INICIO -> PantallaInicio(estado, vm, pantallaModifier)
+                RutaApp.VENTA -> PantallaVenta(estado, vm, esAncha, pantallaModifier)
+                RutaApp.TURNO -> PantallaTurno(estado, vm, pantallaModifier)
+                RutaApp.INVENTARIO -> PantallaInventario(estado, vm, pantallaModifier)
+                RutaApp.PRODUCTOS -> PantallaProductos(estado, vm, pantallaModifier)
+                RutaApp.INSUMOS -> PantallaInsumos(estado, vm, pantallaModifier)
+                RutaApp.SERVICIOS -> PantallaServicios(estado, vm, pantallaModifier)
+                RutaApp.PRECIOS -> PantallaPrecios(estado, vm, pantallaModifier)
+                RutaApp.REGISTROS -> PantallaRegistros(estado, vm, pantallaModifier)
+                RutaApp.PAGO_ELECTRONICO -> PantallaPagoElectronico(estado, vm, pantallaModifier)
+                RutaApp.LOCALES -> PantallaLocales(estado, vm, pantallaModifier)
+                RutaApp.EMPLEADOS -> PantallaEmpleados(estado, vm, pantallaModifier)
+                RutaApp.PERFIL -> PantallaPerfil(estado, vm, pantallaModifier)
+                RutaApp.SINCRONIZACION -> PantallaSincronizacion(estado, vm, pantallaModifier)
+                RutaApp.LICENCIA -> PantallaLicencia(estado, vm, pantallaModifier)
+                RutaApp.RESPALDO -> PantallaRespaldo(estado, vm, rutaRespaldoSugerida, pantallaModifier)
+                RutaApp.AJUSTES -> PantallaAjustes(estado, vm, pantallaModifier)
+                RutaApp.AYUDA -> PantallaAyuda(estado, pantallaModifier)
+            }
         }
     }
 }

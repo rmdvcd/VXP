@@ -9,6 +9,8 @@
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --transition: 150ms ease;
+  --transition-content: 240ms ease-out;
+  --transition-screen: 320ms ease-out;
   --bg: #F4F6F5;
   --surface: #FBFCFB;
   --surface-alt: #E6ECE9;
@@ -293,7 +295,8 @@ p { margin-bottom: .65rem; color: var(--muted); line-height: 1.5; }
 }
 .detail-mode-select { max-width: 104px; }
 .system-theme-indicator { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--muted); }
-.page-content { min-width: 0; }
+.page-content { min-width: 0; animation: page-enter var(--transition-screen); }
+@keyframes page-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 main[data-detail-mode='simple'] [data-detail='advanced'],
 main[data-detail-mode='simple'] [data-detail='complete'],
 main[data-detail-mode='advanced'] [data-detail='complete'] { display: none !important; }
@@ -379,8 +382,8 @@ td small { display: block; margin-top: .15rem; color: var(--muted); }
 .search-box svg { position: absolute; top: 11px; left: 11px; color: var(--muted); }
 .search-box input { padding-left: 2.4rem; }
 
-.vxp-modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 1rem; background: var(--overlay); backdrop-filter: blur(2px); animation: fade-in var(--transition) ease-out; }
-.vxp-modal { width: min(680px, 100%); max-height: min(90vh, 800px); overflow-y: auto; padding: 1.1rem; background: var(--surface-raised); border: 1px solid var(--border); border-radius: .75rem; box-shadow: 0 12px 32px rgba(0, 0, 0, .2); animation: modal-in var(--transition) ease-out; }
+.vxp-modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 1rem; background: var(--overlay); backdrop-filter: blur(2px); animation: fade-in var(--transition-content); }
+.vxp-modal { width: min(680px, 100%); max-height: min(90vh, 800px); overflow-y: auto; padding: 1.1rem; background: var(--surface-raised); border: 1px solid var(--border); border-radius: .75rem; box-shadow: 0 12px 32px rgba(0, 0, 0, .2); animation: modal-in var(--transition-content); }
 .vxp-modal.compact { max-width: 480px; }
 .vxp-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
 .vxp-modal-header h2 { margin: 0; }
@@ -432,7 +435,7 @@ td small { display: block; margin-top: .15rem; color: var(--muted); }
     padding: .75rem;
     background: var(--surface);
     border-bottom: 1px solid var(--border-subtle);
-    animation: menu-in var(--transition) ease-out;
+    animation: menu-in var(--transition-content);
   }
   .mobile-nav a { flex-direction: row; justify-content: flex-start; min-height: 44px; padding: .5rem .65rem; font-size: .8rem; text-align: left; }
   .mobile-nav-heading { display: flex; align-items: center; justify-content: space-between; grid-column: 1 / -1; padding: 0 .35rem .35rem; color: var(--text); }

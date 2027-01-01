@@ -205,10 +205,14 @@ def renderizar_tokens(tokens: dict) -> str:
     tipografia = tokens["tipografia"]
     movimiento = tokens["movimiento"]
     transicion = f"{movimiento['microMs']}ms ease"
+    transicion_contenido = f"{movimiento['contenidoMs']}ms ease-out"
+    transicion_pantalla = f"{movimiento['pantallaMs']}ms ease-out"
     comun = [
         f"  --font-sans: {tipografia['familiaBase']};",
         f"  --font-mono: {tipografia['familiaMonoespacio']};",
         f"  --transition: {transicion};",
+        f"  --transition-content: {transicion_contenido};",
+        f"  --transition-screen: {transicion_pantalla};",
     ]
     claro_comun = "\n".join(comun)
     # Sombras y overlay son presentación neutra, no colores semánticos móviles.
