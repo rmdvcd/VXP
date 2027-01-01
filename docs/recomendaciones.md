@@ -6,7 +6,7 @@
 - Los respaldos v1/v2 solo se aceptan como importación explícita legacy. Sus unidades enteras se multiplican por 1.000 con comprobación de overflow y se validan los subtotales antes de deserializar o insertar.
 - No se adivina la escala por el nombre de una columna. Una misma entidad con campos legacy y `_milesimas`, o con campos legacy en una versión v3, se rechaza.
 - El redondeo half-up se aplica únicamente al subtotal monetario. No se redondean ni se convierten las cantidades físicas con pérdida. El total de venta debe coincidir con `suma(line_total_cents) + tax_cents - discount_cents`; los metadatos legacy sin esos ajustes se materializan a `0` antes de validar.
-- En SQLite, los nombres físicos legacy de las columnas no cambian el contrato JSON. `schema_metadata` debe declarar `quantity_scale=3` y la base debe estar en el esquema v7 para evitar una segunda conversión.
+- En SQLite, los nombres físicos legacy de las columnas no cambian el contrato JSON. `schema_metadata` debe declarar `quantity_scale=3` y la base debe estar en el esquema v8 para evitar una segunda conversión.
 
 ## Restauración y operación offline
 

@@ -25,7 +25,10 @@
     { href: '/ventas', label: 'Ventas', icon: 'cart' },
     { href: '/inventario', label: 'Inventario', icon: 'inventory' },
     { href: '/clientes', label: 'Clientes', icon: 'users' },
+    { href: '/operaciones', label: 'Operaciones', icon: 'settings' },
+    { href: '/papelera', label: 'Papelera', icon: 'trash' },
     { href: '/reportes', label: 'Reportes', icon: 'chart' },
+    { href: '/sistema', label: 'Sistema', icon: 'respaldo' },
     { href: '/usuarios', label: 'Usuarios', icon: 'shield' },
     { href: '/ajustes', label: 'Ajustes', icon: 'settings' }
   ];

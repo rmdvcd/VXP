@@ -6,11 +6,11 @@ use serde_json::Value;
 use uuid::Uuid;
 use vxp_web_core::{
     extra::{ReservationConsumption, StockReservation, StockTransfer},
-    model::{CoreError, Permission, Product, Role},
+    model::{Capability, CoreError, Product, Role},
 };
 
 use crate::{
-    auth::permissions_for,
+    auth::capabilities_for,
     db::{db_revision, get_product_any_conn, Database},
     error::{AppError, AppResult},
     extended::{record_audit_conn, write_operation},
@@ -80,7 +80,12 @@ fn ensure_actor_branch_access(tx: &Transaction, actor_id: &str, branch_id: &str)
         return Err(AppError::Forbidden);
     };
     let role = Role::parse(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
-    if permissions_for(role, overrides.as_deref())?.contains(&Permission::Administration) {
+    // Validar el override también detecta configuraciones dañadas antes de
+    // conceder cualquier operación sobre la sucursal solicitada.
+    let _ = capabilities_for(role, overrides.as_deref())?;
+    // La gestión de usuarios no concede acceso global a sucursales: sólo
+    // Admin (desarrollador) puede operar fuera de las asignaciones.
+    if role == Role::Admin {
         return Ok(());
     }
     let assigned: Option<i64> = tx

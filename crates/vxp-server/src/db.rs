@@ -10,8 +10,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use vxp_web_core::{
     extra::SaleOptions,
     model::{
-        subtotal_centavos, CoreError, NewProduct, Permission, Product, Role, Sale, SaleLine,
-        SaleLineInput,
+        subtotal_centavos, Capability, CoreError, NewProduct, Permission, Product, Role, Sale,
+        SaleLine, SaleLineInput,
     },
 };
 
@@ -42,13 +42,11 @@ impl Database {
     }
 
     pub fn branch_ids_for_user(&self, user_id: &str) -> AppResult<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT branch_id FROM user_branch_assignments WHERE user_id=?1 ORDER BY branch_id",
-        )?;
-        let branch_ids = statement
-            .query_map([user_id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok(branch_ids)
+        branch_ids_for_user_conn(&self.conn, user_id)
+    }
+
+    pub fn active_branch_ids_for_user(&self, user_id: &str) -> AppResult<Vec<String>> {
+        active_branch_ids_for_user_conn(&self.conn, user_id)
     }
 
     pub fn list_branches(&self) -> AppResult<Vec<vxp_web_core::extra::Branch>> {
@@ -89,7 +87,12 @@ impl Database {
         })
     }
 
-    pub fn set_user_branches(&mut self, user_id: &str, branch_ids: &[String]) -> AppResult<()> {
+    pub fn set_user_branches(
+        &mut self,
+        actor_id: &str,
+        user_id: &str,
+        branch_ids: &[String],
+    ) -> AppResult<()> {
         if branch_ids.is_empty() {
             return Err(AppError::Validation(
                 "El usuario necesita al menos una sucursal".into(),
@@ -98,17 +101,47 @@ impl Database {
         let tx = self
             .conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if find_user_by_id_conn(&tx, user_id)?.is_none() {
-            return Err(AppError::NotFound);
+        let actor = find_user_by_id_conn(&tx, actor_id)?.ok_or(AppError::Unauthorized)?;
+        if !actor.active || !actor.has_capability(Capability::UsersManage)? {
+            return Err(AppError::Forbidden);
+        }
+        let target = find_user_by_id_conn(&tx, user_id)?.ok_or(AppError::NotFound)?;
+        let actor_role = Role::parse(&actor.role)
+            .ok_or_else(|| AppError::Internal("Rol del actor desconocido".into()))?;
+        let target_role = Role::parse(&target.role)
+            .ok_or_else(|| AppError::Internal("Rol del usuario desconocido".into()))?;
+        if target_role == Role::Admin && actor_role != Role::Admin {
+            return Err(AppError::Forbidden);
+        }
+        if actor_role != Role::Admin {
+            // Una asignación inactiva no confiere acceso ni permite una
+            // llamada interna eludir el alcance activo del actuante.
+            let actor_branches = active_branch_ids_for_user_conn(&tx, actor_id)?;
+            let target_branches = active_branch_ids_for_user_conn(&tx, user_id)?;
+            if actor_branches.is_empty()
+                || target_branches.is_empty()
+                || branch_ids
+                    .iter()
+                    .any(|branch_id| !actor_branches.contains(branch_id))
+                || target_branches
+                    .iter()
+                    .any(|branch_id| !actor_branches.contains(branch_id))
+            {
+                return Err(AppError::Forbidden);
+            }
         }
         for branch_id in branch_ids {
             let exists: Option<i64> = tx
-                .query_row("SELECT 1 FROM branches WHERE id=?1", [branch_id], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT 1 FROM branches WHERE id=?1 AND active=1",
+                    [branch_id],
+                    |row| row.get(0),
+                )
                 .optional()?;
             if exists.is_none() {
-                return Err(AppError::Validation("La sucursal no existe".into()));
+                return Err(AppError::Validation(
+                    "La sucursal no existe o está inactiva".into(),
+                ));
             }
         }
         tx.execute(
@@ -142,6 +175,16 @@ impl UserRecord {
         let role =
             Role::parse(&self.role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
         crate::auth::permissions_for(role, self.permission_overrides.as_deref())
+    }
+
+    pub fn capabilities(&self) -> AppResult<BTreeSet<Capability>> {
+        let role =
+            Role::parse(&self.role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        crate::auth::capabilities_for(role, self.permission_overrides.as_deref())
+    }
+
+    pub fn has_capability(&self, capability: Capability) -> AppResult<bool> {
+        Ok(self.capabilities()?.contains(&capability))
     }
 }
 
@@ -494,6 +537,11 @@ impl Database {
         {
             std::fs::create_dir_all(parent)?;
         }
+        // Sólo una base verdaderamente nueva recibe el Admin técnico de
+        // fábrica. Una base legacy con datos no se expone con el PIN público.
+        let is_new = path != Path::new(":memory:")
+            && (!path.exists()
+                || path.metadata().map(|metadata| metadata.len() == 0).unwrap_or(false));
         let conn = if path == Path::new(":memory:") {
             Connection::open_in_memory()?
         } else {
@@ -504,6 +552,9 @@ impl Database {
             active_branch_id: RefCell::new("main".into()),
         };
         database.initialize()?;
+        if is_new {
+            database.ensure_bootstrap_admin()?;
+        }
         Ok(database)
     }
 
@@ -611,6 +662,30 @@ impl Database {
             .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?)
     }
 
+    pub fn has_active_role(&self, role: Role) -> AppResult<bool> {
+        let exists = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE role=?1 AND active=1)",
+            params![role.as_str()],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok(exists != 0)
+    }
+
+    /// Crea el superusuario técnico de una instalación nueva. El hash se
+    /// genera al arrancar; el PIN de fábrica nunca se guarda en texto plano.
+    pub(crate) fn ensure_bootstrap_admin(&mut self) -> AppResult<bool> {
+        if self.user_count()? != 0 {
+            return Ok(false);
+        }
+        let password_hash = crate::auth::hash_password(crate::auth::BOOTSTRAP_ADMIN_PIN)?;
+        self.create_user(
+            crate::auth::BOOTSTRAP_ADMIN_USERNAME,
+            password_hash,
+            "admin",
+        )?;
+        Ok(true)
+    }
+
     pub fn create_user(
         &mut self,
         username: &str,
@@ -627,6 +702,42 @@ impl Database {
         role: &str,
         permission_overrides: Option<&str>,
     ) -> AppResult<UserRecord> {
+        self.create_user_with_permissions_inner(
+            None,
+            username,
+            password_hash,
+            role,
+            permission_overrides,
+        )
+    }
+
+    /// Crea un usuario y lo limita al ámbito activo del actuante. Admin conserva
+    /// la asignación legacy `main`; un Jefe no puede dar acceso a otra sucursal.
+    pub fn create_user_with_permissions_for_actor(
+        &mut self,
+        actor_id: &str,
+        username: &str,
+        password_hash: String,
+        role: &str,
+        permission_overrides: Option<&str>,
+    ) -> AppResult<UserRecord> {
+        self.create_user_with_permissions_inner(
+            Some(actor_id),
+            username,
+            password_hash,
+            role,
+            permission_overrides,
+        )
+    }
+
+    fn create_user_with_permissions_inner(
+        &mut self,
+        actor_id: Option<&str>,
+        username: &str,
+        password_hash: String,
+        role: &str,
+        permission_overrides: Option<&str>,
+    ) -> AppResult<UserRecord> {
         let username = username.trim();
         if username.is_empty() || username.chars().count() > 64 {
             return Err(AppError::Validation(
@@ -638,22 +749,100 @@ impl Database {
         // Validar también en la capa de persistencia: otros clientes pueden
         // llamar directamente a Database sin pasar por los handlers HTTP.
         crate::auth::permissions_for(parsed_role, permission_overrides)?;
+        crate::auth::capabilities_for(parsed_role, permission_overrides)?;
+        let mut stored_overrides = None;
+        let tx = self
+            .conn_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let branch_ids = if let Some(actor_id) = actor_id {
+            // Las altas hechas por una sesión sólo admiten los ocho roles
+            // canónicos; los roles legacy se conservan para bases existentes.
+            if parsed_role.is_legacy() {
+                return Err(AppError::Validation(
+                    "Las altas nuevas solo admiten los ocho roles de la matriz".into(),
+                ));
+            }
+            let actor = find_user_by_id_conn(&tx, actor_id)?.ok_or(AppError::Unauthorized)?;
+            if !actor.active || !actor.has_capability(Capability::UsersManage)? {
+                return Err(AppError::Forbidden);
+            }
+            let actor_role = Role::parse(&actor.role)
+                .ok_or_else(|| AppError::Internal("Rol del actor desconocido".into()))?;
+            crate::auth::ensure_override_delegation(actor_role, permission_overrides)?;
+            let actor_capabilities = actor.capabilities()?;
+            let capabilities =
+                crate::auth::capabilities_for(parsed_role, permission_overrides)?;
+            crate::auth::ensure_capability_delegation(
+                actor_role,
+                &actor_capabilities,
+                &capabilities,
+            )?;
+            let branch_ids = if actor_role != Role::Admin {
+                if parsed_role == Role::Admin {
+                    return Err(AppError::Forbidden);
+                }
+                let scoped = active_branch_ids_for_user_conn(&tx, actor_id)?;
+                if scoped.is_empty() {
+                    return Err(AppError::Forbidden);
+                }
+                scoped
+            } else {
+                vec!["main".to_owned()]
+            };
+            if let Some(raw) = permission_overrides {
+                // El alta siempre sanea los valores reservados heredados. Una
+                // concesión explícita de Admin a otra cuenta Admin se conserva;
+                // en cualquier cuenta no-Admin se retiran esos valores.
+                stored_overrides = Some(crate::auth::normalize_override_for_storage(
+                    raw,
+                    parsed_role == Role::Admin && actor_role == Role::Admin,
+                )?);
+            }
+            branch_ids
+        } else {
+            // Las llamadas internas también deben aplicar la misma política de
+            // almacenamiento; no basta con sanear dentro del bloque actor-aware.
+            if let Some(raw) = permission_overrides {
+                stored_overrides = Some(crate::auth::normalize_override_for_storage(
+                    raw,
+                    parsed_role == Role::Admin,
+                )?);
+            }
+            vec!["main".to_owned()]
+        };
+        for branch_id in &branch_ids {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM branches WHERE id=?1 AND active=1",
+                    [branch_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(AppError::Validation(
+                    "La sucursal no existe o está inactiva".into(),
+                ));
+            }
+        }
         let user = UserRecord {
             id: uuid::Uuid::new_v4().to_string(),
             username: username.to_owned(),
             password_hash,
-            role: role.trim().to_ascii_lowercase(),
+            role: parsed_role.as_str().to_owned(),
             active: true,
-            permission_overrides: permission_overrides.map(str::to_owned),
+            permission_overrides: stored_overrides,
         };
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO users (id, username, password_hash, role, created_at, active, permission_overrides) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![user.id, user.username, user.password_hash, user.role, Utc::now().timestamp_millis(), 1, user.permission_overrides],
         )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,'main')",
-            params![user.id],
-        )?;
+        for branch_id in &branch_ids {
+            tx.execute(
+                "INSERT INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
+                params![user.id, branch_id],
+            )?;
+        }
+        tx.commit()?;
         Ok(user)
     }
 
@@ -703,6 +892,49 @@ impl Database {
         Ok((users, page_total(total)))
     }
 
+    /// Lista los usuarios gestionables por un actuante. Admin ve la instalación
+    /// completa; un Jefe sólo recibe empleados cuyo ámbito activo está contenido
+    /// en el suyo. Las cuentas Admin permanecen como metadatos de protección, pero
+    /// la actualización las rechaza para cualquier actor que no sea Admin.
+    pub fn list_users_for_actor(&self, actor_id: &str) -> AppResult<Vec<UserRecord>> {
+        let actor = find_user_by_id_conn(&self.conn, actor_id)?
+            .ok_or(AppError::Unauthorized)?;
+        if !actor.active || !actor.has_capability(Capability::UsersManage)? {
+            return Err(AppError::Forbidden);
+        }
+        let actor_role = Role::parse(&actor.role)
+            .ok_or_else(|| AppError::Internal("Rol del actor desconocido".into()))?;
+        if actor_role == Role::Admin {
+            return self.list_users();
+        }
+        if active_branch_ids_for_user_conn(&self.conn, actor_id)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut visible = Vec::new();
+        for user in self.list_users()? {
+            let role = Role::parse(&user.role)
+                .ok_or_else(|| AppError::Internal("Rol del usuario desconocido".into()))?;
+            if role == Role::Admin
+                || user_scope_contains_actor_conn(&self.conn, actor_id, &user.id)?
+            {
+                visible.push(user);
+            }
+        }
+        Ok(visible)
+    }
+
+    pub fn list_users_page_for_actor(
+        &self,
+        actor_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<(Vec<UserRecord>, usize)> {
+        let users = self.list_users_for_actor(actor_id)?;
+        let total = users.len();
+        let items = users.into_iter().skip(offset).take(limit).collect();
+        Ok((items, total))
+    }
+
     /// Actualiza rol, estado o contraseña en una sola transacción. La
     /// comprobación se repite aquí para cerrar carreras entre dos administradores.
     pub fn update_user(
@@ -740,31 +972,96 @@ impl Database {
             .conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let actor = find_user_by_id_conn(&tx, actor_id)?.ok_or(AppError::Unauthorized)?;
-        if !actor.active || !actor.permissions()?.contains(&Permission::Administration) {
+        if !actor.active || !actor.has_capability(Capability::UsersManage)? {
             return Err(AppError::Forbidden);
         }
         let target = find_user_by_id_conn(&tx, id)?.ok_or(AppError::NotFound)?;
-        let new_role = role.unwrap_or(&target.role).trim().to_ascii_lowercase();
-        let parsed_role =
-            Role::parse(&new_role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        let parsed_role = Role::parse(role.unwrap_or(&target.role))
+            .ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+        let actor_role = Role::parse(&actor.role)
+            .ok_or_else(|| AppError::Internal("Rol del actor desconocido".into()))?;
+        let target_role = Role::parse(&target.role)
+            .ok_or_else(|| AppError::Internal("Rol del usuario desconocido".into()))?;
+        if parsed_role.is_legacy() && parsed_role != target_role {
+            return Err(AppError::Validation(
+                "Solo los ocho roles de la matriz pueden asignarse".into(),
+            ));
+        }
+        let previous_capabilities = target.capabilities()?;
+        // Jefe administra el negocio y sus empleados, pero no las cuentas
+        // técnicas Admin del desarrollador ni puede crear nuevas cuentas Admin.
+        if actor_role != Role::Admin
+            && (target_role == Role::Admin || parsed_role == Role::Admin)
+        {
+            return Err(AppError::Forbidden);
+        }
+        if actor_role != Role::Admin
+            && !user_scope_contains_actor_conn(&tx, actor_id, id)?
+        {
+            return Err(AppError::Forbidden);
+        }
+        // Guardamos siempre el código canónico persistido por `Role::parse`.
+        let new_role = parsed_role.as_str();
+        let explicit_override = match permission_overrides {
+            Some(Some(raw)) => Some(raw),
+            _ => None,
+        };
         let new_overrides = match permission_overrides {
             Some(Some(raw)) => {
                 crate::auth::permissions_for(parsed_role, Some(raw))?;
+                crate::auth::capabilities_for(parsed_role, Some(raw))?;
+                // Sólo una lista nueva se rechaza si un no-Admin escribe
+                // explícitamente una capacidad reservada. Un override legacy
+                // conservado se sanea abajo en lugar de bloquear la cuenta.
+                crate::auth::ensure_override_delegation(actor_role, Some(raw))?;
                 Some(raw.to_owned())
             }
             Some(None) => None,
             None => target.permission_overrides.clone(),
         };
-        let new_permissions = crate::auth::permissions_for(parsed_role, new_overrides.as_deref())?;
+        let new_overrides = match new_overrides {
+            Some(raw) if parsed_role != Role::Admin => {
+                Some(crate::auth::normalize_override_for_storage(&raw, false)?)
+            }
+            Some(raw) if parsed_role == Role::Admin && target_role != Role::Admin => {
+                // Al promocionar una cuenta legacy sin un override nuevo, no
+                // permitimos que administration o un valor reservado latente
+                // reaparezca como capacidad Admin. Un Admin puede entregar un
+                // override nuevo para concederlas expresamente.
+                Some(crate::auth::normalize_override_for_storage(
+                    &raw,
+                    explicit_override.is_some(),
+                )?)
+            }
+            other => other,
+        };
+        let new_capabilities =
+            crate::auth::capabilities_for(parsed_role, new_overrides.as_deref())?;
+        // Sólo las capacidades que el destino gana son objeto de delegación.
+        // Así se puede actualizar el PIN o sanear un override heredado sin
+        // exigir al actuante poseer capacidades que el target ya tenía.
+        let gained_capabilities = new_capabilities
+            .difference(&previous_capabilities)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let actor_capabilities = actor.capabilities()?;
+        crate::auth::ensure_capability_delegation(
+            actor_role,
+            &actor_capabilities,
+            &gained_capabilities,
+        )?;
         let new_active = active.unwrap_or(target.active);
         if target.id == actor_id && !new_active {
             return Err(AppError::Conflict(
                 "No puedes desactivar tu propio usuario".into(),
             ));
         }
-        let removes_administrator = target.active
-            && target.permissions()?.contains(&Permission::Administration)
-            && (!new_active || !new_permissions.contains(&Permission::Administration));
+        let removes_administrator = target_role == Role::Admin
+            && target.active
+            && target.has_capability(Capability::UsersManage)?
+            && (parsed_role != Role::Admin
+                || !new_active
+                || !new_capabilities.contains(&Capability::UsersManage));
         if removes_administrator {
             let remaining_active_administrators = count_active_administrators_conn(&tx)? - 1;
             if remaining_active_administrators == 0 {
@@ -1563,6 +1860,45 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<UserRecord> {
     })
 }
 
+fn branch_ids_for_user_conn(conn: &Connection, user_id: &str) -> AppResult<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT branch_id FROM user_branch_assignments WHERE user_id=?1 ORDER BY branch_id",
+    )?;
+    let branch_ids = statement
+        .query_map([user_id], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(branch_ids)
+}
+
+fn active_branch_ids_for_user_conn(conn: &Connection, user_id: &str) -> AppResult<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT a.branch_id FROM user_branch_assignments a
+         JOIN branches b ON b.id=a.branch_id
+         WHERE a.user_id=?1 AND b.active=1 ORDER BY a.branch_id",
+    )?;
+    let branch_ids = statement
+        .query_map([user_id], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(branch_ids)
+}
+
+/// Un usuario sólo es gestionable por un no-Admin si todas sus sucursales
+/// activas están dentro del ámbito activo del actuante. Así una sucursal
+/// compartida no se convierte en una puerta para modificar datos externos.
+fn user_scope_contains_actor_conn(
+    conn: &Connection,
+    actor_id: &str,
+    target_id: &str,
+) -> AppResult<bool> {
+    let actor_branches = active_branch_ids_for_user_conn(conn, actor_id)?;
+    let target_branches = active_branch_ids_for_user_conn(conn, target_id)?;
+    Ok(!actor_branches.is_empty()
+        && !target_branches.is_empty()
+        && target_branches
+            .iter()
+            .all(|branch_id| actor_branches.contains(branch_id)))
+}
+
 fn find_user_by_id_conn(conn: &Connection, id: &str) -> AppResult<Option<UserRecord>> {
     conn.query_row(
         "SELECT id, username, password_hash, role, active, permission_overrides FROM users WHERE id=?1",
@@ -1573,7 +1909,7 @@ fn find_user_by_id_conn(conn: &Connection, id: &str) -> AppResult<Option<UserRec
     .map_err(AppError::from)
 }
 
-fn count_active_administrators_conn(conn: &Connection) -> AppResult<i64> {
+pub(crate) fn count_active_administrators_conn(conn: &Connection) -> AppResult<i64> {
     let mut statement = conn.prepare(
         "SELECT id, username, password_hash, role, active, permission_overrides FROM users WHERE active=1",
     )?;
@@ -1582,7 +1918,11 @@ fn count_active_administrators_conn(conn: &Connection) -> AppResult<i64> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut count = 0_i64;
     for user in users {
-        if user.permissions()?.contains(&Permission::Administration) {
+        let role = Role::parse(&user.role)
+            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        // Jefe y los empleados delegados con users_manage no sustituyen a la
+        // cuenta técnica Admin del desarrollador.
+        if role == Role::Admin && user.has_capability(Capability::UsersManage)? {
             count += 1;
         }
     }
@@ -1920,6 +2260,297 @@ mod tests {
         assert!(single
             .update_user(&only.id, &only.id, Some("reader"), None, None)
             .is_err());
+        // Jefe hereda users_manage, pero no sustituye a la cuenta técnica Admin.
+        assert!(single
+            .update_user(&only.id, &only.id, Some("jefe"), None, None)
+            .is_err());
+    }
+
+    #[test]
+    fn jefe_gestiona_empleados_pero_no_cuentas_admin() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let employee = db
+            .create_user("empleado", "hash-empleado".into(), "vendedor")
+            .unwrap();
+        assert!(matches!(
+            db.update_user(&jefe.id, &admin.id, Some("jefe"), None, None),
+            Err(AppError::Forbidden)
+        ));
+        assert!(db
+            .update_user(&admin.id, &admin.id, Some("jefe"), None, None)
+            .is_err());
+        let updated = db
+            .update_user(&jefe.id, &employee.id, Some("supervisor"), None, None)
+            .unwrap();
+        assert_eq!(updated.role, "supervisor");
+    }
+
+    #[test]
+    fn jefe_sanea_overrides_reservados_sin_bloquear_cuenta() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let target = db
+            .create_user_with_permissions(
+                "empleado-legacy",
+                "hash-empleado".into(),
+                "vendedor",
+                None,
+            )
+            .unwrap();
+        // Simula una base legacy: el alta nuevo ya sanea estos valores, pero
+        // la actualización debe tolerar y retirar los persistidos antes.
+        db.conn()
+            .execute(
+                "UPDATE users SET permission_overrides=?1 WHERE id=?2",
+                params!["[\"license_delete\"]", target.id],
+            )
+            .unwrap();
+        let target = db.find_user_by_id(&target.id).unwrap().unwrap();
+
+        // Un override legacy reservado no bloquea una edición de rol: se
+        // retira al persistir y la cuenta sigue siendo gestionable.
+        let updated = db
+            .update_user(&jefe.id, &target.id, Some("supervisor"), None, None)
+            .unwrap();
+        assert_eq!(updated.role, "supervisor");
+        assert!(!updated
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::LicenseDelete));
+        assert!(matches!(
+            db.update_user_with_permissions(
+                &jefe.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(Some("[\"license_delete\"]")),
+            ),
+            Err(AppError::Forbidden)
+        ));
+
+        // Admin puede retirar el override; después Jefe puede gestionar la cuenta.
+        db.update_user_with_permissions(
+            &admin.id,
+            &target.id,
+            None,
+            None,
+            None,
+            Some(None),
+        )
+        .unwrap();
+        assert!(db
+            .update_user(&jefe.id, &target.id, Some("supervisor"), None, None)
+            .is_ok());
+    }
+
+    #[test]
+    fn promocion_no_reactiva_un_umbrella_legacy_conservado() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let target = db
+            .create_user_with_permissions(
+                "empleado-legacy",
+                "hash-empleado".into(),
+                "vendedor",
+                None,
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE users SET permission_overrides=?1 WHERE id=?2",
+                params!["[\"administration\"]", target.id],
+            )
+            .unwrap();
+        let target = db.find_user_by_id(&target.id).unwrap().unwrap();
+
+        // El umbrella conservado no debe llevar license_delete a Admin.
+        let promoted = db
+            .update_user(&admin.id, &target.id, Some("admin"), None, None)
+            .unwrap();
+        assert!(!promoted
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::LicenseDelete));
+
+        // Admin sí puede conceder la capacidad técnica de forma granular.
+        let granted = db
+            .update_user_with_permissions(
+                &admin.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(Some("[\"license_delete\"]")),
+            )
+            .unwrap();
+        assert!(granted
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::LicenseDelete));
+    }
+
+    #[test]
+    fn branch_assignment_checks_actor_scope_and_admin_accounts() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let employee = db
+            .create_user("empleado", "hash-empleado".into(), "vendedor")
+            .unwrap();
+        let reader = db
+            .create_user("lector", "hash-lector".into(), "reader")
+            .unwrap();
+        let second = db.create_branch("Segunda").unwrap();
+        let outside = db.create_branch("Fuera del ámbito").unwrap();
+        let main = "main".to_owned();
+        let second_id = second.id.clone();
+        let outside_id = outside.id.clone();
+
+        // Admin puede ampliar el ámbito del Jefe; después Jefe sólo puede
+        // moverse dentro de las sucursales que él mismo tiene asignadas.
+        db.set_user_branches(
+            &admin.id,
+            &jefe.id,
+            &[main.clone(), second_id.clone()],
+        )
+        .unwrap();
+        db.set_user_branches(&admin.id, &employee.id, &[main.clone()])
+            .unwrap();
+        assert!(matches!(
+            db.set_user_branches(&reader.id, &employee.id, &[main.clone()]),
+            Err(AppError::Forbidden)
+        ));
+        assert_eq!(
+            db.branch_ids_for_user(&employee.id).unwrap(),
+            vec![main.clone()]
+        );
+        db.set_user_branches(
+            &jefe.id,
+            &employee.id,
+            &[main.clone(), second_id.clone()],
+        )
+        .unwrap();
+        assert!(matches!(
+            db.set_user_branches(&jefe.id, &employee.id, &[outside_id.clone()]),
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            db.set_user_branches(&jefe.id, &admin.id, &[main.clone()]),
+            Err(AppError::Forbidden)
+        ));
+
+        // Aunque el usuario objetivo tenga una sucursal externa, Jefe no puede
+        // usar esa asignación como puerta para salir de su ámbito.
+        db.set_user_branches(&admin.id, &employee.id, &[outside_id.clone()])
+            .unwrap();
+        assert!(matches!(
+            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            Err(AppError::Forbidden)
+        ));
+
+        db.conn()
+            .execute("UPDATE branches SET active=0 WHERE id=?1", [&outside_id])
+            .unwrap();
+        // Sin sucursales activas el objetivo no puede ocultarse detrás de una
+        // asignación externa para eludir el alcance del Jefe.
+        assert!(matches!(
+            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            db.set_user_branches(&admin.id, &employee.id, &[outside_id]),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn branch_assignment_ignores_inactive_actor_scope() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let employee = db
+            .create_user("empleado", "hash-empleado".into(), "vendedor")
+            .unwrap();
+        let second = db.create_branch("Segunda inactiva").unwrap();
+        let main = "main".to_owned();
+        let second_id = second.id.clone();
+
+        db.set_user_branches(&admin.id, &jefe.id, &[second_id.clone()])
+            .unwrap();
+        db.set_user_branches(&admin.id, &employee.id, &[main.clone()])
+            .unwrap();
+        db.conn()
+            .execute("UPDATE branches SET active=0 WHERE id=?1", [&second_id])
+            .unwrap();
+
+        assert!(matches!(
+            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            Err(AppError::Forbidden)
+        ));
+        assert_eq!(
+            db.branch_ids_for_user(&employee.id).unwrap(),
+            vec![main]
+        );
+    }
+
+    #[test]
+    fn jefe_scopes_user_creation_updates_and_listing() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let outside_employee = db
+            .create_user("externo", "hash-externo".into(), "vendedor")
+            .unwrap();
+        let second = db.create_branch("Sólo del Jefe").unwrap();
+        let second_id = second.id.clone();
+        db.set_user_branches(&admin.id, &jefe.id, &[second_id.clone()])
+            .unwrap();
+
+        assert!(matches!(
+            db.update_user(
+                &jefe.id,
+                &outside_employee.id,
+                Some("supervisor"),
+                None,
+                None,
+            ),
+            Err(AppError::Forbidden)
+        ));
+        assert!(!db
+            .list_users_for_actor(&jefe.id)
+            .unwrap()
+            .iter()
+            .any(|user| user.id == outside_employee.id));
+
+        let created = db
+            .create_user_with_permissions_for_actor(
+                &jefe.id,
+                "nuevo-empleado",
+                "hash-nuevo".into(),
+                "vendedor",
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            db.branch_ids_for_user(&created.id).unwrap(),
+            vec![second_id]
+        );
+        assert!(db
+            .update_user(&jefe.id, &created.id, Some("supervisor"), None, None)
+            .is_ok());
+        assert!(db
+            .update_user(
+                &admin.id,
+                &outside_employee.id,
+                Some("supervisor"),
+                None,
+                None,
+            )
+            .is_ok());
     }
 
     #[test]
@@ -2381,6 +3012,105 @@ mod tests {
     }
 
     #[test]
+    fn delegation_is_limited_to_new_capabilities_the_actor_has() {
+        let mut db = Database::in_memory().unwrap();
+        let _admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let restricted = db
+            .create_user_with_permissions(
+                "restricted-manager",
+                "hash-manager".into(),
+                "supervisor",
+                Some("[\"users_manage\"]"),
+            )
+            .unwrap();
+        let target = db
+            .create_user_with_permissions(
+                "empty-target",
+                "hash-target".into(),
+                "vendedor",
+                Some("[]"),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            db.update_user_with_permissions(
+                &restricted.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(Some("[\"sales_write\"]")),
+            ),
+            Err(AppError::Forbidden)
+        ));
+        let delegated = db
+            .update_user_with_permissions(
+                &restricted.id,
+                &target.id,
+                None,
+                None,
+                None,
+                Some(Some("[\"users_manage\"]")),
+            )
+            .unwrap();
+        assert!(delegated
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::UsersManage));
+
+        // Un valor reservado heredado se retira al guardar, pero no convierte
+        // una edición de estado en una delegación nueva para el actuante.
+        db.conn()
+            .execute(
+                "UPDATE users SET permission_overrides=?1 WHERE id=?2",
+                params!["[\"users_manage\",\"license_delete\"]", target.id],
+            )
+            .unwrap();
+        let updated = db
+            .update_user(&restricted.id, &target.id, None, Some(false), None)
+            .unwrap();
+        assert!(!updated.active);
+        assert_eq!(
+            updated.permission_overrides.as_deref(),
+            Some("[\"users_manage\"]")
+        );
+    }
+
+    #[test]
+    fn internal_create_normalizes_reserved_overrides() {
+        let mut db = Database::in_memory().unwrap();
+        let employee = db
+            .create_user_with_permissions(
+                "internal-employee",
+                "hash".into(),
+                "vendedor",
+                Some("[\"license_delete\",\"sales_write\"]"),
+            )
+            .unwrap();
+        assert_eq!(
+            employee.permission_overrides.as_deref(),
+            Some("[\"sales_write\"]")
+        );
+        assert!(!employee
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::LicenseDelete));
+
+        let technical = db
+            .create_user_with_permissions(
+                "internal-admin",
+                "hash".into(),
+                "admin",
+                Some("[\"license_delete\"]"),
+            )
+            .unwrap();
+        assert!(technical
+            .capabilities()
+            .unwrap()
+            .contains(&Capability::LicenseDelete));
+    }
+
+    #[test]
     fn user_permission_reset_and_empty_override_are_distinct() {
         let mut db = Database::in_memory().unwrap();
         let actor = db
@@ -2437,9 +3167,9 @@ mod tests {
             .find_user_by_id(&actor.id)
             .unwrap()
             .unwrap()
-            .permissions()
+            .capabilities()
             .unwrap()
-            .contains(&Permission::Administration));
+            .contains(&Capability::UsersManage));
     }
 
     #[test]

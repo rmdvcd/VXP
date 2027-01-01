@@ -37,14 +37,14 @@ La PWA puede servirse desde el mismo origen por `vxp-server`. También puede pub
 
 ### Extensión móvil VXP-M
 
-`mobile/android` y `mobile/ios` consumen `mobile/rust/crates/vxpm-ffi` mediante UniFFI. La interfaz no importa `vxp-core` directamente: los DTO y el adaptador nativo permanecen en esa frontera. En Rust, `vxpm-core` ya depende de `crates/vxp-core` para compartir `Permission` y los defaults de `Role`; `PermisoOperativo` es un alias del permiso canónico, no una enumeración duplicada.
+`mobile/android` y `mobile/ios` consumen `mobile/rust/crates/vxpm-ffi` mediante UniFFI. La interfaz no importa `vxp-contracts` directamente: los DTO y el adaptador nativo permanecen en esa frontera. En Rust, `vxpm-core` ya depende de `crates/vxp-contracts` para compartir `Permission`, `Capability` y los defaults de `Role`; `PermisoOperativo` es un alias del permiso canónico, no una enumeración duplicada.
 
 ```text
-Android / iOS → vxpm-ffi (UniFFI) → vxpm-core → vxp-core
+Android / iOS → vxpm-ffi (UniFFI) → vxpm-core → vxp-contracts
                                            │
                                            └── vxpm-domain y persistencia heredada
 
-Contrato compartido actual: Permission, Role y sus códigos/defaults.
+Contrato compartido actual: Permission, Capability, Role y sus códigos/defaults.
 Equivalencia completa de productos/ventas: pendiente de un contrato checked.
 ```
 
@@ -58,7 +58,7 @@ El workspace móvil conserva el código como `PROPRIETARY`; la autorización de 
 
 En Windows, el icono de la barra de tareas abre un menú al clic derecho con **Abrir panel, Conexiones, Ajustes y Salir**, y el clic izquierdo abre el panel activo. Tauri 2.13 no permite configurar los botones del menú en Linux: allí el menú contextual nativo usa el clic derecho, mientras que el evento de clic izquierdo solo está disponible con la feature `linux-ksni`, que no se activa automáticamente. El comportamiento visual de Linux queda pendiente de validación. **Conexiones** reutiliza la pantalla nativa de primaria/secundaria; **Abrir panel** y **Ajustes** reutilizan la URL del servidor activo. Cerrar la ventana principal la envía al tray; **Salir** termina el proceso.
 
-Desktop no define una superficie administrativa aislada ni una allowlist. El editor de usuarios conserva y permite modificar los cuatro permisos; `administration` protege las funciones de administración y los permisos comerciales protegen sus módulos, tanto en la PWA como en Desktop y en los clientes móviles. La primaria autentica cada operación contra su base SQLite; la secundaria no tiene SQLite propio y simplemente proxifica al primario. `/ventas`, `/productos`, `/reportes`, `/api/sync/changes`, `/api/audit`, `/api/backup` y los demás recursos disponibles responden según el contrato del servidor, no con un `403` específico de Desktop. El service worker, el manifest y el fallback SPA se sirven sin modificar el HTML.
+Desktop no define una superficie administrativa aislada ni una allowlist. El editor de usuarios administra capacidades granulares y conserva la proyección legacy; `users_manage` protege la gestión de empleados y las capacidades comerciales protegen sus módulos, tanto en la PWA como en Desktop y en los clientes móviles. `Admin` es la cuenta técnica del desarrollador y `Jefe` la del dueño: sólo Admin gestiona cuentas Admin y delegar `cash_reopen`/`license_delete`; Jefe y los empleados conservan el aislamiento por sucursal. La primaria autentica cada operación contra su base SQLite; la secundaria no tiene SQLite propio y simplemente proxifica al primario. `/ventas`, `/productos`, `/reportes`, `/api/sync/changes`, `/api/audit`, `/api/backup` y los demás recursos disponibles responden según el contrato del servidor, no con un `403` específico de Desktop. El service worker, el manifest y el fallback SPA se sirven sin modificar el HTML.
 
 La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN únicamente con `--allow-lan` y una red de confianza o TLS. `VXP_DATA_DIR` tiene prioridad para el directorio de datos; sin esa variable, Windows usa `%APPDATA%\VXP` o `%LOCALAPPDATA%\VXP`, y Linux/Unix usa `$XDG_DATA_HOME/vxp` o `~/.local/share/vxp`. `--data-dir` permite elegir otra ubicación; la secundaria no abre SQLite local.
 
@@ -102,17 +102,21 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 
 | Concepto | Valores | Uso |
 |---|---|---|
-| Rol de usuario | `admin`, `manager`, `operator`, `reader` | Permisos comerciales. |
+| Rol de usuario | `admin`, `jefe`, `supervisor`, `economico`, `contador`, `auditor`, `almacenero`, `vendedor` | Roles canónicos; `manager`, `operator` y `reader` se conservan para bases legacy. |
 | Bearer | Sesión de usuario | Obligatorio para la API comercial. |
-| Contraseña | Al menos 12 caracteres al crearla | Se almacena como hash Argon2id. |
+| PIN | 6 dígitos para Admin/Jefe; 4 para los demás roles nuevos | Se almacena como hash Argon2id; las contraseñas legacy existentes siguen aceptando el login. |
 
-`/api/users` y `PUT /api/users/{id}` exigen el permiso `administration`; el rol `admin` lo hereda, pero un override explícito también puede concederlo o retractarlo. La actualización admite rol, `active` y contraseña opcional; no permite desactivar la cuenta propia ni dejar cero administradores activos. Al desactivar un usuario o cambiar su contraseña se cierran sus sesiones. `primary`/`secondary` describe la función de conexión de Desktop, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
+`/api/users` y `PUT /api/users/{id}` exigen la capacidad `users_manage`; Admin y Jefe la heredan por defecto, pero un override explícito puede concederla o retractarla. Sólo Admin (desarrollador) puede crear o modificar cuentas Admin y delegar `cash_reopen`/`license_delete`. Las demás capacidades administrativas granulares —incluidos `users_manage`, `settings_manage`, `audit_read`, `backup_create`, `backup_restore` y `license_manage`— son delegables. El umbrella legacy `administration` no se expone como permiso efectivo a no-Admin y su proyección retira `cash_reopen`/`license_delete`; los valores granulares reservados escritos explícitamente por un no-Admin se rechazan al guardar. Los overrides reservados ya persistidos se sanean al actualizar la cuenta, sin bloquearla, y al promocionarla sin un override nuevo no reintroducen capacidades reservadas. Las altas de un Jefe heredan sus sucursales activas; los listados y actualizaciones de empleados se limitan a usuarios cuyo ámbito activo está contenido en el del actuante, y las asignaciones no pueden salir de ese ámbito. La actualización admite rol, `active`, capacidades y PIN opcional; no permite desactivar la cuenta propia ni dejar cero cuentas Admin activas con `users_manage`. Al desactivar un usuario o cambiar su PIN se cierran sus sesiones. `primary`/`secondary` describe la función de conexión de Desktop, no un rol comercial ni una credencial de dispositivo independiente de la sesión de usuario. No existe emparejamiento QR.
 
 ### Límites de autenticación
 
-El limitador de `login` y `setup` es **en memoria y por proceso**; no persiste bloqueos entre reinicios ni confía en `X-Forwarded-For`. La clave es el nombre de usuario normalizado. De forma predeterminada permite 5 fallos, bloquea durante 300 segundos con backoff exponencial (máximo 1 hora) y reinicia el estado tras 24 horas sin actividad; `VXP_AUTH_MAX_ATTEMPTS` y `VXP_AUTH_BLOCK_SECONDS` permiten ajustarlo. Las respuestas de bloqueo incluyen `Retry-After`; los fallos y el bloqueo que alcanzan se registran en `audit_events` sin guardar credenciales.
+El limitador de `login`, `setup` y `owner-setup` es **en memoria y por proceso**; no persiste bloqueos entre reinicios ni confía en `X-Forwarded-For`. La clave es el nombre de usuario normalizado. De forma predeterminada permite 5 fallos, bloquea durante 300 segundos con backoff exponencial (máximo 1 hora) y reinicia el estado tras 24 horas sin actividad; `VXP_AUTH_MAX_ATTEMPTS` y `VXP_AUTH_BLOCK_SECONDS` permiten ajustarlo. Las respuestas de bloqueo incluyen `Retry-After`; los fallos y el bloqueo que alcanzan se registran en `audit_events` sin guardar credenciales.
 
-Los cuerpos de autenticación están limitados a 4096 bytes. El nombre admite 1–64 caracteres y la contraseña como máximo 128; al crear o restablecerla se exige un mínimo de 12. Para usuarios inexistentes se ejecuta un hash Argon2id dummy válido antes de responder `401`, con el mismo mensaje que una contraseña incorrecta.
+Los cuerpos de autenticación están limitados a 4096 bytes. El nombre admite 1–64 caracteres y la contraseña como máximo 128. Las altas nuevas exigen el PIN exacto de cada rol (6 dígitos para Admin/Jefe y 4 para los demás); las contraseñas legacy almacenadas pueden seguir usándose para iniciar sesión. Para usuarios inexistentes se ejecuta un hash Argon2id dummy válido antes de responder `401`, con el mismo mensaje que una contraseña incorrecta.
+
+### Respaldos y restauración
+
+`GET /api/backup` requiere `backup_create`. La proyección de cuentas, incluidos `password_hash` y los recibos de operación, se limita a Admin con `users_manage`; Jefe puede descargar los datos comerciales con `users` y `operation_receipts` vacíos. En `/api/backup/restore`, un Backup con `users: []` conserva las cuentas existentes y reactiva sólo las sucursales y asignaciones necesarias para esas cuentas. Si el Backup incluye cuentas, se exige Admin con `users_manage`, se conserva la sesión del actuante y la transacción debe dejar al menos un Admin activo con `users_manage`. Los backups importados a SQLite usan `users` como ámbito autoritativo cuando está no vacío, no añaden cuentas demo de fallback y rechazan transaccionalmente cualquier Backup que no deje al menos un Admin activo con `users_manage`.
 
 ### Paginación compatible
 
@@ -143,7 +147,7 @@ Los listados de productos, ventas, clientes, proveedores, usuarios y órdenes de
 - Loopback es el valor seguro predeterminado de `VXP_LISTEN`.
 - Escuchar en LAN exige `VXP_ALLOW_LAN=true`; en redes no confiables usa TLS o HTTPS seguro.
 - CORS permite `Authorization`, `Content-Type` e `Idempotency-Key` cuando la PWA estática usa otro origen.
-- No hay cookies ni credenciales predeterminadas.
+- No hay cookies. La base nueva crea `admin` con PIN inicial `910409`; el cliente crea después su cuenta Jefe separada y debe cambiar el PIN técnico.
 - No guardes secretos, bases SQLite o datos personales en capturas y logs.
 
 ## 7. Contrato y pruebas

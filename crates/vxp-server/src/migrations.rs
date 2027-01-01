@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 
 use crate::error::{AppError, AppResult};
 
-pub(crate) const SCHEMA_VERSION: u32 = 7;
+pub(crate) const SCHEMA_VERSION: u32 = 8;
 
 const QUANTITY_SCALE_KEY: &str = "quantity_scale";
 const QUANTITY_SCALE_MILESIMAS: &str = "3";
@@ -218,7 +218,7 @@ fn migrate_v3_inner(conn: &mut Connection) -> AppResult<()> {
             id TEXT PRIMARY KEY,
             username TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('admin','manager','operator','reader')),
+            role TEXT NOT NULL CHECK(role IN ('admin','jefe','supervisor','economico','contador','auditor','almacenero','vendedor','manager','operator','reader')),
             created_at INTEGER NOT NULL,
             active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
             permission_overrides TEXT
@@ -655,6 +655,66 @@ fn migrate_v7_inner(conn: &mut Connection) -> AppResult<()> {
     Ok(())
 }
 
+fn migrate_v8_inner(conn: &mut Connection) -> AppResult<()> {
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_column(
+        &tx,
+        "stock_movements",
+        "deleted_at",
+        "INTEGER",
+    )?;
+    let user_sql: String = tx.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'",
+        [],
+        |row| row.get(0),
+    )?;
+    // Las bases interim pueden declarar v8 con el CHECK legacy. Reconstruimos
+    // sólo cuando hace falta, sin perder sesiones, overrides ni asignaciones.
+    let canonical_roles = [
+        "admin", "jefe", "supervisor", "economico", "contador", "auditor", "almacenero",
+        "vendedor",
+    ];
+    let has_all_canonical_roles = canonical_roles
+        .iter()
+        .all(|role| user_sql.contains(&format!("'{role}'")));
+    if version < 8 || !has_all_canonical_roles {
+        rebuild_table(
+            &tx,
+            "users",
+            r#"(
+                id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('admin','jefe','supervisor','economico','contador','auditor','almacenero','vendedor','manager','operator','reader')),
+                created_at INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+                permission_overrides TEXT
+            )"#,
+            "id,username,password_hash,role,created_at,active,permission_overrides",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS business_records (
+             module TEXT NOT NULL,
+             id TEXT NOT NULL,
+             branch_id TEXT NOT NULL REFERENCES branches(id),
+             data TEXT NOT NULL,
+             revision INTEGER NOT NULL CHECK(revision >= 0),
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL,
+             deleted_at INTEGER,
+             PRIMARY KEY(module,id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_business_branch ON business_records(branch_id,module);
+         CREATE INDEX IF NOT EXISTS idx_business_deleted ON business_records(deleted_at);",
+    )?;
+    ensure_integrity(&tx)?;
+    tx.execute_batch("PRAGMA user_version=8;")?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn migrate_v5_inner(conn: &mut Connection) -> AppResult<()> {
     let declared_version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -688,6 +748,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> AppResult<()> {
         migrate_v5_inner(conn)?;
         migrate_v6_inner(conn)?;
         migrate_v7_inner(conn)?;
+        migrate_v8_inner(conn)?;
         Ok(())
     })();
     let restore = conn.execute_batch("PRAGMA foreign_keys=ON;");

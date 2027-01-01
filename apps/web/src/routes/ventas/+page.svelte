@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { cancelSale, createSale, getSaleDetail, listContacts, listProducts, listSalesPage, pendingOfflineCount } from '#lib/api.ts';
-  import { canManageCatalog, canManageSales, canMonitor } from '#lib/authz.ts';
+  import { canEditMovements, canManageSales, canMonitor } from '#lib/authz.ts';
   import { availableStock, errorMessage, formatDate, formatMoney, formatQuantity } from '#lib/format.ts';
   import { parseQuantity, subtotalCents as calculateSubtotalCents } from '#lib/quantity.ts';
   import { user } from '#lib/session.ts';
@@ -50,7 +50,7 @@
     .filter((sale) => !hideEmptySales || sale.lines.length > 0)
     .sort((a, b) => sortNewest ? b.created_at.localeCompare(a.created_at) : a.created_at.localeCompare(b.created_at)));
   let canWrite = $derived(canManageSales($user));
-  let canCancel = $derived(canManageCatalog($user));
+  let canCancel = $derived(canEditMovements($user));
   let canViewReports = $derived(canMonitor($user));
   let subtotalCents = $derived(lines.reduce((total, line) => total + lineSubtotal(line), 0));
   let totalCents = $derived(subtotalCents + (Number(taxCents) || 0) - (Number(discountCents) || 0));

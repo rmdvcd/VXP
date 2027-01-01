@@ -12,12 +12,20 @@ use chrono::{Duration as ChronoDuration, Utc};
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
-use vxp_web_core::model::{Permission, Role};
+use vxp_web_core::model::{
+    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, Capability, Permission,
+    Role,
+};
 
 use crate::{
     db::Database,
     error::{AppError, AppResult},
 };
+
+/// Cuenta técnica creada únicamente al inicializar una base nueva.
+/// Admin pertenece al desarrollador; Jefe es la cuenta del dueño del negocio.
+pub const BOOTSTRAP_ADMIN_USERNAME: &str = "admin";
+pub const BOOTSTRAP_ADMIN_PIN: &str = "910409";
 
 /// Identidad comercial autenticada mediante una sesión de usuario.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,34 +34,196 @@ pub struct AuthUser {
     pub username: String,
     pub role: Role,
     pub permissions: BTreeSet<Permission>,
+    pub capabilities: BTreeSet<Capability>,
 }
 
 impl AuthUser {
     pub fn has_permission(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
+
+    pub fn has_capability(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
 }
 
-/// Resuelve los permisos efectivos. El override es JSON porque SQLite no
-/// ofrece una columna booleana por módulo y así `[]` distingue "ninguno" de
-/// la ausencia de override (`NULL`), que hereda el rol.
+fn override_values(raw: &str) -> AppResult<Vec<String>> {
+    serde_json::from_str(raw)
+        .map_err(|_| AppError::Internal("Los permisos del usuario no son válidos".into()))
+}
+
+/// Resuelve los permisos legacy efectivos. El override es JSON porque SQLite
+/// no ofrece una columna booleana por módulo y así `[]` distingue "ninguno" de
+/// la ausencia de override (`NULL`), que hereda el rol. Una lista con
+/// capacidades nuevas se proyecta a los permisos legacy para clientes viejos.
 pub fn permissions_for(role: Role, overrides: Option<&str>) -> AppResult<BTreeSet<Permission>> {
     let Some(raw) = overrides else {
         return Ok(role.permissions());
     };
-    let values: Vec<String> = serde_json::from_str(raw)
-        .map_err(|_| AppError::Internal("Los permisos del usuario no son válidos".into()))?;
+    let values = override_values(raw)?;
     let mut permissions = BTreeSet::new();
+    let mut capabilities = BTreeSet::new();
     for value in values {
-        let permission = Permission::parse(&value).ok_or_else(|| {
-            AppError::Internal(format!("Permiso de usuario desconocido: {value}"))
-        })?;
-        permissions.insert(permission);
+        if let Some(permission) = Permission::parse(&value) {
+            permissions.insert(permission);
+        } else if let Some(capability) = Capability::parse(&value) {
+            capabilities.insert(capability);
+        } else {
+            return Err(AppError::Internal(format!(
+                "Permiso de usuario desconocido: {value}"
+            )));
+        }
+    }
+    permissions.extend(legacy_permissions_for_capabilities(&capabilities));
+    if role != Role::Admin {
+        // El umbrella es una proyección para la cuenta técnica Admin. Un rol
+        // comercial o un dispositivo Secundaria no lo hereda ni lo recupera
+        // mediante un override legacy.
+        permissions.remove(&Permission::Administration);
     }
     Ok(permissions)
 }
 
-/// Valida y normaliza una lista recibida de la API antes de persistirla.
+/// Convierte los valores de un override en capacidades sin aplicar el rol del
+/// destino. Esta proyección se usa también para validar lo que se va a guardar:
+/// filtrar sólo al autenticar permitiría que un valor reservado reapareciera al
+/// promocionar después la cuenta a Admin.
+fn requested_capabilities(values: &[String]) -> AppResult<BTreeSet<Capability>> {
+    let mut capabilities = BTreeSet::new();
+    for value in values {
+        if let Some(capability) = Capability::parse(value) {
+            capabilities.insert(capability);
+        } else if let Some(permission) = Permission::parse(value) {
+            capabilities.extend(capabilities_for_legacy_permissions(&BTreeSet::from([permission])));
+        } else {
+            return Err(AppError::Internal(format!(
+                "Permiso de usuario desconocido: {value}"
+            )));
+        }
+    }
+    Ok(capabilities)
+}
+
+/// Resuelve las capacidades granulares. Los overrides legacy se proyectan a
+/// capacidades equivalentes; una lista vacía concederá explícitamente ninguno.
+pub fn capabilities_for(role: Role, overrides: Option<&str>) -> AppResult<BTreeSet<Capability>> {
+    let mut capabilities = match overrides {
+        Some(raw) => requested_capabilities(&override_values(raw)?)?,
+        None => role.capabilities(),
+    };
+    if role != Role::Admin {
+        // Estas dos capacidades son técnica del desarrollador, no permisos
+        // comerciales heredables. El filtro también cubre overrides legados
+        // ya persistidos y defaults de roles antiguos.
+        capabilities.remove(&Capability::CashReopen);
+        capabilities.remove(&Capability::LicenseDelete);
+    }
+    Ok(capabilities)
+}
+
+fn is_reserved_capability(capability: Capability) -> bool {
+    matches!(capability, Capability::CashReopen | Capability::LicenseDelete)
+}
+
+/// Normaliza un override antes de persistirlo. Los permisos legacy distintos
+/// de `administration` se conservan; el umbrella se expande a sus capacidades
+/// seguras para que no pueda reactivar una capacidad reservada al cambiar el
+/// rol. `preserve_explicit_reserved` sólo debe activarse cuando un Admin entrega
+/// explícitamente el override en la misma solicitud; un override conservado se
+/// normaliza siempre sin capacidades reservadas.
+pub(crate) fn normalize_override_for_storage(
+    raw: &str,
+    preserve_explicit_reserved: bool,
+) -> AppResult<String> {
+    let values = override_values(raw)?;
+    let mut normalized = BTreeSet::<String>::new();
+    for value in values {
+        if let Some(capability) = Capability::parse(&value) {
+            if preserve_explicit_reserved || !is_reserved_capability(capability) {
+                normalized.insert(capability.as_str().to_owned());
+            }
+        } else if let Some(permission) = Permission::parse(&value) {
+            if permission == Permission::Administration {
+                let administrative = capabilities_for_legacy_permissions(&BTreeSet::from([permission]));
+                for capability in administrative {
+                    // Un override heredado no debe reactivar capacidades
+                    // reservadas al promocionar. Sólo un override nuevo y
+                    // explícito de Admin puede conservarlas.
+                    if preserve_explicit_reserved || !is_reserved_capability(capability) {
+                        normalized.insert(capability.as_str().to_owned());
+                    }
+                }
+            } else {
+                normalized.insert(permission.as_str().to_owned());
+            }
+        } else {
+            return Err(AppError::Internal(format!(
+                "Permiso de usuario desconocido: {value}"
+            )));
+        }
+    }
+    serde_json::to_string(&normalized.into_iter().collect::<Vec<_>>())
+        .map_err(|_| AppError::Internal("No se pudieron serializar los permisos".into()))
+}
+
+/// Valida los valores reservados en el override original antes de persistirlo.
+///
+/// Las capacidades administrativas granulares son delegables (por ejemplo,
+/// `users_manage`, `settings_manage`, `audit_read`, `backup_create`,
+/// `backup_restore` y `license_manage`). `cash_reopen` y `license_delete` son
+/// exclusivas de Admin. El umbrella legacy `administration` se conserva por
+/// compatibilidad, pero su proyección para no-Admin retira esas dos capacidades
+/// y no devuelve `Permission::Administration` como permiso efectivo.
+pub fn ensure_override_delegation(actor_role: Role, overrides: Option<&str>) -> AppResult<()> {
+    if actor_role == Role::Admin {
+        return Ok(());
+    }
+    let Some(raw) = overrides else {
+        return Ok(());
+    };
+    for value in override_values(raw)? {
+        if let Some(capability) = Capability::parse(&value) {
+            if matches!(capability, Capability::CashReopen | Capability::LicenseDelete) {
+                return Err(AppError::Forbidden);
+            }
+        } else if Permission::parse(&value).is_none() {
+            return Err(AppError::Internal(format!(
+                "Permiso de usuario desconocido: {value}"
+            )));
+        }
+        // Un Permission legacy, incluido administration, se proyecta después
+        // con capabilities_for; aquí sólo se rechazan valores granulares
+        // reservados escritos explícitamente.
+    }
+    Ok(())
+}
+
+/// Comprueba que una delegación no supere las capacidades efectivas del
+/// actuante. Admin técnico puede conceder expresamente las capacidades
+/// reservadas; para cualquier otro actor, cada capacidad nueva debe estar ya
+/// presente en su sesión y las reservadas siempre se rechazan.
+///
+/// El segundo conjunto es el de capacidades *nuevas* para el destino. Así una
+/// edición que sólo sanea un override heredado no se bloquea por valores que el
+/// propio target ya tenía, mientras que una promoción o un override nuevo sí
+/// exige delegar todas las capacidades que añade.
+pub fn ensure_capability_delegation(
+    actor_role: Role,
+    actor_capabilities: &BTreeSet<Capability>,
+    capabilities: &BTreeSet<Capability>,
+) -> AppResult<()> {
+    if actor_role == Role::Admin {
+        return Ok(());
+    }
+    if capabilities.iter().any(|capability| {
+        is_reserved_capability(*capability) || !actor_capabilities.contains(capability)
+    }) {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+/// Valida y normaliza una lista legacy recibida de la API antes de persistirla.
 pub fn encode_permissions(values: &[String]) -> AppResult<String> {
     let mut permissions = BTreeSet::new();
     for value in values {
@@ -68,6 +238,24 @@ pub fn encode_permissions(values: &[String]) -> AppResult<String> {
             .collect::<Vec<_>>(),
     )
     .map_err(|_| AppError::Internal("No se pudieron serializar los permisos".into()))
+}
+
+/// Valida y normaliza capacidades granulares antes de persistirlas en el mismo
+/// campo JSON, admitiendo así overrides legacy y nuevos sin una migración destructiva.
+pub fn encode_capabilities(values: &[String]) -> AppResult<String> {
+    let mut capabilities = BTreeSet::new();
+    for value in values {
+        let capability = Capability::parse(value)
+            .ok_or_else(|| AppError::Validation(format!("Capacidad no válida: {value}")))?;
+        capabilities.insert(capability);
+    }
+    serde_json::to_string(
+        &capabilities
+            .iter()
+            .map(|capability| capability.as_str())
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| AppError::Internal("No se pudieron serializar las capacidades".into()))
 }
 
 /// Hash válido con los mismos parámetros que `hash_password`. Se usa para
@@ -200,9 +388,12 @@ fn argon2() -> AppResult<Argon2<'static>> {
 
 pub fn hash_password(password: &str) -> AppResult<String> {
     let length = password.chars().count();
-    if !(12..=128).contains(&length) {
+    let is_pin = matches!(length, 4 | 6) && password.bytes().all(|byte| byte.is_ascii_digit());
+    // Se admiten PIN de 4/6 dígitos y las contraseñas legacy de 12–128
+    // caracteres. La validación por rol decide cuál debe usar cada cuenta nueva.
+    if !is_pin && !(12..=128).contains(&length) {
         return Err(AppError::Validation(
-            "La contraseña debe tener entre 12 y 128 caracteres".into(),
+            "El PIN debe tener 4 o 6 dígitos numéricos; la contraseña legacy debe tener entre 12 y 128 caracteres".into(),
         ));
     }
     let salt = SaltString::generate(&mut OsRng);
@@ -296,11 +487,13 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
             let role =
                 Role::parse(&role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
             let permissions = permissions_for(role, overrides.as_deref())?;
+            let capabilities = capabilities_for(role, overrides.as_deref())?;
             Ok(AuthUser {
                 id,
                 username,
                 role,
                 permissions,
+                capabilities,
             })
         }
         None => Err(AppError::Unauthorized),
@@ -309,8 +502,27 @@ pub fn authenticate(db: &Database, authorization: Option<&str>) -> AppResult<Aut
 
 pub fn authenticate_admin(db: &Database, authorization: Option<&str>) -> AppResult<AuthUser> {
     let user = authenticate(db, authorization)?;
-    require_permission(&user, Permission::Administration)?;
+    require_capability(&user, Capability::UsersManage)?;
     Ok(user)
+}
+
+pub fn require_capability(user: &AuthUser, capability: Capability) -> AppResult<()> {
+    if user.has_capability(capability) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+pub fn require_any_capability(user: &AuthUser, allowed: &[Capability]) -> AppResult<()> {
+    if allowed
+        .iter()
+        .any(|capability| user.has_capability(*capability))
+    {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 pub fn require_permission(user: &AuthUser, permission: Permission) -> AppResult<()> {
@@ -402,6 +614,100 @@ mod tests {
             "[\"sales\"]"
         );
         assert!(encode_permissions(&["VENTAS".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn developer_capabilities_cannot_be_delegated_by_jefe() {
+        let technical = BTreeSet::from([Capability::CashReopen, Capability::LicenseDelete]);
+        let jefe_capabilities = Role::Jefe.capabilities();
+        assert!(ensure_capability_delegation(
+            Role::Jefe,
+            &jefe_capabilities,
+            &technical,
+        )
+        .is_err());
+        assert!(ensure_capability_delegation(
+            Role::Admin,
+            &BTreeSet::new(),
+            &technical,
+        )
+        .is_ok());
+        let commercial = BTreeSet::from([Capability::SalesWrite, Capability::UsersManage]);
+        assert!(ensure_capability_delegation(
+            Role::Jefe,
+            &jefe_capabilities,
+            &commercial,
+        )
+        .is_ok());
+
+        // Tener users_manage no autoriza a delegar capacidades que el actor no
+        // posee, aunque el destino tenga ese rol por defecto.
+        let restricted_actor = BTreeSet::from([Capability::UsersManage]);
+        assert!(ensure_capability_delegation(
+            Role::Supervisor,
+            &restricted_actor,
+            &BTreeSet::from([Capability::SalesWrite]),
+        )
+        .is_err());
+        assert!(ensure_capability_delegation(
+            Role::Supervisor,
+            &restricted_actor,
+            &BTreeSet::from([Capability::UsersManage]),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn non_admin_overrides_do_not_reactivate_technical_admin_capabilities() {
+        let legacy = capabilities_for(Role::Jefe, Some("[\"administration\"]")).unwrap();
+        assert_eq!(
+            legacy,
+            BTreeSet::from([
+                Capability::PanelRead,
+                Capability::UsersManage,
+                Capability::SettingsManage,
+                Capability::AuditRead,
+                Capability::BackupCreate,
+                Capability::BackupRestore,
+                Capability::LicenseManage,
+            ])
+        );
+        assert!(!legacy.contains(&Capability::CashReopen));
+        assert!(!legacy.contains(&Capability::LicenseDelete));
+        assert!(permissions_for(Role::Jefe, Some("[\"administration\"]"))
+            .unwrap()
+            .is_empty());
+        let granular = capabilities_for(Role::Vendedor, Some("[\"license_delete\"]")).unwrap();
+        assert!(!granular.contains(&Capability::LicenseDelete));
+        let admin_legacy = capabilities_for(Role::Admin, Some("[\"administration\"]")).unwrap();
+        assert!(admin_legacy.contains(&Capability::LicenseDelete));
+        assert!(permissions_for(Role::Admin, Some("[\"administration\"]"))
+            .unwrap()
+            .contains(&Permission::Administration));
+
+        // La validación de delegación usa el override original: filtrarlo al
+        // autenticar no debe permitir guardar valores reservados para Admin.
+        for actor in [Role::Jefe, Role::Supervisor, Role::Vendedor] {
+            for reserved in ["[\"cash_reopen\"]", "[\"license_delete\"]"] {
+                assert!(matches!(
+                    ensure_override_delegation(actor, Some(reserved)),
+                    Err(AppError::Forbidden)
+                ));
+            }
+            assert!(ensure_override_delegation(actor, Some("[\"administration\"]")).is_ok());
+            assert!(ensure_override_delegation(
+                actor,
+                Some("[\"users_manage\",\"settings_manage\",\"audit_read\"]")
+            )
+            .is_ok());
+        }
+        for reserved in [
+            "[\"administration\"]",
+            "[\"cash_reopen\"]",
+            "[\"license_delete\"]",
+        ] {
+            assert!(ensure_override_delegation(Role::Admin, Some(reserved)).is_ok());
+        }
     }
 
     #[test]

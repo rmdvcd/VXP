@@ -151,16 +151,33 @@ for (const base of [primary, secondary]) {
   }
 }
 
-const setup = await request(primary, '/api/auth/setup', {
+const initialStatus = await request(primary, '/api/auth/status');
+expectStatus(initialStatus, 200, 'estado inicial');
+assert(initialStatus.data.needs_setup === false, 'la base nueva no creó el Admin técnico');
+assert(initialStatus.data.needs_owner_setup === true, 'falta el alta separada del Jefe');
+const loginAdmin = await request(primary, '/api/auth/login', {
   method: 'POST',
-  body: { username: 'admin', password: 'ClavePrueba-2026!' },
+  body: { username: 'admin', password: '910409' },
 });
-expectStatus(setup, 201, 'configuración inicial');
-const adminToken = setup.data.token;
+expectStatus(loginAdmin, 200, 'acceso Admin de fábrica');
+const adminToken = loginAdmin.data.token;
 assert(typeof adminToken === 'string' && adminToken.length > 0, 'no se creó la sesión admin');
+const ownerSetup = await request(primary, '/api/auth/owner-setup', {
+  method: 'POST',
+  body: {
+    admin_username: 'admin', admin_password: '910409',
+    username: 'jefe-desktop', password: '123456', password_confirmation: '123456',
+  },
+});
+expectStatus(ownerSetup, 201, 'alta separada del Jefe');
+assert(ownerSetup.data.user.role === 'jefe', 'owner-setup no creó una cuenta Jefe separada');
+const jefeToken = ownerSetup.data.token;
+assert(typeof jefeToken === 'string' && jefeToken.length > 0, 'no se creó la sesión Jefe');
+const configuredStatus = await request(primary, '/api/auth/status');
+assert(configuredStatus.data.needs_owner_setup === false, 'el Jefe quedó pendiente después de owner-setup');
 
 const product = await request(primary, '/api/products', {
-  method: 'POST', token: adminToken,
+  method: 'POST', token: jefeToken,
   body: {
     sku: 'DESKTOP-1', name: 'Producto Desktop', price_cents: 1250,
     stock_on_hand_milesimas: 4000, low_stock_threshold_milesimas: 1000,
@@ -168,17 +185,17 @@ const product = await request(primary, '/api/products', {
 });
 expectStatus(product, 201, 'creación de producto comercial');
 
-async function createUser(username, password, role, permissions) {
+async function createUser(username, password, role, permissions, actorToken = adminToken) {
   const result = await request(primary, '/api/users', {
-    method: 'POST', token: adminToken,
+    method: 'POST', token: actorToken,
     body: { username, password, role, ...(permissions ? { permissions } : {}) },
   });
   expectStatus(result, 201, `crear ${username}`);
   return result.data;
 }
 
-await createUser('operador-desktop', 'OperadorPrueba-2026!', 'operator');
-const restrictedAdmin = await createUser('admin-sin-panel', 'AdminSinPanel-2026!', 'admin', ['sales']);
+await createUser('operador-desktop', '1234', 'vendedor', undefined, jefeToken);
+const restrictedAdmin = await createUser('admin-sin-panel', '123456', 'admin', ['sales']);
 assert(restrictedAdmin.role === 'admin', 'el usuario de prueba perdió el rol admin');
 assert(!restrictedAdmin.permissions.includes('administration'), 'el usuario de prueba recibió administration');
 
@@ -189,8 +206,8 @@ async function login(username, password) {
   expectStatus(result, 200, `acceso de ${username}`);
   return result.data.token;
 }
-const operatorToken = await login('operador-desktop', 'OperadorPrueba-2026!');
-const restrictedToken = await login('admin-sin-panel', 'AdminSinPanel-2026!');
+const operatorToken = await login('operador-desktop', '1234');
+const restrictedToken = await login('admin-sin-panel', '123456');
 
 for (const base of [primary, secondary]) {
   for (const token of [operatorToken, restrictedToken]) {
@@ -227,6 +244,7 @@ for (const base of [primary, secondary]) {
 const status = await request(secondary, '/api/auth/status');
 expectStatus(status, 200, 'estado compartido');
 assert(status.data.needs_setup === false, 'la secundaria no compartió la configuración de la primaria');
+assert(status.data.needs_owner_setup === false, 'la secundaria no compartió el alta del Jefe');
 const users = await request(secondary, '/api/users', { token: adminToken });
 expectStatus(users, 200, 'usuarios mediante secundaria');
 assert(Array.isArray(users.data), 'la respuesta de usuarios no es un array');

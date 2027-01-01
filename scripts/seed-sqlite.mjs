@@ -10,22 +10,28 @@ import {
   DEFAULT_SECONDARY_COUNT,
   DEFAULT_SEED_DAYS,
   DEMO_PASSWORD,
+  LEGACY_ROLE_CAPABILITIES,
   buildSeedBackup,
   makeSecondaryUsers
 } from './seed-data.mjs';
 import { normalizeBackup } from './backup-contract.mjs';
+import { ROLE_CAPABILITIES, effectiveCapabilities } from './demo-authorization.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// Hash Argon2id de la contraseña demo pública; no es una credencial de producción.
-const DEMO_ARGON2_HASH = '$argon2id$v=19$m=4096,t=3,p=1$CHUGgfma4hKetDXWWoa4Rw$YsHbssc5P/a4oD6BN/24xZR5kUDsUbAvWEtS1ruTHGc';
+// Hash Argon2id del PIN demo comercial 1234; no es una credencial de producción.
+const DEMO_ARGON2_HASH = '$argon2id$v=19$m=19456,t=2,p=1$ZGVtby1waW4tc2FsdCE$E9z7/QdjumiEsSVODlDqfzdPQO0y7NJykg6/lU1J5zo';
+// Hash Argon2id (m=19456,t=2,p=1) de admin/910409 para la demo.
+const DEFAULT_ADMIN_ARGON2_HASH = '$argon2id$v=19$m=19456,t=2,p=1$dnhwLWRlbW8tc2FsdCE$YIBK1iGqU1FQ5rOtwtSY5m/5XcZdfFsPybOKRePsHCA';
+// Hash Argon2id de 123456 para la cuenta Jefe demo, independiente de Admin.
+const DEFAULT_JEFE_ARGON2_HASH = '$argon2id$v=19$m=19456,t=2,p=1$ZGVtby1qZWZlLXNhbHQhIQ$n0vI0A4slb0kZltBxxBJCXRSSzUPF7rwsZaow4BfQpE';
 
-// El archivo de demostración ya usa el esquema v7 y escala 3. Las columnas
+// El archivo de demostración usa el esquema v8 y escala 3. Las columnas
 // SQL conservan sus nombres legacy, pero schema_metadata evita una segunda
 // conversión al abrirlo con el servidor.
 const schema = `
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
 CREATE TABLE schema_metadata (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -41,7 +47,7 @@ CREATE TABLE users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('admin','manager','operator','reader')),
+  role TEXT NOT NULL CHECK(role IN ('admin','jefe','supervisor','economico','contador','auditor','almacenero','vendedor','manager','operator','reader')),
   created_at INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
   permission_overrides TEXT
@@ -79,8 +85,22 @@ CREATE TABLE stock_movements (
   branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
   quantity_delta INTEGER NOT NULL,
   reason TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  deleted_at INTEGER
 ) STRICT;
+CREATE TABLE business_records (
+  module TEXT NOT NULL,
+  id TEXT NOT NULL,
+  branch_id TEXT NOT NULL REFERENCES branches(id),
+  data TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  PRIMARY KEY(module,id)
+) STRICT;
+CREATE INDEX idx_business_branch ON business_records(branch_id,module);
+CREATE INDEX idx_business_deleted ON business_records(deleted_at);
 CREATE TABLE sales (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL DEFAULT 'main' REFERENCES branches(id),
@@ -220,31 +240,84 @@ function branchId(value) {
 }
 
 function insertUsers(db, backup, secondaryCount, passwordHash) {
+  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active,permission_overrides) VALUES(?,?,?,?,?,?,?)');
+  const insert = (user) => statement.run(
+    user.id, user.username, user.passwordHash, user.role,
+    milliseconds(user.createdAt || backup.created_at), boolean(user.active),
+    user.permissionOverrides ?? null
+  );
+
+  // Un respaldo con cuentas es autoritativo: no se añaden cuentas demo ni se
+  // sustituyen sus hashes por los del fallback. Esto también conserva la
+  // credencial cuando el nombre coincide con uno de los usuarios demo.
+  if (Array.isArray(backup.users) && backup.users.length) {
+    const users = backup.users.map((user) => {
+      if (!user || typeof user.id !== 'string' || !user.id
+          || typeof user.username !== 'string' || !user.username
+          || typeof user.password_hash !== 'string' || typeof user.role !== 'string'
+          || (user.active !== undefined && typeof user.active !== 'boolean')
+          || (user.branch_ids !== undefined && !Array.isArray(user.branch_ids))) {
+        throw new Error('El respaldo contiene un usuario no válido');
+      }
+      return {
+        id: user.id,
+        username: user.username,
+        passwordHash: user.password_hash,
+        role: user.role,
+        createdAt: user.created_at || backup.created_at,
+        active: user.active !== false,
+        branchIds: user.branch_ids?.length ? [...user.branch_ids] : ['main'],
+        permissionOverrides: user.permission_overrides ?? null
+      };
+    });
+    const ids = new Set(users.map((user) => user.id));
+    const usernames = new Set(users.map((user) => user.username));
+    if (ids.size !== users.length || usernames.size !== users.length) {
+      throw new Error('El respaldo contiene IDs o nombres de usuario duplicados');
+    }
+    for (const user of users) {
+      if (!Object.hasOwn(ROLE_CAPABILITIES, user.role)) {
+        throw new Error(`Rol no válido en el respaldo: ${user.role}`);
+      }
+      try {
+        effectiveCapabilities(user);
+      } catch {
+        throw new Error(`Permisos no válidos en el respaldo para ${user.username}`);
+      }
+    }
+    // La existencia del rol por sí sola no basta: un Admin con overrides vacíos
+    // o inactivo no puede conservar la gestión técnica de cuentas.
+    if (!users.some((user) => user.active && user.role === 'admin'
+        && effectiveCapabilities(user).includes('users_manage'))) {
+      throw new Error('El respaldo debe conservar al menos un Admin activo con users_manage');
+    }
+    for (const user of users) insert(user);
+    return users;
+  }
+
+  // Fallback exclusivamente para un Backup comercial con users vacío. Los
+  // overrides legacy conservan los permisos efectivos de los roles demo
+  // anteriores mientras las cuentas usan los ocho roles canónicos.
   const users = [
-    { id: 'user-seed-admin', username: 'admin', role: 'admin', branchIds: ['main'] },
-    { id: 'user-seed-gerente', username: 'gerente', role: 'manager', branchIds: ['main'] },
-    { id: 'user-seed-operador', username: 'operador', role: 'operator', branchIds: ['main'] },
-    { id: 'user-seed-lector', username: 'lector', role: 'reader', branchIds: ['main'] },
+    { id: 'user-seed-admin', username: 'admin', role: 'admin', branchIds: ['main'], active: true, permissionOverrides: null },
+    { id: 'user-seed-jefe', username: 'jefe-demo', role: 'jefe', branchIds: ['main'], active: true, permissionOverrides: null },
+    { id: 'user-seed-gerente', username: 'gerente', role: 'supervisor', branchIds: ['main'], active: true, permissionOverrides: JSON.stringify(LEGACY_ROLE_CAPABILITIES.manager) },
+    { id: 'user-seed-operador', username: 'operador', role: 'vendedor', branchIds: ['main'], active: true, permissionOverrides: JSON.stringify(LEGACY_ROLE_CAPABILITIES.operator) },
+    { id: 'user-seed-lector', username: 'lector', role: 'auditor', branchIds: ['main'], active: true, permissionOverrides: JSON.stringify(LEGACY_ROLE_CAPABILITIES.reader) },
     ...makeSecondaryUsers(secondaryCount, DEMO_PASSWORD).map((user, index) => ({
       id: `user-seed-secundaria-${String(index + 1).padStart(2, '0')}`,
       username: user.username,
       role: user.role,
-      branchIds: ['main']
+      branchIds: ['main'],
+      active: true,
+      permissionOverrides: JSON.stringify(user.capabilities)
     }))
   ];
-  const statement = db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active,permission_overrides) VALUES(?,?,?,?,?,1,NULL)');
   for (const user of users) {
-    statement.run(user.id, user.username, passwordHash, user.role, milliseconds(backup.created_at));
-  }
-  // Si se importa un respaldo con usuarios, se conservan sus credenciales y
-  // asignaciones sin duplicar las cuentas demo básicas.
-  const existing = new Set(users.map((user) => user.id));
-  for (const user of backup.users || []) {
-    if (existing.has(user.id)) continue;
-    db.prepare('INSERT INTO users(id,username,password_hash,role,created_at,active,permission_overrides) VALUES(?,?,?,?,?,?,?)')
-      .run(user.id, user.username, user.password_hash, user.role, milliseconds(user.created_at), boolean(user.active), user.permission_overrides ?? null);
-    users.push({ ...user, branchIds: user.branch_ids || ['main'] });
-    existing.add(user.id);
+    user.passwordHash = user.username === 'admin'
+      ? DEFAULT_ADMIN_ARGON2_HASH
+      : user.username === 'jefe-demo' ? DEFAULT_JEFE_ARGON2_HASH : passwordHash;
+    insert(user);
   }
   return users;
 }
@@ -276,6 +349,16 @@ function importBackup(db, backup, users) {
     if (!branchIds.has(id)) throw new Error(`Sucursal no válida en ${label}: ${id}`);
     return id;
   };
+  const businessRecordStatement = db.prepare(`INSERT INTO business_records
+    (module,id,branch_id,data,revision,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?)`);
+  for (const record of backup.business_records || []) {
+    businessRecordStatement.run(
+      record.module, record.id, requireBranch(record.branch_id, `registro operativo ${record.id}`),
+      JSON.stringify(record.data), record.revision, milliseconds(record.created_at),
+      milliseconds(record.updated_at), nullableDate(record.deleted_at)
+    );
+  }
+
   const productIds = new Set(backup.products.map((product) => product.id));
   const productStatement = db.prepare(`INSERT INTO products
     (id,branch_id,sku,codigo_barras,name,category,price_cents,standard_cost_cents,stock_on_hand,stock_reserved,low_stock_threshold,active,revision,updated_at)
@@ -323,11 +406,11 @@ function importBackup(db, backup, users) {
   }
 
   const movementStatement = db.prepare(`INSERT INTO stock_movements
-    (id,product_id,branch_id,quantity_delta,reason,created_at) VALUES(?,?,?,?,?,?)`);
+    (id,product_id,branch_id,quantity_delta,reason,created_at,deleted_at) VALUES(?,?,?,?,?,?,?)`);
   for (const movement of backup.stock_movements || []) {
     movementStatement.run(movement.id, movement.product_id,
       requireBranch(movement.branch_id, `movimiento ${movement.id}`), movement.quantity_delta_milesimas,
-      movement.reason, milliseconds(movement.created_at));
+      movement.reason, milliseconds(movement.created_at), nullableDate(movement.deleted_at));
   }
 
   const reservationStatement = db.prepare(`INSERT INTO stock_reservations
@@ -442,6 +525,7 @@ export async function createSqliteSeed({ backup, output, secondaryCount = DEFAUL
       if (foreignKeys.length) throw new Error(`Foreign keys SQLite no válidas: ${JSON.stringify(foreignKeys)}`);
       const integrity = db.prepare('PRAGMA integrity_check').get().integrity_check;
       if (integrity !== 'ok') throw new Error(`Integridad SQLite no válida: ${integrity}`);
+      const secondaryUsers = users.filter((user) => user.username.startsWith('secundaria-')).length;
       const totals = {
         users: count(db, 'users'),
         branches: count(db, 'branches'),
@@ -449,11 +533,13 @@ export async function createSqliteSeed({ backup, output, secondaryCount = DEFAUL
         sales: count(db, 'sales'),
         saleItems: count(db, 'sale_items'),
         customers: count(db, 'customers'),
+        businessRecords: count(db, 'business_records'),
         reservations: count(db, 'stock_reservations'),
         transfers: count(db, 'stock_transfers')
       };
       if (totals.users !== users.length || totals.products !== backup.products.length ||
-          totals.sales !== backup.sales.length || totals.customers !== (backup.customers || []).length) {
+          totals.sales !== backup.sales.length || totals.customers !== (backup.customers || []).length ||
+          totals.businessRecords !== (backup.business_records || []).length) {
         throw new Error('La verificación SQLite no coincide con el respaldo');
       }
       const saleTimes = backup.sales.map((detail) => milliseconds(detail.sale.created_at));
@@ -461,7 +547,7 @@ export async function createSqliteSeed({ backup, output, secondaryCount = DEFAUL
         firstSale: new Date(Math.min(...saleTimes)).toISOString(),
         lastSale: new Date(Math.max(...saleTimes)).toISOString()
       } : null;
-      return { database: destination, history, totals, secondaryUsers: secondaryCount, integrity };
+      return { database: destination, history, totals, secondaryUsers, integrity };
     } catch (error) {
       try { db.exec('ROLLBACK'); } catch { /* la transacción ya pudo cerrarse */ }
       throw error;
@@ -479,7 +565,7 @@ function usage() {
     `  --secondary-count <n>       Usuarios secundarios demo (${DEFAULT_SECONDARY_COUNT})\n` +
     `  --now <ISO>                 Fecha de referencia\n` +
     `  --replace                   Reemplaza un archivo SQLite demo existente\n` +
-    `  --password-hash <hash>      Hash Argon2 demo alternativo; no uses credenciales reales\n`;
+    `  --password-hash <hash>      Hash Argon2 demo para usuarios comerciales; Admin conserva 910409\n`;
 }
 
 async function main() {

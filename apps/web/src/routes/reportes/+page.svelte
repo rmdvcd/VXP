@@ -3,8 +3,10 @@
 
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
+  import { downloadCsv, downloadJson, getAdvancedReport, getLowStock, getSummary, listSales } from '#lib/api.ts';
+  import { hasCapability } from '#lib/authz.ts';
   import { availableStock, errorMessage, formatDate, formatDay, formatMoney, formatQuantity } from '#lib/format.ts';
+  import { user } from '#lib/session.ts';
   import { isSaleCancelled } from '#lib/offline.ts';
   import type { AdvancedReport, Product, Sale, Summary } from '#lib/types.ts';
   import { onBranchChange } from '#lib/branchEvents.ts';
@@ -18,6 +20,8 @@
   let advanced: AdvancedReport | null = $state(null);
   let loading = $state(true);
   let error = $state('');
+  let canExportProducts = $derived(hasCapability($user, 'inventory_read'));
+  let canExportSales = $derived(hasCapability($user, 'movements_read'));
   let sortNewest = $state(true);
   let hideEmptySales = $state(true);
   let from = $state(isoDay(new Date(Date.now() - 29 * 86_400_000)));
@@ -78,6 +82,17 @@
     catch (cause) { error = errorMessage(cause); }
   }
 
+  async function exportData(kind: 'products' | 'sales', format: 'csv' | 'json'): Promise<void> {
+    error = '';
+    try {
+      if (format === 'csv') await downloadCsv(kind);
+      else await downloadJson(kind);
+    } catch (cause) {
+      if (cause instanceof Error && 'status' in cause && cause.status === 401) await goto('/acceso');
+      else error = errorMessage(cause);
+    }
+  }
+
   function toggleSort(): void { sortNewest = !sortNewest; }
   function toggleEmptySales(): void { hideEmptySales = !hideEmptySales; }
   function chartDays(report: AdvancedReport | null, fallback: { label: string; total: number }[]): { label: string; total: number }[] {
@@ -101,6 +116,16 @@
 <PageHeader title="Reportes">
   <TableTools title="Reporte de ventas" headers={['Venta', 'Fecha', 'Líneas', 'Total']} rows={visibleSales.map((sale) => [sale.id, sale.created_at, sale.lines.length, sale.total_cents])} filename="vxp-reporte-ventas" onSort={toggleSort} onFilter={toggleEmptySales} />
 </PageHeader>
+<div class="page-actions" aria-label="Exportar productos y ventas">
+  {#if canExportProducts}
+    <button class="button button-secondary" type="button" onclick={() => void exportData('products', 'csv')}>Productos CSV</button>
+    <button class="button button-secondary" type="button" onclick={() => void exportData('products', 'json')}>Productos JSON</button>
+  {/if}
+  {#if canExportSales}
+    <button class="button button-secondary" type="button" onclick={() => void exportData('sales', 'csv')}>Ventas CSV</button>
+    <button class="button button-secondary" type="button" onclick={() => void exportData('sales', 'json')}>Ventas JSON</button>
+  {/if}
+</div>
 <Feedback {error} />
 
 {#if loading}<div class="stats-grid">{#each Array(4) as _}<span class="skeleton" style="height:120px"></span>{/each}</div>{:else if summary}

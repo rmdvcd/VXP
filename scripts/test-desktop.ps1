@@ -121,17 +121,38 @@ try {
         }
     }
 
-    $auth = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/auth/setup" `
+    $initialStatus = Invoke-RestMethod -Uri "$primaryUrl/api/auth/status"
+    if ($initialStatus.needs_setup -ne $false -or $initialStatus.needs_owner_setup -ne $true) {
+        throw "La primaria no presentó el Admin de fábrica y el alta pendiente del Jefe"
+    }
+    $auth = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/auth/login" `
         -ContentType "application/json" `
-        -Body (@{ username = "admin"; password = "ClavePrueba-2026!" } | ConvertTo-Json)
+        -Body (@{ username = "admin"; password = "910409" } | ConvertTo-Json)
     $token = $auth.token
     if (-not $token) {
         throw "La primaria no devolvió una sesión"
     }
     $headers = @{ Authorization = "Bearer $token" }
+    $ownerAuth = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/auth/owner-setup" `
+        -ContentType "application/json" `
+        -Body (@{
+            admin_username = "admin"
+            admin_password = "910409"
+            username = "jefe-desktop"
+            password = "123456"
+            password_confirmation = "123456"
+        } | ConvertTo-Json)
+    if ($ownerAuth.user.role -ne "jefe") {
+        throw "owner-setup no creó una cuenta Jefe separada"
+    }
+    $jefeHeaders = @{ Authorization = "Bearer $($ownerAuth.token)" }
+    $configuredStatus = Invoke-RestMethod -Uri "$primaryUrl/api/auth/status"
+    if ($configuredStatus.needs_owner_setup -ne $false) {
+        throw "El Jefe quedó pendiente después de owner-setup"
+    }
 
     $product = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/products" `
-        -Headers $headers -ContentType "application/json" `
+        -Headers $jefeHeaders -ContentType "application/json" `
         -Body (@{
             sku = "DESKTOP-1"
             name = "Producto Desktop"
@@ -145,11 +166,11 @@ try {
 
     # Desktop launches the complete server used by the PWA and mobile apps.
     $createdUser = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/users" `
-        -Headers $headers -ContentType "application/json" `
+        -Headers $jefeHeaders -ContentType "application/json" `
         -Body (@{
             username = "operador-desktop"
-            password = "OperadorPrueba-2026!"
-            role = "operator"
+            password = "1234"
+            role = "vendedor"
         } | ConvertTo-Json)
     if ($createdUser.username -ne "operador-desktop") {
         throw "La primaria no creó el usuario de prueba"
@@ -158,7 +179,7 @@ try {
         -Headers $headers -ContentType "application/json" `
         -Body (@{
             username = "admin-sin-panel"
-            password = "AdminSinPanel-2026!"
+            password = "123456"
             role = "admin"
             permissions = [string[]]@("sales")
         } | ConvertTo-Json)
@@ -170,11 +191,11 @@ try {
     }
     $operatorAuth = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/auth/login" `
         -ContentType "application/json" `
-        -Body (@{ username = "operador-desktop"; password = "OperadorPrueba-2026!" } | ConvertTo-Json)
+        -Body (@{ username = "operador-desktop"; password = "1234" } | ConvertTo-Json)
     $operatorHeaders = @{ Authorization = "Bearer $($operatorAuth.token)" }
     $restrictedAdminAuth = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/auth/login" `
         -ContentType "application/json" `
-        -Body (@{ username = "admin-sin-panel"; password = "AdminSinPanel-2026!" } | ConvertTo-Json)
+        -Body (@{ username = "admin-sin-panel"; password = "123456" } | ConvertTo-Json)
     $restrictedAdminHeaders = @{ Authorization = "Bearer $($restrictedAdminAuth.token)" }
     $me = Invoke-RestMethod -Uri "$primaryUrl/api/me" -Headers $headers
     if ($me.active -ne $true) {
@@ -243,7 +264,7 @@ try {
 
         # La secundaria proxifica usuarios y ajustes a la misma base SQLite.
         $secondaryStatus = Invoke-RestMethod -Uri "$secondaryUrl/api/auth/status"
-        if ($secondaryStatus.needs_setup -ne $false) {
+        if ($secondaryStatus.needs_setup -ne $false -or $secondaryStatus.needs_owner_setup -ne $false) {
             throw "La secundaria $port no compartió el estado de autenticación de la primaria"
         }
         $users = @(Invoke-RestMethod -Uri "$secondaryUrl/api/users" -Headers $headers)

@@ -12,7 +12,7 @@ use crate::error::{AppResult, VXPMError};
 /// duplicar el modelo ni sus códigos.
 pub use vxp_contracts::Permission as PermisoOperativo;
 /// Nombre canónico para nuevas integraciones Rust.
-pub use vxp_contracts::{Permission, Role};
+pub use vxp_contracts::{Capability, Permission, Role};
 
 /// Adapta los alias legacy de VXP-M al permiso canónico de `vxp-core`.
 ///
@@ -50,14 +50,67 @@ pub fn normalizar_permisos(valores: &[String]) -> AppResult<Vec<String>> {
     Ok(normalizados)
 }
 
+/// Parsea una capacidad granular canónica, sin aceptar permisos umbrella.
+pub fn parsear_capacidad(valor: &str) -> Option<Capability> {
+    Capability::parse(valor)
+}
+
+/// Normaliza y deduplica capacidades granulares para las fronteras nativas.
+pub fn normalizar_capacidades(valores: &[String]) -> AppResult<Vec<String>> {
+    let mut normalizados = Vec::new();
+    for valor in valores {
+        let capacidad = parsear_capacidad(valor).ok_or_else(|| {
+            VXPMError::CapacidadInvalida {
+                capacidad: valor.clone(),
+            }
+        })?;
+        let codigo = capacidad.as_str().to_owned();
+        if !normalizados.contains(&codigo) {
+            normalizados.push(codigo);
+        }
+    }
+    Ok(normalizados)
+}
+
+/// Defaults granulares del rol comercial compartido con servidor y Web.
+#[must_use]
+pub fn capacidades_por_rol(rol: Role) -> Vec<String> {
+    rol.capabilities()
+        .into_iter()
+        .map(|capacidad| capacidad.as_str().to_owned())
+        .collect()
+}
+
+/// Comprueba una lista explícita; una lista vacía no concede capacidades.
+#[must_use]
+pub fn capacidad_habilitada(capacidades: &[String], capacidad: Capability) -> bool {
+    capacidades
+        .iter()
+        .any(|valor| parsear_capacidad(valor) == Some(capacidad))
+}
+
+/// Longitud del PIN exigida por el rol comercial.
+#[must_use]
+pub const fn digitos_pin(rol: Role) -> u8 {
+    rol.pin_digits()
+}
+
+/// Valida el PIN numérico exacto del rol; no acepta contraseñas legacy nuevas.
+#[must_use]
+pub fn pin_valido(rol: Role, valor: &str) -> bool {
+    valor.chars().count() == usize::from(digitos_pin(rol))
+        && valor.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Rol comercial usado únicamente para derivar los defaults de VXP-M.
 ///
 /// No equivale a la sesión ni sustituye los overrides firmados: `Principal`
-/// hereda la base `Admin` y `Secundaria`, la base `Manager`.
+/// hereda la base `Jefe` (dueño del negocio) y `Secundaria`, la base `Manager`.
+/// La cuenta técnica `Admin` del desarrollador no se utiliza como rol móvil.
 #[must_use]
 pub const fn rol_comercial_base(rol: Rol) -> vxp_contracts::Role {
     match rol {
-        Rol::Principal => vxp_contracts::Role::Admin,
+        Rol::Principal => vxp_contracts::Role::Jefe,
         Rol::Secundaria => vxp_contracts::Role::Manager,
     }
 }
@@ -66,6 +119,9 @@ pub const fn rol_comercial_base(rol: Rol) -> vxp_contracts::Role {
 /// reemplaza esta lista, incluso si es vacía.
 #[must_use]
 pub fn permisos_por_rol(rol: Rol) -> Vec<String> {
+    // Principal representa al dueño comercial, no a la cuenta técnica Admin.
+    // Las operaciones exclusivas del dispositivo se autorizan por Rol en el
+    // FFI; este permiso umbrella no se reinyecta para ampliar sus capacidades.
     rol_comercial_base(rol)
         .permissions()
         .into_iter()
@@ -183,8 +239,17 @@ mod tests {
         assert_eq!(parsear_permiso("TURNO"), Some(Permission::Sales));
         assert_eq!(parsear_permiso("REPORTES"), Some(Permission::Monitoring));
         assert_eq!(Permission::Sales.as_str(), "sales");
-        assert_eq!(rol_comercial_base(Rol::Principal), vxp_contracts::Role::Admin);
+        assert_eq!(rol_comercial_base(Rol::Principal), vxp_contracts::Role::Jefe);
         assert_eq!(rol_comercial_base(Rol::Secundaria), vxp_contracts::Role::Manager);
+        assert_eq!(
+            permisos_por_rol(Rol::Principal),
+            vxp_contracts::Role::Jefe
+                .permissions()
+                .into_iter()
+                .map(|permiso| permiso.as_str().to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert!(!permisos_por_rol(Rol::Principal).contains(&"administration".to_owned()));
         assert_eq!(
             permisos_por_rol(Rol::Secundaria),
             vxp_contracts::Role::Manager
@@ -209,11 +274,39 @@ mod tests {
             &["desconocido".to_owned()],
             PermisoOperativo::Sales
         ));
-        assert!(permiso_habilitado(
+        assert!(!permiso_habilitado(
             Rol::Principal,
             &permisos_por_rol(Rol::Principal),
             PermisoOperativo::Administration
         ));
+        assert!(permiso_habilitado(
+            Rol::Principal,
+            &permisos_por_rol(Rol::Principal),
+            PermisoOperativo::Management
+        ));
         assert_eq!(permisos_por_rol(Rol::Secundaria).len(), 3);
+    }
+
+    #[test]
+    fn capacidades_y_pin_comparten_el_contrato_del_servidor() {
+        let vendedor = capacidades_por_rol(Role::Vendedor);
+        assert!(vendedor.contains(&"sales_write".to_owned()));
+        assert!(!vendedor.contains(&"stock_adjust".to_owned()));
+        assert!(capacidades_por_rol(Role::Supervisor)
+            .contains(&"stock_adjust".to_owned()));
+        assert!(capacidad_habilitada(&["STOCK_ADJUST".to_owned()], Capability::StockAdjust));
+        assert!(!capacidad_habilitada(&[], Capability::StockAdjust));
+        assert_eq!(
+            normalizar_capacidades(&["stock_adjust".to_owned(), "STOCK_ADJUST".to_owned()])
+                .unwrap(),
+            vec!["stock_adjust".to_owned()]
+        );
+        assert!(normalizar_capacidades(&["desconocida".to_owned()]).is_err());
+        assert!(pin_valido(Role::Admin, "123456"));
+        assert!(pin_valido(Role::Jefe, "123456"));
+        assert!(pin_valido(Role::Vendedor, "1234"));
+        assert!(!pin_valido(Role::Vendedor, "123456"));
+        assert!(!pin_valido(Role::Admin, "12345a"));
+        assert_eq!(digitos_pin(Role::Contador), 4);
     }
 }
