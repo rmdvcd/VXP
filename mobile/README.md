@@ -4,6 +4,11 @@ VXP-M es la extensión móvil de VXP para Android e iOS. Este directorio es un
 workspace independiente: no forma parte del workspace Rust de la raíz y no
 sustituye las aplicaciones web ni el envoltorio Desktop multiplataforma de VXP.
 
+Para Windows con Docker Desktop y emulador Android, consulta la
+[guía de desarrollo Windows](../docs/DESARROLLO-WINDOWS.md). La guía separa las
+pruebas estáticas, la API demo en contenedores y las validaciones nativas que
+aún requieren ejecución en el host.
+
 ## Alcance
 
 Incluye:
@@ -72,18 +77,21 @@ round-trip antes de cambiar la fachada o los DTO nativos.
 
 Desktop de Windows y Linux es el **launcher del servidor del sistema**. La
 primaria abre SQLite y expone la API completa y la PWA; la secundaria se conecta
-a esa primaria y proxifica las peticiones sin crear SQLite local. Para conectar
-VXP-M se configura la URL HTTP/HTTPS del servidor primario (o de una secundaria
-autorizada), no una instancia aislada de administración. Las rutas de productos,
-ventas, reportes, auditoría y respaldos siguen el mismo contrato de permisos que
-la PWA. La URL se configura en el cliente HTTP; el adaptador nativo de VXP-M y
-su validación en Android/iOS siguen pendientes, por lo que no se afirma una
-conexión nativa ya verificada.
+a esa primaria y proxifica las peticiones sin crear SQLite local. El contrato
+objetivo para VXP-M es configurar la URL HTTP/HTTPS del servidor primario (o de
+una secundaria autorizada), no una instancia aislada de administración. Las
+rutas de productos, ventas, reportes, auditoría y respaldos siguen el mismo
+contrato de permisos que la PWA.
 
-El transporte relay heredado sigue deshabilitado: no se necesita ni se debe
-configurar para esta conexión. La validación del adaptador nativo de VXP-M contra
-ese endpoint y de las apps móviles en dispositivo permanece pendiente de una
-ejecución en hosts Android/iOS.
+**Estado actual de Android:** la aplicación no tiene permiso INTERNET en el
+manifest y `ComposeUiYA11yTest` lo exige, porque está pensada como offline.
+Además, `RepositorioNucleoFfi` usa el núcleo local VXP-M y todavía no existe un
+adaptador HTTP que traduzca esas operaciones al servidor VXP. Por tanto, la URL
+no está disponible para configurar en la app actual y no se puede conectar al
+API de Docker Desktop; esto queda `PENDIENTE`, no validado. El transporte relay
+heredado sigue deshabilitado y no se debe configurar para esta conexión. La
+validación del adaptador nativo y de las apps móviles en dispositivo requiere
+una ejecución en hosts Android/iOS.
 
 ## Identidades
 
@@ -134,10 +142,13 @@ bash tools/generar_bindings_ffi.sh
 ```
 
 Android requiere JDK 17, Android NDK, `cargo-ndk` y OpenSSL estático para las
-ABIs configuradas. El wrapper `android/gradlew` usa Gradle 8.11.1; el script genera
-`jniLibs` y Kotlin en `android/app/src/main/java`. Después se pueden ejecutar las
-pruebas y `assembleDebug` con `./gradlew` desde `android/`. No se ejecuta release
-ni se publica un artefacto.
+ABIs configuradas. El wrapper usa Gradle 8.11.1; los scripts generan `jniLibs` y
+Kotlin en `android/app/src/main/java`. En Windows se invoca `gradlew.bat` desde
+`android/`; los scripts Bash y de OpenSSL se preparan desde WSL2 Ubuntu como
+indica la [guía de Windows](../docs/DESARROLLO-WINDOWS.md). Después se pueden
+ejecutar las pruebas JVM y `assembleDebug`. El emulador x86_64 se crea con
+Android Studio; la app actual es offline y no se presenta como conectada al API.
+No se ejecuta release ni se publica un artefacto.
 
 iOS requiere macOS, Xcode 16, Swift 5.10, XcodeGen y los targets Rust de dispositivo
 y simulador. `construir_xcframework_ios.sh` genera `VXPMFFI.xcframework`; se copian
@@ -155,10 +166,12 @@ pendiente de validación en dispositivo.
 
 ## Evidencia y pendientes
 
-Verificado aquí: generación y sincronización de recursos, seis tests de Python,
+Verificado aquí: generación y sincronización de recursos, pruebas de Python,
 verificador estático, grep de identificadores antiguos, lectura de JSON/TOML/YAML
 y comprobación estructural del grafo y del wrapper Gradle. La última pasada obtuvo
-nueve pruebas Python y el verificador de arquitectura OK.
+trece pruebas Python y el verificador de arquitectura OK. El verificador ignora
+los artefactos locales ignorados por Git para que Android Studio/Gradle no generen
+falsos fallos en esa auditoría.
 
 Pendiente en CI o en hosts nativos: la resolución y compilación de Cargo con
 `--locked`, bindings UniFFI, Gradle, Kotlin, Swift, XCFramework, XCTest y pruebas

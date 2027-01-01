@@ -23,6 +23,20 @@ EXCLUIDOS = (
     "generated/desktop",
     "rust/crates/vxpm-ffi/src/wasm.rs",
 )
+# Android Studio y Gradle generan estas rutas locales aunque estén ignoradas por
+# Git. No deben convertirse en fallos de una auditoría del código fuente.
+OMITIDOS = (
+    "android/.gradle/",
+    "android/build/",
+    "android/app/build/",
+    "android/app/src/main/jniLibs/",
+    "android/app/src/main/java/cu/vxpm/core/",
+    "ios/.build/",
+    "ios/build/",
+    "ios/Generated/",
+    "ios/VXPM.xcodeproj/",
+    "target/",
+)
 
 
 def verificar_repositorio(raiz: Path) -> list[str]:
@@ -30,6 +44,10 @@ def verificar_repositorio(raiz: Path) -> list[str]:
     for ruta in sorted(raiz.rglob("*")):
         relative = ruta.relative_to(raiz).as_posix()
         if "__pycache__" in ruta.relative_to(raiz).parts or ruta.suffix == ".pyc":
+            continue
+        if relative == "android/local.properties" or any(
+            relative.startswith(omitido) for omitido in OMITIDOS
+        ):
             continue
         if any(relative == excluido or relative.startswith(excluido + "/") for excluido in EXCLUIDOS):
             errores.append(f"ruta excluida presente: {relative}")

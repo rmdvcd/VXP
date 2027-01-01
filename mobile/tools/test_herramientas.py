@@ -15,6 +15,7 @@ import regenerar_movil
 import verificar_arquitectura
 
 RAIZ = Path(__file__).resolve().parent.parent
+ROOT = RAIZ.parent
 
 
 class TestGeneradoresMoviles(unittest.TestCase):
@@ -122,6 +123,56 @@ class TestVerificador(unittest.TestCase):
             self.assertEqual(regenerar_movil.main(["--verificar"]), 1)
         self.assertIn("python3 tools/regenerar_movil.py desde mobile/", salida.getvalue())
         self.assertIn("python3 mobile/tools/regenerar_movil.py desde la raíz", salida.getvalue())
+
+
+class TestDesarrolloWindows(unittest.TestCase):
+    """Contratos estáticos de la guía para Docker Desktop y Android en Windows."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.guia = (ROOT / "docs/DESARROLLO-WINDOWS.md").read_text(encoding="utf-8")
+
+    def test_docker_demo_escucha_en_todas_las_interfaces(self) -> None:
+        api = (ROOT / "scripts/dev-api.mjs").read_text(encoding="utf-8")
+        self.assertIn("server.listen(port, '0.0.0.0'", api)
+        self.assertIn("node:22", self.guia)
+        self.assertIn("VXP_API_PROXY", self.guia)
+
+    def test_android_windows_tiene_wrapper_y_abi_emulador(self) -> None:
+        gradle = (RAIZ / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('"arm64-v8a"', gradle)
+        self.assertIn('"x86_64"', gradle)
+        self.assertTrue((RAIZ / "android/gradlew.bat").is_file())
+        self.assertIn("gradlew.bat", self.guia)
+        self.assertIn("$adb install -r", self.guia)
+
+    def test_guia_marca_conexion_android_pendiente_e_ios_en_mac(self) -> None:
+        manifest = (RAIZ / "android/app/src/main/AndroidManifest.xml").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("android.permission.INTERNET", manifest)
+        self.assertIn("no tiene permiso INTERNET", self.guia)
+        self.assertIn("adaptador HTTP", self.guia)
+        self.assertIn("PENDIENTE", self.guia)
+        self.assertIn("iOS Simulator", self.guia)
+        self.assertIn("macOS", self.guia)
+
+    def test_verificador_ignora_salidas_locales_de_android(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            raiz = Path(temporal)
+            (raiz / "android/app/build").mkdir(parents=True)
+            (raiz / "android/local.properties").write_text(
+                "sdk.dir=C:\\Android\\Sdk\n", encoding="utf-8"
+            )
+            marca = "mip" + "ventax"
+            (raiz / "android/app/build/salida.kt").write_text(
+                marca, encoding="utf-8"
+            )
+            (raiz / ".env").write_text("TOKEN=local\n", encoding="utf-8")
+            errores = verificar_arquitectura.verificar_repositorio(raiz)
+            self.assertFalse(any("local.properties" in error for error in errores))
+            self.assertFalse(any("identificador anterior" in error for error in errores))
+            self.assertTrue(any(".env" in error for error in errores))
 
 
 if __name__ == "__main__":
