@@ -1,4 +1,5 @@
 import { designTokens } from './designTokens.ts';
+import { downloadBlob } from './download.ts';
 
 export interface PromotionalCardData {
   name: string;
@@ -62,12 +63,6 @@ export async function downloadPromotionalCard(data: PromotionalCardData): Promis
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('No se pudo generar la imagen de la tarjeta.');
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `vxp-card-${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'producto'}.png`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  const filename = `vxp-card-${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'producto'}.png`;
+  downloadBlob(blob, filename);
 }

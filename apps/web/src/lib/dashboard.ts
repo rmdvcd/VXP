@@ -1,4 +1,5 @@
 import type { AdvancedReport, Contact, Product, SaleDetail } from './types';
+import { subtotalCents as calculateSubtotalCents } from './quantity';
 
 export interface DashboardSale extends SaleDetail {
   /** Campos opcionales para integraciones que ya conservan al vendedor. */
@@ -70,11 +71,18 @@ function quantity(line: { quantity_milesimas: number }): number {
   return line.quantity_milesimas / 1000;
 }
 
+function exactLineValue(unitPriceCents: number, quantityMilesimas: number): number | null {
+  try {
+    return calculateSubtotalCents(unitPriceCents, quantityMilesimas);
+  } catch {
+    return null;
+  }
+}
+
 function lineRevenue(line: { line_total_cents: number; unit_price_cents: number; quantity_milesimas: number }): number {
   if (Number.isFinite(line.line_total_cents)) return line.line_total_cents;
-  return Number.isFinite(line.unit_price_cents)
-    ? Math.round(line.unit_price_cents * quantity(line))
-    : 0;
+  // El fallback de compatibilidad debe usar el mismo redondeo entero del servidor.
+  return exactLineValue(line.unit_price_cents, line.quantity_milesimas) ?? 0;
 }
 
 function costForLine(
@@ -83,7 +91,7 @@ function costForLine(
 ): number | null {
   const cost = products.get(line.product_id)?.standard_cost_cents;
   if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) return null;
-  return Math.round(cost * quantity(line));
+  return exactLineValue(cost, line.quantity_milesimas);
 }
 
 function slices(values: Map<string, number>): DashboardSlice[] {
@@ -107,13 +115,24 @@ function inventorySnapshot(products: Product[]): { value: number; slices: Dashbo
   const categories = new Map<string, number>();
   let value = 0;
   for (const product of products.filter((item) => item.active)) {
-    const available = Math.max(0, product.stock_on_hand_milesimas - product.stock_reserved_milesimas) / 1000;
+    const onHand = product.stock_on_hand_milesimas;
+    const reserved = product.stock_reserved_milesimas;
+    const availableMilesimas = onHand - reserved;
+    if (!Number.isSafeInteger(onHand) || !Number.isSafeInteger(reserved) || !Number.isSafeInteger(availableMilesimas)) {
+      // No presentar una suma parcial como si el inventario fuera completo.
+      return { value: 0, slices: [] };
+    }
+    const available = Math.max(0, availableMilesimas);
     if (available <= 0) continue;
-    value += available * product.price_cents;
+    const lineValue = exactLineValue(product.price_cents, available);
+    if (lineValue === null || !Number.isSafeInteger(value + lineValue)) {
+      return { value: 0, slices: [] };
+    }
+    value += lineValue;
     const category = product.category?.trim();
-    if (category) categories.set(category, (categories.get(category) || 0) + available);
+    if (category) categories.set(category, (categories.get(category) || 0) + available / 1000);
   }
-  return { value: Math.round(value), slices: slices(categories) };
+  return { value, slices: slices(categories) };
 }
 
 /**
@@ -176,8 +195,7 @@ export function buildDashboardModel(
   sales.forEach((detail) => {
     const sale = detail.sale;
     const day = new Date(saleTime(detail)).toISOString().slice(0, 10);
-    const label = dayLabel(new Date(`${day}T00:00:00Z`));
-    dailySales.set(label, (dailySales.get(label) || 0) + sale.total_cents);
+    dailySales.set(day, (dailySales.get(day) || 0) + sale.total_cents);
     let saleCost = 0;
     let saleProfitKnown = true;
 
@@ -205,7 +223,7 @@ export function buildDashboardModel(
     // Una venta con costo desconocido no aporta una ganancia aparentemente real.
     if (saleProfitKnown) {
       const profit = sale.total_cents - saleCost;
-      dailyProfit.set(label, (dailyProfit.get(label) || 0) + profit);
+      dailyProfit.set(day, (dailyProfit.get(day) || 0) + profit);
       model.profit += profit;
     }
 
@@ -228,12 +246,14 @@ export function buildDashboardModel(
     }
   });
 
+  // Las claves ISO ordenan cronológicamente; el formato de presentación se
+  // aplica al construir el modelo, no antes de agrupar y ordenar por fecha.
   model.salesByDay = [...dailySales.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([label, value]) => ({ label, value }));
+    .map(([day, value]) => ({ label: dayLabel(new Date(`${day}T00:00:00Z`)), value }));
   model.profitByDay = [...dailyProfit.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([label, value]) => ({ label, value }));
+    .map(([day, value]) => ({ label: dayLabel(new Date(`${day}T00:00:00Z`)), value }));
   model.payments = slices(payments);
   model.profitEstimated = profitEstimated;
   model.recent = sales.slice(0, 10).map((detail) => ({

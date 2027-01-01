@@ -382,16 +382,34 @@ export function operationForSync(
   branch = operation.branchId || getActiveBranch()
 ): PendingOperation {
   const normalized = normalizePendingOperation(operation, branch) as unknown as PendingOperation;
+  const mappedPathId = (rawId: string, resolve: (id: string) => string): string => {
+    const direct = resolve(rawId);
+    if (direct !== rawId) return encodeURIComponent(direct);
+    try {
+      const decoded = decodeURIComponent(rawId);
+      if (decoded !== rawId) {
+        const mapped = resolve(decoded);
+        if (mapped !== decoded) return encodeURIComponent(mapped);
+      }
+    } catch {
+      // Una secuencia % incompleta se conserva como ID legacy.
+    }
+    return rawId;
+  };
+  const productId = (id: string): string => resolveProductId(id, branch);
+  const reservationId = (id: string): string => resolveReservationId(id, branch);
+  const transferId = (id: string): string => resolveTransferId(id, branch);
+  const saleId = (id: string): string => resolveSaleId(id, branch);
   let path = normalized.path.replace(
     /^(\/api\/products\/)([^/]+)/,
-    (_match: string, prefix: string, id: string) => `${prefix}${resolveProductId(id, branch)}`
+    (_match: string, prefix: string, id: string) => `${prefix}${mappedPathId(id, productId)}`
   );
   path = path.replace(/^(\/api\/reservations\/)([^/]+)/, (_match, prefix: string, id: string) =>
-    `${prefix}${resolveReservationId(id, branch)}`);
+    `${prefix}${mappedPathId(id, reservationId)}`);
   path = path.replace(/^(\/api\/stock\/transfers\/)([^/]+)(\/complete$)/, (_match, prefix: string, id: string, suffix: string) =>
-    `${prefix}${resolveTransferId(id, branch)}${suffix}`);
+    `${prefix}${mappedPathId(id, transferId)}${suffix}`);
   path = path.replace(/^(\/api\/sales\/)([^/]+)(\/cancel$)/, (_match, prefix: string, id: string, suffix: string) =>
-    `${prefix}${resolveSaleId(id, branch)}${suffix}`);
+    `${prefix}${mappedPathId(id, saleId)}${suffix}`);
   const body = { ...normalized.body };
   if (typeof body.product_id === 'string') body.product_id = resolveProductId(body.product_id, branch);
   if (Array.isArray(body.lines)) {

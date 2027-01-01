@@ -102,6 +102,15 @@ describe('inventario offline y reservas', () => {
   });
 
 
+  it('resuelve IDs codificados sin duplicar segmentos al reenviar', () => {
+    rememberProductId('local/1', 'server/1');
+    const operation = enqueueOperation('POST', '/api/products/local%2F1/stock', {
+      delta_milesimas: 1000, reason: 'Ajuste', expected_revision: 1
+    });
+
+    expect(operationForSync(operation).path).toBe('/api/products/server%2F1/stock');
+  });
+
   it('aisla las cachés por sucursal y conserva main al sincronizar registros legacy', () => {
     const mainProduct = { ...productA, branch_id: 'main' };
     const otherProduct = { ...productA, id: 'product-other', branch_id: 'branch-b' };
