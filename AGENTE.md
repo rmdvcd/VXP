@@ -8,21 +8,60 @@
 
 ## Estado de la rama actual
 
-> Rama: `main`; HEAD `c603931d6733932c24586642b70923403e88f5ef`.
-> El árbol de trabajo contiene correcciones y formato sin confirmar: compatibilidad con
-> `rusqlite` 0.41 y `Cargo.lock`, correcciones de Clippy y pruebas Rust (roles canónicos
-> `vendedor`, permiso `SALES`, migración v5 y drenaje del cuerpo en `api_not_found` para
-> que las secundarias Desktop devuelvan el 404 de la primaria), `cargo fmt --all` en el
-> workspace y sus dependencias de ruta móviles, y `scripts/test-desktop.ps1` ampliado con
-> `-SecondaryCount`. Las filas de la pasada 2026-12-31 se ejecutaron sobre ese árbol de
-> trabajo, no sobre el commit base. No se hicieron commits ni push.
+> Rama: `main`; HEAD `8e74faff599c26b5fa1389d326b793d8ba81eedf`.
+> El árbol estaba limpio al iniciar la pasada del 2027-01-01; las correcciones de la
+> pasada anterior ya están integradas en ese commit. Esta pasada solo añadió evidencia y
+> documentación sin confirmar. No se hicieron commits ni push.
 
-## Evidencia de la pasada actual — 2026-12-31
+## Evidencia de la pasada actual — 2027-01-01
+
+Entorno: Windows 10.0.26200, PowerShell 7; Node.js `v26.15.0`, npm `12.2.3`,
+Rust/Cargo `1.100.1`, Python `3.14.11`, WebView2 y Chromium de Playwright. HEAD
+`8e74faff599c26b5fa1389d326b793d8ba81eedf` con árbol limpio al ejecutar las pruebas.
+Los logs saneados están en `artifacts/host-2027-01-01-*.log`,
+`artifacts/host-2027-01-01-rust-proxy-smoke.log`,
+`artifacts/host-2027-01-01-demo-vite-smoke.log` y
+`artifacts/desktop-smoke.json` (carpeta ignorada por Git); no incluyen contraseñas,
+tokens ni bases SQLite.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Dependencias web | `OK` | `npm --prefix apps/web ci --no-audit --no-fund`: 214 paquetes instalados. |
+| Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
+| Pruebas web y cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 27 archivos, 149/149 pruebas; 81.47% statements, 70.4% branches, 82.11% functions, 85.34% lines. |
+| Build web | `OK` | `npm --prefix apps/web run build`: build de producción completado en `apps/web/build` (706 ms de Vite). |
+| E2E Playwright | `OK` | `npm --prefix apps/web run test:e2e`: 1/1 pasada (`tests/critical-flow.spec.ts:3`, 4.2 s; total 7.6 s). |
+| Auditorías npm | `OK` | `npm --prefix apps/web audit` y `npm --prefix apps/web audit --omit=dev`: `found 0 vulnerabilities` en ambas. |
+| Pruebas Node de scripts | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs scripts/backup-contract.test.mjs scripts/demo-authorization.test.mjs scripts/dev-api.test.mjs`: 29/29 pruebas, 0 fallos. |
+| Seed demo dos años | `OK` | `node scripts/seed-demo.mjs --output artifacts/vxp-demo-2years-2027.json`: 730 días, 14 productos, 8 clientes, 1648 ventas (14 canceladas), 2 sucursales, 21 reposiciones, 5 secundarias. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 53 rutas Rust y 53 paths OpenAPI. |
+| Contraste WCAG | `OK` (automático) | `node scripts/check-contrast.mjs`: 40 pares, 0 FAIL. No sustituye la revisión manual de accesibilidad. |
+| API demo Node + Vite | `OK` (solo demo) | `scripts/dev-api.mjs` en `127.0.0.1:8787`: `/healthz` `status=ok database=ok (demo)`. Vite dev en `127.0.0.1:4175`: `/` 200, proxy `/healthz` `ok`; `owner-setup` creó Jefe y el producto `SMOKE-DEMO-1` con stock 3000 y 5 productos en total. No valida Rust. |
+| Servidor Rust/SQLite | `OK` | `target/debug/vxp-server.exe` con `VXP_DB_PATH` temporal en `127.0.0.1:8787`: `/healthz` `status=ok database=ok`; PWA mismo origen `/`, `/sw.js`, `/manifest.webmanifest`, `/spa.html`, `/ventas.html` 200; `seed-demo.mjs --apply --replace` `applied=True products=14 sales=1648 users=10`; API autenticada Admin `role=admin products=14 sales=1648`; `/api/no-existe` 404. |
+| Proxies Node demo (5) | `OK` (solo Node demo) | `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs` contra el servidor Rust: 5/5 proxies con healthz, PWA, autenticación compartida y productos; POST `PROXY-SMOKE-2027` en `8788` leído en `8792` (1 encontrado). No son el EXE Desktop. |
+| Rust fmt | `OK` | `cargo fmt --all -- --check`: sin diferencias (exit 0). |
+| Rust check | `OK` | `cargo check --workspace --locked`: exit 0; única advertencia `missing_docs` en `mobile/rust/crates/vxpm-core/src/rol.rs:128`. |
+| Rust clippy | `OK` | `cargo clippy --workspace --all-targets --locked -- -D warnings`: exit 0. |
+| Rust test | `OK` | `cargo test --workspace --locked`: 88/88 pruebas (3 `vxp-contracts`, 3 `vxp-core`, 10 `vxp-desktop`, 62 `vxp-server`, 10 `vxp-web-core`). |
+| Compilación servidor Rust | `OK` | `cargo build -p vxp-server --locked`: binario `target/debug/vxp-server.exe` compilado. |
+| EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked`: release en 41.27 s (`target/release/vxp-desktop.exe`, 20 094 464 bytes). `./scripts/test-desktop.ps1 -SecondaryCount 5`: subsistema GUI 2, primaria `18787` (PID 3308) y 5 secundarias `15174`–`15178` (PIDs 9008/8420/15032/14472/3624) con healthz, PWA, autenticación compartida, producto `DESKTOP-1` y sin SQLite local. El script copia el EXE a un directorio temporal y lo ejecuta; evidencia `artifacts/desktop-smoke.json` (`secondaryCount: 5`). |
+| Verificadores móviles estáticos | `OK` | `python -m unittest discover -s mobile/tools -p 'test_*.py' -v`: 13/13; `regenerar_movil.py --verificar`: OK; `verificar_arquitectura.py`: OK; `verificar_textos.py`: OK (381 textos, 5 artefactos de diseño). |
+| Rust nativo de VXP-M | `FALLO` | `cargo check --workspace --manifest-path mobile\Cargo.toml --locked`: exit 101; `vxpm-respaldo/src/formato.rs:28` declara `MAGIC_RESPALDO: &[u8; 9] = b"VXPM"` (4 bytes). `cargo test` además falla por fixtures golden ausentes (`mobile/tests/golden/licencia.json` y `respaldo.json` no existen en el árbol) y por enlazado Windows de `vxpm-multilocal`/`vxpm-sync` con símbolos criptográficos sin resolver de `libcrypto.lib` (`OPENSSL_DIR=C:\ossl-mvx`). No se generaron bindings UniFFI. |
+| Android: compilación, instalación y ejecución | `PENDIENTE` (bloqueado) | No se generó APK ni se instaló/ejecutó la app. Prerrequisitos ausentes observados: `sdkmanager.bat`, `emulator.exe`, `gradle.bat` no están en PATH; `ANDROID_HOME` y `ANDROID_SDK_ROOT` vacíos; solo hay JDK 25 y 8, no 17; `adb devices -l` no mostró dispositivos; `HypervisorPlatform=Disabled` y `VirtualizationFirmwareEnabled=False`. `gradlew.bat --version --no-daemon` con `GRADLE_USER_HOME` temporal intentó descargar `gradle-8.11.1-bin.zip` y no terminó en 20 s. Las descargas de command line tools y JDK 17 se cortaron/throttlearon (curl error 56, ~20–57 KB/s) y solo dejaron archivos parciales en temp. Además faltan `jniLibs` y bindings generados, y el workspace Rust móvil no compila (fila anterior). |
+| iOS | `PENDIENTE` (excluido por solicitud) | Excluido explícitamente de esta pasada; requiere macOS/Xcode. |
+| actionlint | `OK` | `actionlint .github/workflows/ci.yml .github/workflows/desktop.yml .github/workflows/mobile.yml`: exit 0 sin hallazgos. |
+| zizmor | `OK` | `zizmor 1.33.1 .github/workflows`: exit 0, `No findings to report. Good job! (6 suppressed)` (offline). |
+| cargo audit | `OK` (2 avisos permitidos) | `cargo audit --no-fetch --db <snapshot local>`: 0 vulnerabilidades y 2 avisos `unmaintained` permitidos (`chrono 0.4.46` RUSTSEC-2026-0543 y `rustls-pemfile 2.2.0` RUSTSEC-2025-0134), exit 0. |
+| git diff --check | `OK` | Sin errores de whitespace. |
+| AppImage Linux | `PENDIENTE` | No compilado ni ejecutado en este host Windows. |
+| Revisión manual de accesibilidad y bandeja Desktop | `PENDIENTE` | No se hizo revisión manual de teclado, foco, temas claro/oscuro, reduced motion ni bandeja del EXE; contraste y E2E son automáticos. |
+
+## Evidencia histórica de la pasada anterior — 2026-12-31
 
 Entorno: Windows, PowerShell 7; Node.js `v26.15.0`, npm `12.2.3`, Rust/Cargo `1.100.1`,
 Python `3.14.11`, WebView2 `159.0.4402.78` y Chromium de Playwright. HEAD
-`c603931d6733932c24586642b70923403e88f5ef` con el árbol de trabajo descrito arriba.
-Los logs sanitizados de esta pasada están en `artifacts/host-*.log`,
+`c603931d6733932c24586642b70923403e88f5ef` con cambios sin confirmar en ese momento.
+Los logs saneados de esta pasada están en `artifacts/host-*.log`,
 `artifacts/desktop-smoke.json`, `artifacts/desktop-primary.log` y
 `artifacts/desktop-secondary.log` (carpeta ignorada por Git); no incluyen contraseñas,
 tokens ni bases SQLite.
