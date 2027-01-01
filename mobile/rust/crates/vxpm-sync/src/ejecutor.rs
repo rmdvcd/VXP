@@ -1,14 +1,14 @@
 // SYN-07, SYN-08, SYN-13, SYN-14, USR-08
 //! `EjecutorComandos`: aplica comandos idempotentemente con aislamiento multi-local y `SYN-13`.
 
-use vxpm_core::{AppResult, EntidadId, Instante, LocalId, VXPMError, Rol};
+use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, EntidadId, Instante, LocalId, Rol, VXPMError};
 use vxpm_crypto::hash_sha256;
 use vxpm_data::BaseDatos;
 use vxpm_domain::model::{
     AccionAuditoria, ClienteFijo, EstadoComandoSync, EstadoTurno, Insumo, Producto,
     RegistroAuditoria, Servicio,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::bandeja::BandejaComandos;
 use crate::estado::PoliticaConflicto;

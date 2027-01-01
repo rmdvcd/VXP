@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError};
 
 use crate::usecase::{AdvertenciaDominio, ResultadoConAvisos};
 use crate::validacion::{texto_opcional, texto_requerido};

@@ -1,8 +1,8 @@
 // RUST-03, ARQ-08, SEC-07
 //! Traducción privada de errores `rusqlite`/`SQLCipher` a [`VXPMError`] sin filtrar SQL.
 
-use vxpm_core::VXPMError;
 use rusqlite::{ffi, Error as SqlError, ErrorCode};
+use vxpm_core::VXPMError;
 
 /// Traduce un error de `rusqlite` a una variante estable `MVX-*`.
 pub(crate) fn mapear_error(err: &SqlError, contexto: &str) -> VXPMError {

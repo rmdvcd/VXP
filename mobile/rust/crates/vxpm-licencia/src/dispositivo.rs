@@ -3,9 +3,9 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Hex, VXPMError};
 use vxpm_crypto::hash_dispositivo;
-use serde::{Deserialize, Serialize};
 
 /// Longitud exacta en caracteres hexadecimales de un [`DeviceId`] (`SHA-256`).
 pub const LONGITUD_DEVICE_ID_HEX: usize = 64;

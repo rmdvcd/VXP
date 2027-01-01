@@ -11,6 +11,6 @@ pub mod sync;
 // Contrato público compartido también por los adaptadores móviles.
 pub use business::BusinessRecord;
 pub use model::{
-    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, Capability, Permission,
-    Role,
+    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, Capability,
+    Permission, Role,
 };

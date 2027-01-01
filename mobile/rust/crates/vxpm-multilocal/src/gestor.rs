@@ -1,9 +1,7 @@
 // LOC-01..08, ARQ-14, RUST-08, SYN-14
 //! Orquestador multi-local (`LocalManager`) sobre [`BaseDatos`].
 
-use vxpm_core::{
-    AppResult, Cantidad, Clock, Cup, EntidadId, Instante, LocalId, VXPMError,
-};
+use vxpm_core::{AppResult, Cantidad, Clock, Cup, EntidadId, Instante, LocalId, VXPMError};
 use vxpm_data::BaseDatos;
 use vxpm_domain::model::{ComandoSync, Local, MetodoPago, PrecioHistorico, Producto};
 use vxpm_domain::usecase::AdvertenciaDominio;

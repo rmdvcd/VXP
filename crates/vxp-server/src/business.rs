@@ -113,8 +113,7 @@ impl Module {
     }
 
     pub fn can_view_deleted(self, user: &AuthUser) -> bool {
-        user.has_capability(self.write_capability())
-            || user.has_capability(self.purge_capability())
+        user.has_capability(self.write_capability()) || user.has_capability(self.purge_capability())
     }
 }
 
@@ -127,11 +126,7 @@ fn timestamp(value: i64) -> DateTime<Utc> {
 fn record_from_row(row: &Row<'_>) -> rusqlite::Result<BusinessRecord> {
     let raw: String = row.get(3)?;
     let data = serde_json::from_str(&raw).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            3,
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(BusinessRecord {
         module: row.get(0)?,
@@ -157,7 +152,9 @@ fn get_record_conn(
     id: &str,
     branch: &str,
 ) -> AppResult<Option<BusinessRecord>> {
-    let sql = format!("SELECT {COLUMNS} FROM business_records WHERE module=?1 AND id=?2 AND branch_id=?3");
+    let sql = format!(
+        "SELECT {COLUMNS} FROM business_records WHERE module=?1 AND id=?2 AND branch_id=?3"
+    );
     Ok(conn
         .query_row(&sql, params![module.as_str(), id, branch], record_from_row)
         .optional()?)
@@ -231,7 +228,9 @@ fn integer(data: &Map<String, Value>, key: &str, minimum: i64) -> AppResult<i64>
         .and_then(Value::as_i64)
         .ok_or_else(|| AppError::Validation(format!("{key} debe ser un entero")))?;
     if value < minimum {
-        return Err(AppError::Validation(format!("{key} debe ser mayor o igual a {minimum}")));
+        return Err(AppError::Validation(format!(
+            "{key} debe ser mayor o igual a {minimum}"
+        )));
     }
     Ok(value)
 }
@@ -252,14 +251,22 @@ fn date(data: &Map<String, Value>, key: &str) -> AppResult<NaiveDate> {
 fn currency(data: &Map<String, Value>, key: &str) -> AppResult<String> {
     let value = required_string(data, key)?;
     if value.len() != 3 || !value.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        return Err(AppError::Validation(format!("{key} debe ser un código ISO de tres letras")));
+        return Err(AppError::Validation(format!(
+            "{key} debe ser un código ISO de tres letras"
+        )));
     }
     Ok(value.to_ascii_uppercase())
 }
 
 pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
-    if serde_json::to_string(&data).map(|value| value.len()).unwrap_or(MAX_DATA_BYTES + 1) > MAX_DATA_BYTES {
-        return Err(AppError::Validation("El contenido del módulo supera 1 MiB".into()));
+    if serde_json::to_string(&data)
+        .map(|value| value.len())
+        .unwrap_or(MAX_DATA_BYTES + 1)
+        > MAX_DATA_BYTES
+    {
+        return Err(AppError::Validation(
+            "El contenido del módulo supera 1 MiB".into(),
+        ));
     }
     let mut object = object(&data)?.clone();
     match module {
@@ -268,9 +275,9 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             let _opening = integer(&object, "opening_cents", 0)?;
             let expected = integer(&object, "expected_cents", 0)?;
             let counted = integer(&object, "counted_cents", 0)?;
-            let difference = counted.checked_sub(expected).ok_or_else(|| {
-                AppError::Validation("La diferencia de cuadre desborda".into())
-            })?;
+            let difference = counted
+                .checked_sub(expected)
+                .ok_or_else(|| AppError::Validation("La diferencia de cuadre desborda".into()))?;
             object.insert("difference_cents".into(), Value::from(difference));
             let status = optional_string(&object, "status")?.unwrap_or("open");
             if !matches!(status, "open" | "closed") {
@@ -288,11 +295,16 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             if !object.contains_key("date") && !object.contains_key("entry_date") {
                 return Err(AppError::Validation("date es obligatorio".into()));
             }
-            if object.contains_key("date") { date(&object, "date")?; }
-            if object.contains_key("entry_date") { date(&object, "entry_date")?; }
-            let entries = object.get("entries").and_then(Value::as_array).ok_or_else(|| {
-                AppError::Validation("entries debe ser un array".into())
-            })?;
+            if object.contains_key("date") {
+                date(&object, "date")?;
+            }
+            if object.contains_key("entry_date") {
+                date(&object, "entry_date")?;
+            }
+            let entries = object
+                .get("entries")
+                .and_then(Value::as_array)
+                .ok_or_else(|| AppError::Validation("entries debe ser un array".into()))?;
             if entries.is_empty() {
                 return Err(AppError::Validation("entries no puede estar vacío".into()));
             }
@@ -306,13 +318,17 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
                 let line_debit = integer(entry, "debit_cents", 0)?;
                 let line_credit = integer(entry, "credit_cents", 0)?;
                 if (line_debit > 0 && line_credit > 0) || (line_debit == 0 && line_credit == 0) {
-                    return Err(AppError::Validation("Cada línea debe tener un único lado positivo".into()));
+                    return Err(AppError::Validation(
+                        "Cada línea debe tener un único lado positivo".into(),
+                    ));
                 }
                 debit += i128::from(line_debit);
                 credit += i128::from(line_credit);
             }
             if debit != credit || debit == 0 {
-                return Err(AppError::Validation("Los asientos deben balancear débitos y créditos con importe positivo".into()));
+                return Err(AppError::Validation(
+                    "Los asientos deben balancear débitos y créditos con importe positivo".into(),
+                ));
             }
             object.insert("status".into(), Value::String("posted".into()));
         }
@@ -320,7 +336,9 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             let base = currency(&object, "base")?;
             let quote = currency(&object, "quote")?;
             if base == quote {
-                return Err(AppError::Validation("base y quote deben ser monedas distintas".into()));
+                return Err(AppError::Validation(
+                    "base y quote deben ser monedas distintas".into(),
+                ));
             }
             integer(&object, "rate_millionths", 1)?;
             object.insert("base".into(), Value::String(base));
@@ -332,19 +350,23 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             integer(&object, "price_cents", 0)?;
             let from = date(&object, "valid_from")?;
             if let Some(raw) = optional_string(&object, "valid_to")? {
-                let to = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
-                    .map_err(|_| AppError::Validation("valid_to debe tener formato YYYY-MM-DD".into()))?;
+                let to = NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+                    AppError::Validation("valid_to debe tener formato YYYY-MM-DD".into())
+                })?;
                 if to < from {
-                    return Err(AppError::Validation("valid_to no puede ser anterior a valid_from".into()));
+                    return Err(AppError::Validation(
+                        "valid_to no puede ser anterior a valid_from".into(),
+                    ));
                 }
             }
             object.insert("active".into(), Value::Bool(true));
         }
         Module::FichasCosto => {
             required_string(&object, "product_id")?;
-            let components = object.get("components").and_then(Value::as_array).ok_or_else(|| {
-                AppError::Validation("components debe ser un array".into())
-            })?;
+            let components = object
+                .get("components")
+                .and_then(Value::as_array)
+                .ok_or_else(|| AppError::Validation("components debe ser un array".into()))?;
             let labor = optional_integer(&object, "labor_cents", 0)?.unwrap_or(0);
             let other = optional_integer(&object, "other_cents", 0)?.unwrap_or(0);
             optional_integer(&object, "ipv_cents", 0)?;
@@ -356,8 +378,9 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
                 required_string(component, "name")?;
                 let quantity = integer(component, "quantity_milesimas", 1)?;
                 let cost = integer(component, "cost_unit_cents", 0)?;
-                let subtotal = subtotal_centavos(cost, quantity)
-                    .map_err(|_| AppError::Validation("El subtotal del componente desborda".into()))?;
+                let subtotal = subtotal_centavos(cost, quantity).map_err(|_| {
+                    AppError::Validation("El subtotal del componente desborda".into())
+                })?;
                 total += i128::from(subtotal);
             }
             let total = i64::try_from(total)
@@ -369,25 +392,30 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             let limit = integer(&object, "credit_limit_cents", 0)?;
             let balance = integer(&object, "balance_cents", 0)?;
             if balance > limit {
-                return Err(AppError::Validation("El saldo del fiado supera el límite de crédito".into()));
+                return Err(AppError::Validation(
+                    "El saldo del fiado supera el límite de crédito".into(),
+                ));
             }
             if let Some(movements) = object.get("movements") {
-                let movements = movements.as_array().ok_or_else(|| {
-                    AppError::Validation("movements debe ser un array".into())
-                })?;
+                let movements = movements
+                    .as_array()
+                    .ok_or_else(|| AppError::Validation("movements debe ser un array".into()))?;
                 for movement in movements {
                     let movement = movement.as_object().ok_or_else(|| {
                         AppError::Validation("Cada movimiento de fiado debe ser un objeto".into())
                     })?;
                     let kind = required_string(movement, "kind")?;
                     if !matches!(kind, "charge" | "payment") {
-                        return Err(AppError::Validation("kind debe ser charge o payment".into()));
+                        return Err(AppError::Validation(
+                            "kind debe ser charge o payment".into(),
+                        ));
                     }
                     integer(movement, "amount_cents", 1)?;
                     required_string(movement, "reason")?;
                     if let Some(day) = optional_string(movement, "date")? {
-                        NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                            .map_err(|_| AppError::Validation("date debe tener formato YYYY-MM-DD".into()))?;
+                        NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| {
+                            AppError::Validation("date debe tener formato YYYY-MM-DD".into())
+                        })?;
                     }
                 }
             }
@@ -404,14 +432,19 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
         }
         Module::Licencia => {
             required_string(&object, "device_id")?;
-            let perpetual = object.get("perpetual").and_then(Value::as_bool).unwrap_or(false);
+            let perpetual = object
+                .get("perpetual")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !perpetual {
                 let days = integer(&object, "days", 1)?;
                 if days > 3_650 {
                     return Err(AppError::Validation("days no puede superar 3650".into()));
                 }
             } else if object.contains_key("days") {
-                return Err(AppError::Validation("Una licencia perpetua no admite days".into()));
+                return Err(AppError::Validation(
+                    "Una licencia perpetua no admite days".into(),
+                ));
             }
             object.insert("perpetual".into(), Value::Bool(perpetual));
             let status = optional_string(&object, "status")?.unwrap_or("active");
@@ -420,11 +453,15 @@ pub(crate) fn normalize_data(module: Module, data: Value) -> AppResult<Value> {
             }
             object.insert("status".into(), Value::String(status.into()));
             if let Some(day) = optional_string(&object, "expires_at")? {
-                NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                    .map_err(|_| AppError::Validation("expires_at debe tener formato YYYY-MM-DD".into()))?;
+                NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| {
+                    AppError::Validation("expires_at debe tener formato YYYY-MM-DD".into())
+                })?;
             }
             if optional_string(&object, "code")?.is_none() {
-                object.insert("code".into(), Value::String(format!("VXP-{}", random_token())));
+                object.insert(
+                    "code".into(),
+                    Value::String(format!("VXP-{}", random_token())),
+                );
             }
         }
     }
@@ -462,7 +499,12 @@ pub fn restore_product(
         product.touch();
         tx.execute(
             "UPDATE products SET active=1,revision=?2,updated_at=?3 WHERE id=?1 AND branch_id=?4",
-            params![product.id, db_revision(product.revision)?, product.updated_at.timestamp_millis(), branch],
+            params![
+                product.id,
+                db_revision(product.revision)?,
+                product.updated_at.timestamp_millis(),
+                branch
+            ],
         )?;
         record_audit_conn(tx, actor_id, "restore_product", "product", id)?;
         Ok(product)
@@ -486,7 +528,9 @@ pub fn purge_product(
         }
         product.check_revision(expected_revision)?;
         if product.active {
-            return Err(AppError::Conflict("Desactiva el producto antes de purgarlo".into()));
+            return Err(AppError::Conflict(
+                "Desactiva el producto antes de purgarlo".into(),
+            ));
         }
         let references: i64 = tx.query_row(
             "SELECT
@@ -508,7 +552,8 @@ pub fn purge_product(
         )?;
         if movements > 0 {
             return Err(AppError::Conflict(
-                "Purga primero los movimientos de la papelera; no se borra su historial de stock".into(),
+                "Purga primero los movimientos de la papelera; no se borra su historial de stock"
+                    .into(),
             ));
         }
         let changed = tx.execute(
@@ -561,9 +606,10 @@ pub fn list_movements(db: &Database, include_deleted: bool) -> AppResult<Vec<Sto
         "SELECT id,product_id,branch_id,quantity_delta,reason,created_at,deleted_at FROM stock_movements WHERE branch_id=?1 AND deleted_at IS NULL ORDER BY created_at,id"
     };
     let mut statement = db.conn().prepare(sql)?;
-    Ok(statement
+    let movements = statement
         .query_map(params![branch], movement_from_row)?
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(movements)
 }
 
 pub fn set_movement_deleted(
@@ -575,7 +621,11 @@ pub fn set_movement_deleted(
     raw_body: &Value,
 ) -> AppResult<StockMovement> {
     let branch = db.active_branch();
-    let (method, action) = if deleted { ("DELETE", "trash") } else { ("POST", "restore") };
+    let (method, action) = if deleted {
+        ("DELETE", "trash")
+    } else {
+        ("POST", "restore")
+    };
     let path = if deleted {
         format!("/api/movements/{id}")
     } else {
@@ -587,12 +637,18 @@ pub fn set_movement_deleted(
             return Err(AppError::Forbidden);
         }
         if movement.deleted_at.is_some() == deleted {
-            return Err(AppError::Conflict("El movimiento ya está en ese estado".into()));
+            return Err(AppError::Conflict(
+                "El movimiento ya está en ese estado".into(),
+            ));
         }
         movement.deleted_at = deleted.then(Utc::now);
         tx.execute(
             "UPDATE stock_movements SET deleted_at=?2 WHERE id=?1 AND branch_id=?3",
-            params![movement.id, movement.deleted_at.map(|value| value.timestamp_millis()), branch],
+            params![
+                movement.id,
+                movement.deleted_at.map(|value| value.timestamp_millis()),
+                branch
+            ],
         )?;
         record_audit_conn(tx, actor_id, action, "stock_movement", id)?;
         Ok(movement)
@@ -614,7 +670,9 @@ pub fn purge_movement(
             return Err(AppError::Forbidden);
         }
         if movement.deleted_at.is_none() {
-            return Err(AppError::Conflict("El movimiento debe estar en la papelera".into()));
+            return Err(AppError::Conflict(
+                "El movimiento debe estar en la papelera".into(),
+            ));
         }
         // No alterar el stock al purgar: sólo se permite cuando el producto ya
         // está fuera de operación y no tiene ventas, reservas o transferencias.
@@ -656,7 +714,9 @@ fn validate_references_conn(
     data: &Value,
     branch: &str,
 ) -> AppResult<()> {
-    let object = data.as_object().ok_or_else(|| AppError::Validation("Datos no válidos".into()))?;
+    let object = data
+        .as_object()
+        .ok_or_else(|| AppError::Validation("Datos no válidos".into()))?;
     match module {
         Module::Precios | Module::FichasCosto => {
             let product_id = required_string(object, "product_id")?;
@@ -665,16 +725,20 @@ fn validate_references_conn(
                 return Err(AppError::Forbidden);
             }
             if !product.active {
-                return Err(AppError::Validation("El producto está en la papelera".into()));
+                return Err(AppError::Validation(
+                    "El producto está en la papelera".into(),
+                ));
             }
         }
         Module::Fiados => {
             let customer_id = required_string(object, "customer_id")?;
-            let customer = conn.query_row(
-                "SELECT branch_id,active FROM customers WHERE id=?1",
-                params![customer_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-            ).optional()?;
+            let customer = conn
+                .query_row(
+                    "SELECT branch_id,active FROM customers WHERE id=?1",
+                    params![customer_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?;
             let Some((customer_branch, active)) = customer else {
                 return Err(AppError::NotFound);
             };
@@ -705,11 +769,17 @@ pub fn convert_cents(amount_cents: i64, rate_millionths: i64) -> AppResult<i64> 
     let quotient = magnitude / divisor;
     let remainder = magnitude % divisor;
     let rounded = if remainder >= divisor - remainder {
-        quotient.checked_add(1).ok_or_else(|| AppError::Validation("La conversión desborda".into()))?
+        quotient
+            .checked_add(1)
+            .ok_or_else(|| AppError::Validation("La conversión desborda".into()))?
     } else {
         quotient
     };
-    let signed = if negative { -(rounded as i128) } else { rounded as i128 };
+    let signed = if negative {
+        -(rounded as i128)
+    } else {
+        rounded as i128
+    };
     i64::try_from(signed).map_err(|_| AppError::Validation("La conversión desborda".into()))
 }
 
@@ -725,7 +795,9 @@ fn escape_html(value: &str) -> String {
 /// Documento de impresión autocontenido. Todo el contenido externo se escapa.
 pub fn render_print(record: &BusinessRecord) -> AppResult<String> {
     if record.module != Module::Impresiones.as_str() {
-        return Err(AppError::Validation("El registro no es una impresión".into()));
+        return Err(AppError::Validation(
+            "El registro no es una impresión".into(),
+        ));
     }
     let data = object(&record.data)?;
     let title = required_string(data, "document_type")?;
@@ -780,6 +852,7 @@ pub fn create_record(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_record(
     db: &mut Database,
     module: Module,
@@ -800,7 +873,10 @@ pub fn update_record(
             return Err(AppError::Conflict("El registro está en la papelera".into()));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict(format!("La revisión actual es {}; se esperaba {expected_revision}", current.revision)));
+            return Err(AppError::Conflict(format!(
+                "La revisión actual es {}; se esperaba {expected_revision}",
+                current.revision
+            )));
         }
         let mut updated = current;
         updated.data = data;
@@ -826,10 +902,14 @@ pub fn soft_delete_record(
     write_operation(db, "DELETE", &path, raw_body, operation_key, |tx| {
         let current = get_record_conn(tx, module, id, &branch)?.ok_or(AppError::NotFound)?;
         if current.deleted_at.is_some() {
-            return Err(AppError::Conflict("El registro ya está en la papelera".into()));
+            return Err(AppError::Conflict(
+                "El registro ya está en la papelera".into(),
+            ));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict("La revisión del registro no coincide".into()));
+            return Err(AppError::Conflict(
+                "La revisión del registro no coincide".into(),
+            ));
         }
         let mut deleted = current;
         deleted.deleted_at = Some(Utc::now());
@@ -855,10 +935,14 @@ pub fn restore_record(
     write_operation(db, "POST", &path, raw_body, operation_key, |tx| {
         let current = get_record_conn(tx, module, id, &branch)?.ok_or(AppError::NotFound)?;
         if current.deleted_at.is_none() {
-            return Err(AppError::Conflict("El registro no está en la papelera".into()));
+            return Err(AppError::Conflict(
+                "El registro no está en la papelera".into(),
+            ));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict("La revisión del registro no coincide".into()));
+            return Err(AppError::Conflict(
+                "La revisión del registro no coincide".into(),
+            ));
         }
         let mut restored = current;
         restored.deleted_at = None;
@@ -884,10 +968,14 @@ pub fn purge_record(
     write_operation(db, "DELETE", &path, raw_body, operation_key, |tx| {
         let current = get_record_conn(tx, module, id, &branch)?.ok_or(AppError::NotFound)?;
         if module != Module::Licencia && current.deleted_at.is_none() {
-            return Err(AppError::Conflict("El registro debe estar en la papelera".into()));
+            return Err(AppError::Conflict(
+                "El registro debe estar en la papelera".into(),
+            ));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict("La revisión del registro no coincide".into()));
+            return Err(AppError::Conflict(
+                "La revisión del registro no coincide".into(),
+            ));
         }
         let changed = tx.execute(
             "DELETE FROM business_records WHERE module=?1 AND id=?2 AND branch_id=?3",
@@ -904,6 +992,7 @@ pub fn purge_record(
 /// Registra un cargo o pago de fiado y recalcula el saldo sin confiar en
 /// importes de saldo enviados por el cliente. La revisión optimista evita
 /// sobrescribir otro movimiento.
+#[allow(clippy::too_many_arguments)]
 pub fn add_fiado_movement(
     db: &mut Database,
     id: &str,
@@ -920,29 +1009,39 @@ pub fn add_fiado_movement(
     }
     let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > 200 {
-        return Err(AppError::Validation("El motivo debe tener entre 1 y 200 caracteres".into()));
+        return Err(AppError::Validation(
+            "El motivo debe tener entre 1 y 200 caracteres".into(),
+        ));
     }
     let branch = db.active_branch();
     let path = format!("/api/business/fiados/{id}/movements");
     write_operation(db, "POST", &path, raw_body, operation_key, |tx| {
-        let current = get_record_conn(tx, Module::Fiados, id, &branch)?.ok_or(AppError::NotFound)?;
+        let current =
+            get_record_conn(tx, Module::Fiados, id, &branch)?.ok_or(AppError::NotFound)?;
         if current.deleted_at.is_some() {
             return Err(AppError::Conflict("El fiado está en la papelera".into()));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict("La revisión del fiado no coincide".into()));
+            return Err(AppError::Conflict(
+                "La revisión del fiado no coincide".into(),
+            ));
         }
         let mut data = current.data.clone();
-        let object = data.as_object_mut().ok_or_else(|| AppError::Internal("Fiado dañado".into()))?;
+        let object = data
+            .as_object_mut()
+            .ok_or_else(|| AppError::Internal("Fiado dañado".into()))?;
         let limit = integer(object, "credit_limit_cents", 0)?;
         let balance = integer(object, "balance_cents", 0)?;
         let next = if kind == "charge" {
             balance.checked_add(amount_cents)
         } else {
             balance.checked_sub(amount_cents)
-        }.ok_or_else(|| AppError::Validation("El saldo del fiado desborda".into()))?;
+        }
+        .ok_or_else(|| AppError::Validation("El saldo del fiado desborda".into()))?;
         if next < 0 || next > limit {
-            return Err(AppError::Validation("El movimiento supera el saldo o límite permitido".into()));
+            return Err(AppError::Validation(
+                "El movimiento supera el saldo o límite permitido".into(),
+            ));
         }
         object.insert("balance_cents".into(), Value::from(next));
         let movement = json!({
@@ -952,8 +1051,13 @@ pub fn add_fiado_movement(
             "reason": reason,
             "date": Utc::now().date_naive().format("%Y-%m-%d").to_string()
         });
-        let movements = object.entry("movements").or_insert_with(|| Value::Array(Vec::new()));
-        movements.as_array_mut().ok_or_else(|| AppError::Internal("Movimientos de fiado dañados".into()))?.push(movement);
+        let movements = object
+            .entry("movements")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        movements
+            .as_array_mut()
+            .ok_or_else(|| AppError::Internal("Movimientos de fiado dañados".into()))?
+            .push(movement);
         let normalized = normalize_data(Module::Fiados, data)?;
         let mut updated = current;
         updated.data = normalized;
@@ -981,21 +1085,37 @@ pub fn cash_action(
     raw_body: &Value,
 ) -> AppResult<BusinessRecord> {
     let branch = db.active_branch();
-    let path = format!("/api/business/cuadre/{id}/{}", match action { CashAction::Close => "close", CashAction::Reopen => "reopen" });
+    let path = format!(
+        "/api/business/cuadre/{id}/{}",
+        match action {
+            CashAction::Close => "close",
+            CashAction::Reopen => "reopen",
+        }
+    );
     write_operation(db, "POST", &path, raw_body, operation_key, |tx| {
-        let current = get_record_conn(tx, Module::Cuadre, id, &branch)?.ok_or(AppError::NotFound)?;
+        let current =
+            get_record_conn(tx, Module::Cuadre, id, &branch)?.ok_or(AppError::NotFound)?;
         if current.deleted_at.is_some() {
             return Err(AppError::Conflict("El cuadre está en la papelera".into()));
         }
         if current.revision != expected_revision {
-            return Err(AppError::Conflict("La revisión del cuadre no coincide".into()));
+            return Err(AppError::Conflict(
+                "La revisión del cuadre no coincide".into(),
+            ));
         }
         let is_closed = current.data.get("status").and_then(Value::as_str) == Some("closed");
-        if (action == CashAction::Close && is_closed) || (action == CashAction::Reopen && !is_closed) {
-            return Err(AppError::Conflict("El cuadre no está en el estado solicitado".into()));
+        if (action == CashAction::Close && is_closed)
+            || (action == CashAction::Reopen && !is_closed)
+        {
+            return Err(AppError::Conflict(
+                "El cuadre no está en el estado solicitado".into(),
+            ));
         }
         let mut updated = current;
-        let object = updated.data.as_object_mut().ok_or_else(|| AppError::Internal("Cuadre dañado".into()))?;
+        let object = updated
+            .data
+            .as_object_mut()
+            .ok_or_else(|| AppError::Internal("Cuadre dañado".into()))?;
         match action {
             CashAction::Close => {
                 object.insert("status".into(), Value::String("closed".into()));

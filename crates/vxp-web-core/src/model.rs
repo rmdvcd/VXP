@@ -399,21 +399,32 @@ mod tests {
     fn roles_have_distinct_permissions() {
         assert!(Role::Admin.can_manage_users());
         assert!(Role::Jefe.can_manage_users());
-        assert!(!Role::Jefe.permissions().contains(&Permission::Administration));
+        assert!(!Role::Jefe
+            .permissions()
+            .contains(&Permission::Administration));
         assert!(!Role::Manager.can_manage_users());
         assert!(Role::Operator.can_manage_sales());
         assert!(!Role::Reader.can_write());
 
-        assert_eq!(Role::Admin.permissions(), Permission::ALL.into_iter().collect());
+        assert_eq!(
+            Role::Admin.permissions(),
+            Permission::ALL.into_iter().collect()
+        );
         assert_eq!(
             Role::Manager.permissions(),
-            [Permission::Management, Permission::Sales, Permission::Monitoring]
-                .into_iter()
-                .collect()
+            [
+                Permission::Management,
+                Permission::Sales,
+                Permission::Monitoring
+            ]
+            .into_iter()
+            .collect()
         );
         assert_eq!(
             Role::Operator.permissions(),
-            [Permission::Sales, Permission::Monitoring].into_iter().collect()
+            [Permission::Sales, Permission::Monitoring]
+                .into_iter()
+                .collect()
         );
         assert_eq!(
             Role::Reader.permissions(),

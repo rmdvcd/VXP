@@ -1,8 +1,8 @@
 // RUST-04, LIC-08, SYN-07
 //! Hashing `SHA-256` con separación explícita de dominio para `DeviceId` y huellas de sync.
 
-use vxpm_core::Hex;
 use sha2::{Digest, Sha256};
+use vxpm_core::Hex;
 
 const DOMINIO_DISPOSITIVO: &[u8] = b"VXPM-DEVICE-ID-V1";
 const DOMINIO_COMANDO_SYNC: &[u8] = b"VXPM-SYNC-CMD-V1";

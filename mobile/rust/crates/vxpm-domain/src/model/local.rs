@@ -1,8 +1,8 @@
 // DB-01, LOC-01, ARQ-14
 //! Entidad de primer nivel `Local` comercial.
 
-use vxpm_core::{AppResult, Instante, LocalId, VXPMError};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Instante, LocalId, VXPMError};
 
 use crate::validacion::{texto_opcional, texto_requerido};
 

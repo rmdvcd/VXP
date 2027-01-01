@@ -147,17 +147,30 @@ fn backup_business_records(conn: &Connection) -> AppResult<Vec<vxp_web_core::Bus
     )?;
     let records = statement
         .query_map([], |row| {
-            let created_at = chrono::Utc.timestamp_millis_opt(row.get::<_, i64>(5)?).single().unwrap_or_else(chrono::Utc::now);
-            let updated_at = chrono::Utc.timestamp_millis_opt(row.get::<_, i64>(6)?).single().unwrap_or_else(chrono::Utc::now);
+            let created_at = chrono::Utc
+                .timestamp_millis_opt(row.get::<_, i64>(5)?)
+                .single()
+                .unwrap_or_else(chrono::Utc::now);
+            let updated_at = chrono::Utc
+                .timestamp_millis_opt(row.get::<_, i64>(6)?)
+                .single()
+                .unwrap_or_else(chrono::Utc::now);
             let deleted_at = row.get::<_, Option<i64>>(7)?.map(|value| {
-                chrono::Utc.timestamp_millis_opt(value).single().unwrap_or_else(chrono::Utc::now)
+                chrono::Utc
+                    .timestamp_millis_opt(value)
+                    .single()
+                    .unwrap_or_else(chrono::Utc::now)
             });
             Ok(vxp_web_core::BusinessRecord {
                 module: row.get(0)?,
                 id: row.get(1)?,
                 branch_id: row.get(2)?,
                 data: serde_json::from_str(&row.get::<_, String>(3)?).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
                 })?,
                 revision: u64::try_from(row.get::<_, i64>(4)?).map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
@@ -891,9 +904,10 @@ impl Database {
                 // reenvían para que una restauración no quede invisible.
                 movement.deleted_at.is_none()
                     || movement.created_at.timestamp_millis() > since_ms
-                    || movement.deleted_at.as_ref().is_some_and(|deleted_at| {
-                        deleted_at.timestamp_millis() > since_ms
-                    })
+                    || movement
+                        .deleted_at
+                        .as_ref()
+                        .is_some_and(|deleted_at| deleted_at.timestamp_millis() > since_ms)
             })
             .collect::<Vec<_>>();
         // list_records ya limita la consulta a la sucursal activa. Iterar los
@@ -914,9 +928,10 @@ impl Database {
         business_records.retain(|record| {
             record.created_at.timestamp_millis() > since_ms
                 || record.updated_at.timestamp_millis() > since_ms
-                || record.deleted_at.as_ref().is_some_and(|deleted_at| {
-                    deleted_at.timestamp_millis() > since_ms
-                })
+                || record
+                    .deleted_at
+                    .as_ref()
+                    .is_some_and(|deleted_at| deleted_at.timestamp_millis() > since_ms)
         });
         let mut tombstones = Vec::new();
         for product in list_all_products_conn(self.conn())?
@@ -992,7 +1007,7 @@ impl Database {
         }
         let (actor_role, can_manage_users) = {
             let actor = self
-                .find_user_by_id(&actor_id)?
+                .find_user_by_id(actor_id)?
                 .ok_or(AppError::Unauthorized)?;
             if !actor.active {
                 return Err(AppError::Unauthorized);
@@ -1114,11 +1129,14 @@ impl Database {
                 // Los registros operativos referencia sucursales: se insertan
                 // después de crear las sucursales del respaldo.
                 for record in &backup.business_records {
-                    let module = crate::business::Module::parse(&record.module)
-                        .ok_or_else(|| AppError::Validation("Módulo operativo no válido en el respaldo".into()))?;
+                    let module =
+                        crate::business::Module::parse(&record.module).ok_or_else(|| {
+                            AppError::Validation("Módulo operativo no válido en el respaldo".into())
+                        })?;
                     let normalized = crate::business::normalize_data(module, record.data.clone())?;
-                    let data = serde_json::to_string(&normalized)
-                        .map_err(|error| AppError::Validation(format!("Registro de respaldo inválido: {error}")))?;
+                    let data = serde_json::to_string(&normalized).map_err(|error| {
+                        AppError::Validation(format!("Registro de respaldo inválido: {error}"))
+                    })?;
                     tx.execute(
                         "INSERT INTO business_records(module,id,branch_id,data,revision,created_at,updated_at,deleted_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                         params![
@@ -1314,11 +1332,9 @@ impl Database {
                         continue;
                     }
                     let user_exists: Option<i64> = tx
-                        .query_row(
-                            "SELECT 1 FROM users WHERE id=?1",
-                            params![user_id],
-                            |row| row.get(0),
-                        )
+                        .query_row("SELECT 1 FROM users WHERE id=?1", params![user_id], |row| {
+                            row.get(0)
+                        })
                         .optional()?;
                     let branch_exists: Option<i64> = tx
                         .query_row(
@@ -1334,11 +1350,11 @@ impl Database {
                         )?;
                     }
                 }
-                if !backup.users.is_empty()
-                    && crate::db::count_active_administrators_conn(tx)? == 0
+                if !backup.users.is_empty() && crate::db::count_active_administrators_conn(tx)? == 0
                 {
                     return Err(AppError::Conflict(
-                        "El respaldo debe conservar al menos un Admin activo con users_manage".into(),
+                        "El respaldo debe conservar al menos un Admin activo con users_manage"
+                            .into(),
                     ));
                 }
                 // Una restauración legacy o un usuario omitido reciben la
@@ -1396,10 +1412,10 @@ impl Database {
         if !actor.active {
             return Err(AppError::Unauthorized);
         }
-        let role = Role::parse(&actor.role)
-            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
-        let include_accounts = role == Role::Admin
-            && actor.has_capability(Capability::UsersManage)?;
+        let role =
+            Role::parse(&actor.role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        let include_accounts =
+            role == Role::Admin && actor.has_capability(Capability::UsersManage)?;
         let mut backup = backup_all(self.conn())?;
         if !include_accounts {
             backup.users.clear();
@@ -1654,7 +1670,9 @@ mod tests {
         let jefe = db.backup_for_actor("jefe").unwrap();
         assert!(jefe.users.is_empty());
         assert!(jefe.operation_receipts.is_empty());
-        assert!(!serde_json::to_string(&jefe).unwrap().contains("password_hash"));
+        assert!(!serde_json::to_string(&jefe)
+            .unwrap()
+            .contains("password_hash"));
     }
 
     #[test]
@@ -1677,7 +1695,9 @@ mod tests {
         assert!(db.find_user_by_id("jefe").unwrap().is_some());
         let branch_exists: i64 = db
             .conn()
-            .query_row("SELECT 1 FROM branches WHERE id='branch-2'", [], |row| row.get(0))
+            .query_row("SELECT 1 FROM branches WHERE id='branch-2'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(branch_exists, 1);
         let sessions: i64 = db
@@ -1719,11 +1739,9 @@ mod tests {
         assert!(db.find_user_by_id("new-admin").unwrap().is_some());
         let actor_session: Option<i64> = db
             .conn()
-            .query_row(
-                "SELECT 1 FROM sessions WHERE user_id='admin'",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT 1 FROM sessions WHERE user_id='admin'", [], |row| {
+                row.get(0)
+            })
             .optional()
             .unwrap();
         assert!(actor_session.is_some());

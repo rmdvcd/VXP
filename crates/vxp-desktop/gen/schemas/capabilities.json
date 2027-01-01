@@ -1,1 +1,1 @@
-{}
+{"desktop":{"identifier":"desktop","description":"Permite la IPC de gestión de la pantalla local de Conexión; las ventanas del panel PWA no reciben esta capability.","local":true,"windows":["connections"],"permissions":["core:default","allow-desktop-start"]}}

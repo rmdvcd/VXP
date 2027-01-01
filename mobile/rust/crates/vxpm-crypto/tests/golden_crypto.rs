@@ -2,12 +2,12 @@
 // test:TST-04, test:RUST-04
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde::Deserialize;
 use vxpm_core::Hex;
 use vxpm_crypto::{
     hash_dispositivo, hash_sha256, huella_comando, Aead, ClaveAead, ClavePublicaEd25519,
     ClaveSecretaEd25519, FirmaEd25519, NonceAead, Signer,
 };
-use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct VectoresCrypto {

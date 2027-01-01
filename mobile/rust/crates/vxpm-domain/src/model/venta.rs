@@ -1,10 +1,8 @@
 // DB-06, DB-07, ARQ-06, MOD-02
 //! Modelos inmutables de `Venta`, `DetalleVenta` (snapshot) y `MetodoPago`.
 
-use vxpm_core::{
-    AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError, OperacionId,
-};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, OperacionId, VXPMError};
 
 use crate::validacion::{texto_opcional, texto_requerido};
 

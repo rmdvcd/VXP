@@ -510,7 +510,7 @@ fn convertir_columna_a_milesimas(tx: &Transaction, table: &str, column: &str) ->
         .collect::<Result<Vec<_>, _>>()?;
     for (rowid, unidades) in rows {
         let milesimas = unidades
-            .checked_mul(i64::from(vxp_contracts::FACTOR_CANTIDAD))
+            .checked_mul(vxp_contracts::FACTOR_CANTIDAD)
             .ok_or_else(|| {
                 AppError::Internal(format!(
                     "La cantidad de {table}.{column} en rowid {rowid} desborda la escala 3"
@@ -658,12 +658,7 @@ fn migrate_v7_inner(conn: &mut Connection) -> AppResult<()> {
 fn migrate_v8_inner(conn: &mut Connection) -> AppResult<()> {
     let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    ensure_column(
-        &tx,
-        "stock_movements",
-        "deleted_at",
-        "INTEGER",
-    )?;
+    ensure_column(&tx, "stock_movements", "deleted_at", "INTEGER")?;
     let user_sql: String = tx.query_row(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'",
         [],
@@ -672,7 +667,13 @@ fn migrate_v8_inner(conn: &mut Connection) -> AppResult<()> {
     // Las bases interim pueden declarar v8 con el CHECK legacy. Reconstruimos
     // sólo cuando hace falta, sin perder sesiones, overrides ni asignaciones.
     let canonical_roles = [
-        "admin", "jefe", "supervisor", "economico", "contador", "auditor", "almacenero",
+        "admin",
+        "jefe",
+        "supervisor",
+        "economico",
+        "contador",
+        "auditor",
+        "almacenero",
         "vendedor",
     ];
     let has_all_canonical_roles = canonical_roles

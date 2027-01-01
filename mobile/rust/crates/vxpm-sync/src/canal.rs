@@ -6,13 +6,13 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq as _;
 use vxpm_core::{AppResult, Hex, VXPMError};
 use vxpm_crypto::{
     hash_con_dominio, llenar_aleatorio, Aead, ClaveAead, ClavePublicaEd25519, FirmaEd25519,
     NonceAead, Signer, LONGITUD_CLAVE_ED25519, LONGITUD_FIRMA_ED25519,
 };
-use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq as _;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::qr::IdentidadSync;
@@ -346,8 +346,7 @@ impl<S: Read + Write> CanalCifrado<S> {
             prueba_servidor_hex: Hex::codificar(&prueba_s),
             firma_hex: Hex::codificar(firma_s.como_bytes()),
         };
-        let resp_bytes =
-            serde_json::to_vec(&resp).map_err(|_| VXPMError::SyncHandshakeFallido)?;
+        let resp_bytes = serde_json::to_vec(&resp).map_err(|_| VXPMError::SyncHandshakeFallido)?;
         escribir_frame_crudo(&mut stream, TIPO_HANDSHAKE, &resp_bytes)?;
 
         let claves = ClavesSesion::derivar(
@@ -567,8 +566,8 @@ fn leer_frame_crudo<R: Read>(r: &mut R) -> AppResult<(u8, Vec<u8>)> {
         .map_err(|e| VXPMError::SyncTransporte {
             detalle: e.kind().to_string(),
         })?;
-    let total = usize::try_from(u32::from_be_bytes(len_buf))
-        .map_err(|_| VXPMError::SyncFrameInvalido)?;
+    let total =
+        usize::try_from(u32::from_be_bytes(len_buf)).map_err(|_| VXPMError::SyncFrameInvalido)?;
     if total == 0 || total > MAX_FRAME_BYTES + 1 {
         return Err(VXPMError::SyncFrameInvalido);
     }

@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
@@ -21,8 +22,7 @@ use crate::{
         authenticate, authenticate_admin, capabilities_for, create_session, encode_capabilities,
         encode_permissions, ensure_capability_delegation, ensure_override_delegation,
         hash_password, hash_token, require_any_capability, require_capability, verify_password,
-        AuthUser,
-        BOOTSTRAP_ADMIN_PIN, BOOTSTRAP_ADMIN_USERNAME, DUMMY_PASSWORD_HASH,
+        AuthUser, BOOTSTRAP_ADMIN_PIN, BOOTSTRAP_ADMIN_USERNAME, DUMMY_PASSWORD_HASH,
     },
     business::{self, CashAction, Module},
     db::{Summary, UserRecord},
@@ -55,8 +55,7 @@ const AUTH_BODY_BYTES: usize = 4_096;
 pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 fn is_pin(value: &str, digits: u8) -> bool {
-    value.chars().count() == usize::from(digits)
-        && value.bytes().all(|byte| byte.is_ascii_digit())
+    value.chars().count() == usize::from(digits) && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn validate_credentials(request: &CredentialsRequest, setup: bool) -> AppResult<()> {
@@ -67,9 +66,7 @@ fn validate_credentials(request: &CredentialsRequest, setup: bool) -> AppResult<
         )));
     }
     let password_length = request.password.chars().count();
-    if password_length > MAX_PASSWORD_CHARS
-        || (setup && !is_pin(&request.password, 6))
-    {
+    if password_length > MAX_PASSWORD_CHARS || (setup && !is_pin(&request.password, 6)) {
         return Err(AppError::Validation(if setup {
             "El PIN del administrador debe tener 6 dígitos numéricos".to_owned()
         } else {
@@ -140,8 +137,8 @@ fn validate_new_user(request: &UserRequest) -> AppResult<()> {
             "El usuario debe tener entre 1 y {MAX_USERNAME_CHARS} caracteres"
         )));
     }
-    let role = Role::parse(&request.role)
-        .ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+    let role =
+        Role::parse(&request.role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
     if role.is_legacy() {
         return Err(AppError::Validation(
             "Las altas nuevas solo admiten los ocho roles de la matriz".into(),
@@ -401,17 +398,12 @@ struct UserRequest {
 /// Distingue una actualización omitida de un `null` explícito. En la API de
 /// usuarios, omitido y `null` conservan el override; `reset_permissions`
 /// quita el override y una lista combinada con reset se rechaza.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 enum PermissionUpdate {
+    #[default]
     Omitted,
     Null,
     Values(Vec<String>),
-}
-
-impl Default for PermissionUpdate {
-    fn default() -> Self {
-        Self::Omitted
-    }
 }
 
 impl<'de> Deserialize<'de> for PermissionUpdate {
@@ -594,7 +586,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reservations", get(list_reservations))
         .route("/api/reservations/{id}", delete(release_reservation))
         .route("/api/movements", get(list_movements))
-        .route("/api/movements/{id}", get(get_movement).delete(delete_movement))
+        .route(
+            "/api/movements/{id}",
+            get(get_movement).delete(delete_movement),
+        )
         .route("/api/movements/{id}/restore", post(restore_movement))
         .route("/api/movements/{id}/purge", delete(purge_movement))
         .route(
@@ -621,16 +616,30 @@ pub fn router(state: AppState) -> Router {
         .route("/api/backup", get(backup).post(create_backup))
         .route("/api/backup/restore", post(restore_backup))
         .route("/api/system/health", get(system_health))
-        .route("/api/business/{module}", get(list_business).post(create_business))
+        .route(
+            "/api/business/{module}",
+            get(list_business).post(create_business),
+        )
         .route(
             "/api/business/{module}/{id}",
-            get(get_business).put(update_business).delete(delete_business),
+            get(get_business)
+                .put(update_business)
+                .delete(delete_business),
         )
-        .route("/api/business/{module}/{id}/restore", post(restore_business))
+        .route(
+            "/api/business/{module}/{id}/restore",
+            post(restore_business),
+        )
         .route("/api/business/{module}/{id}/close", post(close_business))
         .route("/api/business/{module}/{id}/reopen", post(reopen_business))
-        .route("/api/business/fiados/{id}/movements", post(add_fiado_movement))
-        .route("/api/business/monedas/{id}/convert", post(convert_business_money))
+        .route(
+            "/api/business/fiados/{id}/movements",
+            post(add_fiado_movement),
+        )
+        .route(
+            "/api/business/monedas/{id}/convert",
+            post(convert_business_money),
+        )
         .route("/api/business/impresiones/{id}/print", get(print_business))
         .route("/api/reports/summary", get(summary))
         .route("/api/reports/low-stock", get(low_stock))
@@ -651,7 +660,7 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn api_not_found() -> StatusCode {
+async fn api_not_found(_body: Bytes) -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
@@ -695,8 +704,7 @@ async fn setup(
         }
     }
     // No mantenemos el Mutex de SQLite mientras Argon2 ocupa un worker.
-    let password_hash = offload_blocking(|| hash_password(BOOTSTRAP_ADMIN_PIN))
-        .await?;
+    let password_hash = offload_blocking(|| hash_password(BOOTSTRAP_ADMIN_PIN)).await?;
     let mut db = state.db()?;
     // La segunda comprobación cierra la carrera entre dos instalaciones.
     if db.user_count()? != 0 {
@@ -777,10 +785,7 @@ async fn owner_setup(
         }
         return Err(AppError::Unauthorized);
     };
-    if !admin.active
-        || Role::parse(&admin.role) != Some(Role::Admin)
-        || !valid
-    {
+    if !admin.active || Role::parse(&admin.role) != Some(Role::Admin) || !valid {
         if let Some(retry_after) =
             register_auth_failure(&state, &key, &admin.id, &normalized, "owner_setup")?
         {
@@ -909,8 +914,7 @@ async fn list_branches(
     let assigned = db.branch_ids_for_user(&user.id)?;
     let mut branches = db.list_branches()?;
     branches.retain(|branch| {
-        branch.active
-            && (user.role == Role::Admin || assigned.contains(&branch.id))
+        branch.active && (user.role == Role::Admin || assigned.contains(&branch.id))
     });
     let requested = headers
         .get("x-branch-id")
@@ -1090,7 +1094,10 @@ async fn list_product_trash(
     let db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_capability(&user, Capability::InventoryRead)?;
-    require_any_capability(&user, &[Capability::ProductsTrash, Capability::ProductsPurge])?;
+    require_any_capability(
+        &user,
+        &[Capability::ProductsTrash, Capability::ProductsPurge],
+    )?;
     Ok(Json(business::list_product_trash(&db)?))
 }
 
@@ -1146,7 +1153,10 @@ async fn list_movements(
     require_capability(&user, Capability::MovementsRead)?;
     let include_deleted = query.include_deleted.unwrap_or(false);
     if include_deleted {
-        require_any_capability(&user, &[Capability::MovementsWrite, Capability::MovementsPurge])?;
+        require_any_capability(
+            &user,
+            &[Capability::MovementsWrite, Capability::MovementsPurge],
+        )?;
     }
     Ok(Json(business::list_movements(&db, include_deleted)?))
 }
@@ -1161,7 +1171,10 @@ async fn get_movement(
     require_capability(&user, Capability::MovementsRead)?;
     let movement = business::get_movement(&db, &id)?;
     if movement.deleted_at.is_some() {
-        require_any_capability(&user, &[Capability::MovementsWrite, Capability::MovementsPurge])?;
+        require_any_capability(
+            &user,
+            &[Capability::MovementsWrite, Capability::MovementsPurge],
+        )?;
     }
     Ok(Json(movement))
 }
@@ -1505,7 +1518,9 @@ async fn sync_changes(
         changes.products.retain(|product| {
             product.branch_id == branch && (product.active || can_view_product_trash)
         });
-        changes.reservations.retain(|reservation| reservation.branch_id == branch);
+        changes
+            .reservations
+            .retain(|reservation| reservation.branch_id == branch);
         changes.transfers.retain(|transfer| {
             transfer.from_branch_id == branch || transfer.to_branch_id == branch
         });
@@ -1518,7 +1533,9 @@ async fn sync_changes(
         changes.stock_movements.clear();
     } else {
         changes.sales.retain(|sale| sale.branch_id == branch);
-        changes.sale_details.retain(|detail| detail.sale.branch_id == branch);
+        changes
+            .sale_details
+            .retain(|detail| detail.sale.branch_id == branch);
         changes.stock_movements.retain(|movement| {
             movement.branch_id == branch
                 && (movement.deleted_at.is_none() || can_view_movement_trash)
@@ -1527,7 +1544,9 @@ async fn sync_changes(
     if !can_read_customers {
         changes.customers.clear();
     } else {
-        changes.customers.retain(|contact| contact.branch_id == branch);
+        changes
+            .customers
+            .retain(|contact| contact.branch_id == branch);
     }
     changes.business_records.retain(|record| {
         if record.branch_id != branch {
@@ -1542,8 +1561,9 @@ async fn sync_changes(
     changes.branches.retain(|branch| {
         branch.active && (can_manage_branches || assigned_branches.contains(&branch.id))
     });
-    changes.tombstones.retain(|tombstone| {
-        match tombstone.entity_type.as_str() {
+    changes
+        .tombstones
+        .retain(|tombstone| match tombstone.entity_type.as_str() {
             "product" => can_read_inventory,
             "customer" => can_read_customers,
             "stock_movement" => can_read_movements,
@@ -1551,8 +1571,7 @@ async fn sync_changes(
                 .strip_prefix("business:")
                 .and_then(Module::parse)
                 .is_some_and(|module| user.has_capability(module.read_capability())),
-        }
-    });
+        });
     Ok(Json(changes))
 }
 
@@ -1590,8 +1609,8 @@ async fn create_user(
         authenticate_admin(&db, authorization(&headers))?
     };
     validate_new_user(&request)?;
-    let requested_role = Role::parse(&request.role)
-        .ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
+    let requested_role =
+        Role::parse(&request.role).ok_or_else(|| AppError::Validation("Rol no válido".into()))?;
     if requested_role == Role::Admin && actor.role != Role::Admin {
         return Err(AppError::Forbidden);
     }
@@ -1637,10 +1656,6 @@ async fn update_user(
     Path(id): Path<String>,
     Json(request): Json<UserUpdateRequest>,
 ) -> AppResult<Json<UserResponse>> {
-    let actor = {
-        let db = state.db()?;
-        authenticate_admin(&db, authorization(&headers))?
-    };
     let role_for_password = {
         let db = state.db()?;
         let target = db.find_user_by_id(&id)?.ok_or(AppError::NotFound)?;
@@ -1928,7 +1943,10 @@ async fn backup(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     let db = state.db()?;
     let user = authenticate(&db, authorization(&headers))?;
     require_capability(&user, Capability::BackupCreate)?;
-    Ok(json_download("vxp-backup.json", db.backup_for_actor(&user.id)?))
+    Ok(json_download(
+        "vxp-backup.json",
+        db.backup_for_actor(&user.id)?,
+    ))
 }
 
 async fn restore_backup(
@@ -2069,7 +2087,7 @@ async fn delete_business(
         )?));
     }
     module.authorize_write(&user)?;
-    Ok(Json(serde_json::to_value(business::soft_delete_record(
+    let record = business::soft_delete_record(
         &mut db,
         module,
         &id,
@@ -2077,7 +2095,11 @@ async fn delete_business(
         &user.id,
         operation_key.as_deref(),
         &body,
-    )?)?))
+    )?;
+    let value = serde_json::to_value(record).map_err(|error| {
+        AppError::Internal(format!("No se pudo serializar el registro: {error}"))
+    })?;
+    Ok(Json(value))
 }
 
 async fn restore_business(
@@ -2193,7 +2215,10 @@ async fn convert_business_money(
     if record.deleted_at.is_some() {
         return Err(AppError::Conflict("La tasa está en la papelera".into()));
     }
-    let data = record.data.as_object().ok_or_else(|| AppError::Internal("Tasa sin contenido válido".into()))?;
+    let data = record
+        .data
+        .as_object()
+        .ok_or_else(|| AppError::Internal("Tasa sin contenido válido".into()))?;
     let rate = data
         .get("rate_millionths")
         .and_then(serde_json::Value::as_i64)
@@ -2218,7 +2243,9 @@ async fn print_business(
     require_capability(&user, Capability::AuditRead)?;
     let record = business::get_record(&db, Module::Impresiones, &id)?;
     if record.deleted_at.is_some() {
-        return Err(AppError::Conflict("La impresión está en la papelera".into()));
+        return Err(AppError::Conflict(
+            "La impresión está en la papelera".into(),
+        ));
     }
     let html = business::render_print(&record)?;
     let mut response = html.into_response();
@@ -2236,9 +2263,21 @@ async fn system_health(
     let db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_capability(&user, Capability::SystemHealthRead)?;
-    let users: i64 = db.conn().query_row("SELECT COUNT(*) FROM users WHERE active=1", [], |row| row.get(0))?;
-    let branches: i64 = db.conn().query_row("SELECT COUNT(*) FROM branches WHERE active=1", [], |row| row.get(0))?;
-    let records: i64 = db.conn().query_row("SELECT COUNT(*) FROM business_records WHERE deleted_at IS NULL", [], |row| row.get(0))?;
+    let users: i64 =
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM users WHERE active=1", [], |row| {
+                row.get(0)
+            })?;
+    let branches: i64 =
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM branches WHERE active=1", [], |row| {
+                row.get(0)
+            })?;
+    let records: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM business_records WHERE deleted_at IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(Json(json!({
         "status": "ok",
         "database": "ok",
@@ -2249,10 +2288,7 @@ async fn system_health(
     })))
 }
 
-async fn create_backup(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+async fn create_backup(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let db = state.db()?;
     let user = authorize(&db, &headers)?;
     require_capability(&user, Capability::BackupCreate)?;
@@ -2261,7 +2297,11 @@ async fn create_backup(
         .map_err(|_| AppError::Internal("No se pudo serializar el respaldo".into()))?;
     db.conn().execute(
         "INSERT INTO backup_history(id,created_at,body) VALUES(?1,?2,?3)",
-        rusqlite::params![uuid::Uuid::new_v4().to_string(), chrono::Utc::now().timestamp_millis(), body],
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            chrono::Utc::now().timestamp_millis(),
+            body
+        ],
     )?;
     record_audit_conn(db.conn(), &user.id, "create_backup", "backup", "current")?;
     Ok(json_download("vxp-backup.json", backup))
@@ -2329,8 +2369,7 @@ fn authorize(db: &crate::db::Database, headers: &HeaderMap) -> AppResult<AuthUse
         .optional()?
         == Some(1);
     if !branch_active
-        || (user.role != Role::Admin
-            && !assigned.iter().any(|candidate| candidate == &branch))
+        || (user.role != Role::Admin && !assigned.iter().any(|candidate| candidate == &branch))
     {
         return Err(AppError::Forbidden);
     }
@@ -2539,7 +2578,7 @@ mod tests {
         );
 
         let list: UserUpdateRequest =
-            serde_json::from_str(r#"{"permissions":["VENTAS","sales"]}"#).unwrap();
+            serde_json::from_str(r#"{"permissions":["SALES","sales"]}"#).unwrap();
         assert_eq!(
             resolve_permission_update(list.permissions, false).unwrap(),
             Some(Some("[\"sales\"]".to_owned()))

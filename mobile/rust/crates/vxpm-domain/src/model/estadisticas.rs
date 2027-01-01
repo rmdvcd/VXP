@@ -1,8 +1,8 @@
 // RUST-02, MOD-01, LOC-04
 //! Modelos de estadísticas, período, Top 3 y consolidado multi-local.
 
-use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError};
 
 /// Intervalo cerrado `[desde, hasta]` para reportes y gráficos (`MOD-01`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,8 +95,8 @@ impl ResumenGeneral {
         if self.cantidad_ventas == 0 {
             return Ok(Cup::CERO);
         }
-        let divisor = i64::try_from(self.cantidad_ventas)
-            .map_err(|_| VXPMError::DesbordamientoMonetario)?;
+        let divisor =
+            i64::try_from(self.cantidad_ventas).map_err(|_| VXPMError::DesbordamientoMonetario)?;
         self.total_ventas()?.dividir_entero(divisor)
     }
 }

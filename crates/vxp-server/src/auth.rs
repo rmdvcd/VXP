@@ -13,8 +13,8 @@ use rand::{rngs::OsRng, RngCore};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use vxp_web_core::model::{
-    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, Capability, Permission,
-    Role,
+    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, Capability,
+    Permission, Role,
 };
 
 use crate::{
@@ -94,7 +94,9 @@ fn requested_capabilities(values: &[String]) -> AppResult<BTreeSet<Capability>> 
         if let Some(capability) = Capability::parse(value) {
             capabilities.insert(capability);
         } else if let Some(permission) = Permission::parse(value) {
-            capabilities.extend(capabilities_for_legacy_permissions(&BTreeSet::from([permission])));
+            capabilities.extend(capabilities_for_legacy_permissions(&BTreeSet::from([
+                permission,
+            ])));
         } else {
             return Err(AppError::Internal(format!(
                 "Permiso de usuario desconocido: {value}"
@@ -122,7 +124,10 @@ pub fn capabilities_for(role: Role, overrides: Option<&str>) -> AppResult<BTreeS
 }
 
 fn is_reserved_capability(capability: Capability) -> bool {
-    matches!(capability, Capability::CashReopen | Capability::LicenseDelete)
+    matches!(
+        capability,
+        Capability::CashReopen | Capability::LicenseDelete
+    )
 }
 
 /// Normaliza un override antes de persistirlo. Los permisos legacy distintos
@@ -144,7 +149,8 @@ pub(crate) fn normalize_override_for_storage(
             }
         } else if let Some(permission) = Permission::parse(&value) {
             if permission == Permission::Administration {
-                let administrative = capabilities_for_legacy_permissions(&BTreeSet::from([permission]));
+                let administrative =
+                    capabilities_for_legacy_permissions(&BTreeSet::from([permission]));
                 for capability in administrative {
                     // Un override heredado no debe reactivar capacidades
                     // reservadas al promocionar. Sólo un override nuevo y
@@ -183,7 +189,10 @@ pub fn ensure_override_delegation(actor_role: Role, overrides: Option<&str>) -> 
     };
     for value in override_values(raw)? {
         if let Some(capability) = Capability::parse(&value) {
-            if matches!(capability, Capability::CashReopen | Capability::LicenseDelete) {
+            if matches!(
+                capability,
+                Capability::CashReopen | Capability::LicenseDelete
+            ) {
                 return Err(AppError::Forbidden);
             }
         } else if Permission::parse(&value).is_none() {
@@ -620,25 +629,10 @@ mod tests {
     fn developer_capabilities_cannot_be_delegated_by_jefe() {
         let technical = BTreeSet::from([Capability::CashReopen, Capability::LicenseDelete]);
         let jefe_capabilities = Role::Jefe.capabilities();
-        assert!(ensure_capability_delegation(
-            Role::Jefe,
-            &jefe_capabilities,
-            &technical,
-        )
-        .is_err());
-        assert!(ensure_capability_delegation(
-            Role::Admin,
-            &BTreeSet::new(),
-            &technical,
-        )
-        .is_ok());
+        assert!(ensure_capability_delegation(Role::Jefe, &jefe_capabilities, &technical,).is_err());
+        assert!(ensure_capability_delegation(Role::Admin, &BTreeSet::new(), &technical,).is_ok());
         let commercial = BTreeSet::from([Capability::SalesWrite, Capability::UsersManage]);
-        assert!(ensure_capability_delegation(
-            Role::Jefe,
-            &jefe_capabilities,
-            &commercial,
-        )
-        .is_ok());
+        assert!(ensure_capability_delegation(Role::Jefe, &jefe_capabilities, &commercial,).is_ok());
 
         // Tener users_manage no autoriza a delegar capacidades que el actor no
         // posee, aunque el destino tenga ese rol por defecto.

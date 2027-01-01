@@ -1,9 +1,9 @@
 // DB-13, DB-15, LOC-06, RUST-03
 //! Repositorio de histórico de precios por local y fichas de costo *append-only* (`PrecioRepo`).
 
+use rusqlite::{params, Connection, OptionalExtension as _};
 use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId};
 use vxpm_domain::model::{FichaCosto, PrecioHistorico};
-use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::error_sql::mapear_error;
 

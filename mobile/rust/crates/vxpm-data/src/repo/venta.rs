@@ -1,11 +1,9 @@
 // DB-06, DB-07, ARQ-06, LOC-02, RUST-03
 //! Repositorio inmutable de ventas y líneas snapshot (`VentaRepo`).
 
-use vxpm_core::{
-    AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError, OperacionId,
-};
-use vxpm_domain::model::{DatosTransferencia, DetalleVenta, MetodoPago, Venta};
 use rusqlite::{params, Connection, OptionalExtension as _, Row};
+use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, OperacionId, VXPMError};
+use vxpm_domain::model::{DatosTransferencia, DetalleVenta, MetodoPago, Venta};
 
 use crate::conexion::en_savepoint;
 use crate::error_sql::mapear_error;
@@ -30,8 +28,7 @@ impl<'a> VentaRepo<'a> {
         let (metodo_sql, tx_json) = match venta.metodo_pago() {
             MetodoPago::Efectivo => ("EFECTIVO", None),
             MetodoPago::Transferencia(datos) => {
-                let json =
-                    serde_json::to_string(datos).map_err(|_| VXPMError::BaseDatosError)?;
+                let json = serde_json::to_string(datos).map_err(|_| VXPMError::BaseDatosError)?;
                 ("TRANSFERENCIA", Some(json))
             }
         };

@@ -1,8 +1,8 @@
 // DB-10, MOD-09
 //! Entidad `ClienteFijo` con validación de carnet de identidad cubano (11 dígitos).
 
-use vxpm_core::{AppResult, EntidadId, LocalId};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, EntidadId, LocalId};
 
 use crate::validacion::{texto_requerido, validar_ci_cubano, validar_telefono_cuba};
 

@@ -2,9 +2,11 @@
 // test:RUST-06, test:BKP-01..11, test:SEC-02, test:SEC-09, test:TST-04
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+use serde_json::Value;
+use tempfile::tempdir;
 use vxpm_core::{
-    Cantidad, Clock, Cup, EntidadId, FixedClock, Hex, Instante, LocalId, VXPMError, NegocioId,
-    OperacionId, Rol,
+    Cantidad, Clock, Cup, EntidadId, FixedClock, Hex, Instante, LocalId, NegocioId, OperacionId,
+    Rol, VXPMError,
 };
 use vxpm_crypto::{hash_sha256, NonceAead, ParametrosKdf, SalKdf};
 use vxpm_data::{BaseDatos, ClaveBaseDatos};
@@ -19,8 +21,6 @@ use vxpm_respaldo::{
     restaurar_negocio_en_memoria, BanderaCancelacion, OpcionesExportacion, PoliticaContrasena,
     RespaldoPrevio, MAGIC_RESPALDO, TAMANO_CHUNK_MIN, VERSION_FORMATO_RESPALDO,
 };
-use serde_json::Value;
-use tempfile::tempdir;
 
 const GOLDEN_JSON: &str = include_str!("../../../tests/golden/respaldo.json");
 
@@ -142,10 +142,7 @@ fn vector_golden_cabecera_aad_y_kdf_minimo() {
     );
     let mut con_extra = arch1;
     con_extra.push(0x00);
-    assert_eq!(
-        importar(&con_extra, pass),
-        Err(VXPMError::RespaldoCorrupto)
-    );
+    assert_eq!(importar(&con_extra, pass), Err(VXPMError::RespaldoCorrupto));
 }
 
 /// `test:BKP-02`, `test:BKP-04`, `test:BKP-05`, `test:BKP-09` — múltiples *chunks*,

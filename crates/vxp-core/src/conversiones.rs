@@ -45,10 +45,30 @@ macro_rules! conversion_id_named {
 }
 
 conversion_id_named!(local_id_a_texto, local_id_desde_texto, LocalId, "LocalId");
-conversion_id_named!(entidad_id_a_texto, entidad_id_desde_texto, EntidadId, "EntidadId");
-conversion_id_named!(operacion_id_a_texto, operacion_id_desde_texto, OperacionId, "OperacionId");
-conversion_id_named!(dispositivo_id_a_texto, dispositivo_id_desde_texto, DispositivoId, "DispositivoId");
-conversion_id_named!(negocio_id_a_texto, negocio_id_desde_texto, NegocioId, "NegocioId");
+conversion_id_named!(
+    entidad_id_a_texto,
+    entidad_id_desde_texto,
+    EntidadId,
+    "EntidadId"
+);
+conversion_id_named!(
+    operacion_id_a_texto,
+    operacion_id_desde_texto,
+    OperacionId,
+    "OperacionId"
+);
+conversion_id_named!(
+    dispositivo_id_a_texto,
+    dispositivo_id_desde_texto,
+    DispositivoId,
+    "DispositivoId"
+);
+conversion_id_named!(
+    negocio_id_a_texto,
+    negocio_id_desde_texto,
+    NegocioId,
+    "NegocioId"
+);
 
 /// Los centavos son la representación canónica de `Cup`; no hay multiplicación.
 #[must_use]
@@ -87,9 +107,7 @@ pub fn cantidad_a_entero(valor: Cantidad) -> Result<i64, ConversionError> {
         CantidadError::FraccionNoRepresentable { milesimas } => {
             ConversionError::FraccionNoRepresentable { milesimas }
         }
-        CantidadError::Desbordamiento => ConversionError::Desbordamiento {
-            campo: "cantidad",
-        },
+        CantidadError::Desbordamiento => ConversionError::Desbordamiento { campo: "cantidad" },
     })
 }
 
@@ -97,9 +115,7 @@ pub fn cantidad_a_entero(valor: Cantidad) -> Result<i64, ConversionError> {
 pub fn cantidad_desde_entero(valor: i64) -> Result<Cantidad, ConversionError> {
     entero_a_milesimas(valor)
         .map(Cantidad::desde_milesimas)
-        .map_err(|_| ConversionError::Desbordamiento {
-            campo: "cantidad",
-        })
+        .map_err(|_| ConversionError::Desbordamiento { campo: "cantidad" })
 }
 
 #[must_use]
@@ -109,17 +125,15 @@ pub const fn instante_a_epoch_ms(valor: Instante) -> i64 {
 
 /// Reconstruye un instante validando el rango aceptado por el reloj heredado.
 pub fn instante_desde_epoch_ms(valor: i64) -> Result<Instante, ConversionError> {
-    Instante::desde_epoch_ms(valor).map_err(|_| ConversionError::TimestampInvalido {
-        epoch_ms: valor,
-    })
+    Instante::desde_epoch_ms(valor)
+        .map_err(|_| ConversionError::TimestampInvalido { epoch_ms: valor })
 }
 
 /// Conversión UTC explicitada para los DTO que usan `chrono`.
 pub fn instante_a_chrono(valor: Instante) -> Result<DateTime<Utc>, ConversionError> {
     let epoch_ms = valor.epoch_ms();
-    DateTime::<Utc>::from_timestamp_millis(epoch_ms).ok_or(
-        ConversionError::TimestampInvalido { epoch_ms },
-    )
+    DateTime::<Utc>::from_timestamp_millis(epoch_ms)
+        .ok_or(ConversionError::TimestampInvalido { epoch_ms })
 }
 
 /// Conversión UTC explicitada desde los DTO que usan `chrono`.
@@ -155,7 +169,10 @@ mod tests {
             Err(ConversionError::FraccionNoRepresentable { milesimas: 1_250 })
         ));
         assert_eq!(cantidad_desde_milesimas(1_250), fraccion);
-        assert_eq!(cantidad_a_entero(Cantidad::desde_milesimas(2_000)).unwrap(), 2);
+        assert_eq!(
+            cantidad_a_entero(Cantidad::desde_milesimas(2_000)).unwrap(),
+            2
+        );
         assert_eq!(cantidad_desde_entero(-2).unwrap().milesimas(), -2_000);
         assert!(cantidad_desde_entero(i64::MAX).is_err());
     }

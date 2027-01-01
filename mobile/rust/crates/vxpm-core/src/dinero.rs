@@ -54,8 +54,7 @@ pub fn redondear_half_up_i128(numerador: i128, divisor: i128) -> AppResult<i128>
         if magnitud == i128::MIN.unsigned_abs() {
             return Ok(i128::MIN);
         }
-        let positivo =
-            i128::try_from(magnitud).map_err(|_| VXPMError::DesbordamientoMonetario)?;
+        let positivo = i128::try_from(magnitud).map_err(|_| VXPMError::DesbordamientoMonetario)?;
         Ok(-positivo)
     } else {
         i128::try_from(magnitud).map_err(|_| VXPMError::DesbordamientoMonetario)
@@ -122,9 +121,7 @@ impl Cup {
         } else {
             base.checked_add(extra)
         };
-        total
-            .map(Self)
-            .ok_or(VXPMError::DesbordamientoMonetario)
+        total.map(Self).ok_or(VXPMError::DesbordamientoMonetario)
     }
 
     /// Parsea un texto en pesos cubanos aceptando `.` o `,` como separador decimal,

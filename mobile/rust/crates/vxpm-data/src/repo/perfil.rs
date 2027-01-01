@@ -1,9 +1,9 @@
 // DB-11, DB-12, LOC-02, RUST-03
 //! Repositorio de perfil único (`id = 1`) y cuentas de cobro del negocio (`tarjeta`/`telefono`).
 
+use rusqlite::{params, Connection, OptionalExtension as _};
 use vxpm_core::{AppResult, EntidadId, LocalId, VXPMError};
 use vxpm_domain::model::{Perfil, TarjetaCobro, TelefonoCobro};
-use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::error_sql::mapear_error;
 use crate::repo::{modo_uso_a_sql, rol_a_sql, sql_a_modo_uso, sql_a_rol};

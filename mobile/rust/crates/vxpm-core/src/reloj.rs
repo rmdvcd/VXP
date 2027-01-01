@@ -74,9 +74,7 @@ impl Instante {
 
     /// Diferencia `self - otro` en milisegundos.
     pub fn diferencia_ms(self, otro: Self) -> AppResult<i64> {
-        self.0
-            .checked_sub(otro.0)
-            .ok_or(VXPMError::RelojInvalido)
+        self.0.checked_sub(otro.0).ok_or(VXPMError::RelojInvalido)
     }
 
     /// Convierte el instante a fecha y hora local de `America/Havana`.

@@ -162,8 +162,7 @@ fn escribir_opt_instante(buf: &mut Vec<u8>, valor: Option<Instante>) {
 fn escribir_lista_ordenada(buf: &mut Vec<u8>, elementos: &[String]) -> AppResult<()> {
     let mut ordenados: Vec<&str> = elementos.iter().map(String::as_str).collect();
     ordenados.sort_unstable();
-    let count =
-        u32::try_from(ordenados.len()).map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
+    let count = u32::try_from(ordenados.len()).map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
     buf.extend_from_slice(&count.to_be_bytes());
     for item in ordenados {
         escribir_str(buf, item)?;

@@ -1,8 +1,8 @@
 // RUST-02, DB-02
 //! Contratos base de casos de uso y advertencias no bloqueantes de dominio.
 
-use vxpm_core::{AppResult, Cup};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cup};
 
 /// Contrato genérico de caso de uso puro del dominio (`RUST-02`).
 pub trait UseCase<Entrada, Salida> {

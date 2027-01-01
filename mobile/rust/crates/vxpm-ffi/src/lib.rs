@@ -11,17 +11,18 @@ pub mod error;
 pub mod nucleo;
 
 pub use dto::{
-    AplicarSubTokenEntrada, AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
-    ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto, ConfigurarSyncEntrada, ConflictoSyncDto,
-    ConsolidadoDto, CrearClienteEntrada, CrearInsumoEntrada, CrearProductoEntrada,
-    CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto, DetalleVentaDto,
-    EstadoComandoSyncDto, EstadoLicenciaDto, EstadoSyncDto, EstadoTurnoDto, InfoNucleoDto,
-    InsumoDto, LineaVentaEntrada, LocalActivoDto, LocalDto, MetodoPagoDto, ModoTransporteDto,
-    ModoUsoDto, PerfilDto, PoliticaConflictoDto, PrecioHistoricoDto, ProductoDto, QrVinculacionDto,
-    RegistrarVentaEntrada, RegistroAuditoriaDto, ResolucionConflictoDto, RespaldoExportadoDto,
-    ResultadoProductoDto, ResultadoRespaldoDto, ResultadoSyncDto, ResumenLocalDto,
-    RevincularEntrada, RolDto, ServicioDto, TarjetaCobroDto, TelefonoCobroDto, TipoLicenciaDto,
-    TurnoDto, VentaDto, VinculacionDto, VincularSecundariaEntrada, MAX_BYTES_RESPALDO_FFI,
+    AbrirTurnoEntrada, AnuncioPrincipalDto, AplicarSubTokenEntrada, AvisoSyncDto,
+    CerrarTurnoEntrada, ClienteFijoDto, ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto,
+    ConfigurarSyncEntrada, ConflictoSyncDto, ConsolidadoDto, CrearClienteEntrada,
+    CrearInsumoEntrada, CrearProductoEntrada, CrearServicioEntrada, DenominacionConteoDto,
+    DestinoRaizDto, DetalleVentaDto, EstadoComandoSyncDto, EstadoLicenciaDto, EstadoSyncDto,
+    EstadoTurnoDto, InfoNucleoDto, InsumoDto, LineaVentaEntrada, LocalActivoDto, LocalDto,
+    MetodoPagoDto, ModoTransporteDto, ModoUsoDto, PerfilDto, PoliticaConflictoDto,
+    PrecioHistoricoDto, ProductoDto, QrVinculacionDto, RegistrarVentaEntrada, RegistroAuditoriaDto,
+    ResolucionConflictoDto, RespaldoExportadoDto, ResultadoProductoDto, ResultadoRespaldoDto,
+    ResultadoSyncDto, ResumenLocalDto, RevincularEntrada, RolDto, ServicioDto, TarjetaCobroDto,
+    TelefonoCobroDto, TipoLicenciaDto, TurnoDto, VentaDto, VinculacionDto,
+    VincularSecundariaEntrada, MAX_BYTES_RESPALDO_FFI,
 };
 pub use dto::{EstadoActualizacionDto, InfoActualizacionDto};
 pub use error::{FfiResult, VXPMError};

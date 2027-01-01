@@ -6,7 +6,7 @@ use serde_json::Value;
 use uuid::Uuid;
 use vxp_web_core::{
     extra::{ReservationConsumption, StockReservation, StockTransfer},
-    model::{Capability, CoreError, Product, Role},
+    model::{CoreError, Product, Role},
 };
 
 use crate::{

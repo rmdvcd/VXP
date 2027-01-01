@@ -1,10 +1,8 @@
 // DB-16, DB-18, SYN-07, SYN-14, USR-06, USR-07
 //! Modelos de bandeja de comandos de sincronización y vinculación de dispositivos.
 
-use vxpm_core::{
-    AppResult, DispositivoId, EntidadId, Hex, Instante, LocalId, VXPMError, Rol,
-};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, DispositivoId, EntidadId, Hex, Instante, LocalId, Rol, VXPMError};
 
 use crate::validacion::texto_requerido;
 

@@ -5,10 +5,10 @@
 //! Todos los artefactos firmados portan su firma `Ed25519` de 64 bytes separada del payload;
 //! este módulo **nunca** genera firmas (`LIC-02`, `REG-07`).
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Instante, LocalId, VXPMError};
 use vxpm_crypto::{Aead, ClaveAead, FirmaEd25519, NonceAead, LONGITUD_NONCE_AEAD};
 use vxpm_domain::model::TipoLicencia;
-use serde::{Deserialize, Serialize};
 
 use crate::aad::{
     construir_aad_licencia, construir_aad_revocaciones, construir_aad_solicitud,
@@ -76,9 +76,7 @@ impl PayloadLicencia {
             (TipoLicencia::Perpetua, Some(_)) | (_, None) => {
                 Err(VXPMError::LicenciaFormatoInvalido)
             }
-            (_, Some(vence)) if vence <= self.emitida_en => {
-                Err(VXPMError::LicenciaFormatoInvalido)
-            }
+            (_, Some(vence)) if vence <= self.emitida_en => Err(VXPMError::LicenciaFormatoInvalido),
             (_, Some(_)) => Ok(()),
         }
     }
@@ -113,8 +111,8 @@ impl CodigoLicencia {
     /// Serializa a cadena `GL1.<payload_b64u>.<firma_b64u>`.
     pub fn codificar(&self) -> AppResult<String> {
         self.payload.validar_estructura()?;
-        let json = serde_json::to_vec(&self.payload)
-            .map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
+        let json =
+            serde_json::to_vec(&self.payload).map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
         Ok(format!(
             "{PREFIJO_CODIGO_LICENCIA}.{}.{}",
             codificar_b64u(&json),
@@ -172,8 +170,8 @@ impl LicenciaCorta {
     pub fn codificar(&self) -> AppResult<String> {
         let gl1_payload = serde_json::to_vec(&self.codigo_completo.payload)
             .map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
-        let len_u16 = u16::try_from(gl1_payload.len())
-            .map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
+        let len_u16 =
+            u16::try_from(gl1_payload.len()).map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
         let mut crudo = Vec::with_capacity(2 + gl1_payload.len() + 64);
         crudo.extend_from_slice(&len_u16.to_be_bytes());
         crudo.extend_from_slice(&gl1_payload);
@@ -396,8 +394,7 @@ impl SubToken {
     /// Codifica en formato `GLT1.<payload_b64u>.<firma_b64u>`.
     pub fn codificar(&self) -> AppResult<String> {
         let _ = self.payload.aad_canonico()?;
-        let json =
-            serde_json::to_vec(&self.payload).map_err(|_| VXPMError::SubTokenInvalido)?;
+        let json = serde_json::to_vec(&self.payload).map_err(|_| VXPMError::SubTokenInvalido)?;
         Ok(format!(
             "{PREFIJO_SUBTOKEN}.{}.{}",
             codificar_b64u(&json),
@@ -411,12 +408,10 @@ impl SubToken {
         if partes.len() != 3 || partes[0] != PREFIJO_SUBTOKEN {
             return Err(VXPMError::SubTokenInvalido);
         }
-        let payload_bytes =
-            decodificar_b64u(partes[1]).map_err(|_| VXPMError::SubTokenInvalido)?;
-        let firma_bytes =
-            decodificar_b64u(partes[2]).map_err(|_| VXPMError::SubTokenInvalido)?;
-        let firma = FirmaEd25519::desde_slice(&firma_bytes)
-            .map_err(|_| VXPMError::SubTokenInvalido)?;
+        let payload_bytes = decodificar_b64u(partes[1]).map_err(|_| VXPMError::SubTokenInvalido)?;
+        let firma_bytes = decodificar_b64u(partes[2]).map_err(|_| VXPMError::SubTokenInvalido)?;
+        let firma =
+            FirmaEd25519::desde_slice(&firma_bytes).map_err(|_| VXPMError::SubTokenInvalido)?;
         let payload: PayloadSubToken =
             serde_json::from_slice(&payload_bytes).map_err(|_| VXPMError::SubTokenInvalido)?;
         let _ = payload.aad_canonico()?;
@@ -474,8 +469,8 @@ impl ListaRevocaciones {
     /// Codifica en formato `GLV1.<payload_b64u>.<firma_b64u>`.
     pub fn codificar(&self) -> AppResult<String> {
         let _ = self.payload.aad_canonico()?;
-        let json = serde_json::to_vec(&self.payload)
-            .map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
+        let json =
+            serde_json::to_vec(&self.payload).map_err(|_| VXPMError::LicenciaFormatoInvalido)?;
         Ok(format!(
             "{PREFIJO_REVOCACIONES}.{}.{}",
             codificar_b64u(&json),

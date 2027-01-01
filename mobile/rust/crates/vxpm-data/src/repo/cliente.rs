@@ -1,9 +1,9 @@
 // DB-10, LOC-02, RUST-03
 //! Repositorio de clientes fijos con unicidad `(local_id, ci)`.
 
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
 use vxpm_core::{AppResult, EntidadId, LocalId, VXPMError};
 use vxpm_domain::model::ClienteFijo;
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::error_sql::mapear_error;
 use crate::repo::{bool_a_sql, sql_a_bool};

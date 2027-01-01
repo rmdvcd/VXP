@@ -2,8 +2,8 @@
 // test:TST-04, test:ARQ-06, test:RUST-01
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use vxpm_core::{redondear_half_up_i128, Cantidad, Cup};
 use serde::Deserialize;
+use vxpm_core::{redondear_half_up_i128, Cantidad, Cup};
 
 #[derive(Deserialize)]
 struct VectoresDinero {

@@ -4,9 +4,9 @@
 //! No expone operaciones `UPDATE` ni `DELETE`; además los triggers de `SQLCipher`
 //! abortan cualquier intento de alteración directa (`MVX_INMUTABLE:auditoria`).
 
+use rusqlite::{params, Connection, Row};
 use vxpm_core::{AppResult, EntidadId, Instante, LocalId, VXPMError};
 use vxpm_domain::model::{AccionAuditoria, RegistroAuditoria};
-use rusqlite::{params, Connection, Row};
 
 use crate::error_sql::mapear_error;
 

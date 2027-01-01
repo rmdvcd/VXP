@@ -27,7 +27,7 @@ pub use sync::SyncRepo;
 pub use turno::TurnoRepo;
 pub use venta::VentaRepo;
 
-use vxpm_core::{AppResult, VXPMError, ModoUso, Rol};
+use vxpm_core::{AppResult, ModoUso, Rol, VXPMError};
 
 /// Convierte `bool` a entero `SQLite` (`0` o `1`).
 pub(crate) const fn bool_a_sql(valor: bool) -> i64 {

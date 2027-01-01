@@ -83,10 +83,11 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 - [x] Tauri admite los envoltorios Desktop de Windows y Linux; VXP-M usa UniFFI aislado en `mobile/` y no Appetize.
 - [x] Las rutas de emparejamiento web se retiraron; el flujo QR heredado de VXP-M queda aislado y pendiente de validación nativa.
 - [x] Productos, stock, ventas, reportes, autenticación y offline conservan sus flujos web.
-- [x] `Cargo.lock` validado con Cargo (`--locked --offline`) en el árbol de trabajo del `2026-12-28`; no se regeneró.
-- [x] `rustfmt`, `cargo check/test/clippy`: ejecutados el `2026-12-28` en Windows con Rust `1.100.1`; 49/49 pruebas y Clippy sin advertencias con `-D warnings`.
-- [x] Validación web del working tree (`check`, pruebas, cobertura, build, contrato, contraste y E2E) ejecutada el `2026-12-28`; no sustituye la validación nativa de Desktop.
-- [ ] EXE portable actual compilado en Windows, ejecutado con primaria y secundaria, y smoke test de administración, datos comerciales compartidos y conectividad PWA/móvil: no ejecutado en la pasada del árbol actual.
+- [x] `Cargo.lock` actualizado y validado con Cargo (`--locked`) en el árbol de trabajo del `2026-12-31`.
+- [x] `rustfmt`, `cargo check/test/clippy`: ejecutados el `2026-12-31` en Windows con Rust `1.100.1`; 88/88 pruebas, Clippy con `-D warnings` OK y advertencia `missing_docs` solo en la dependencia de ruta móvil `vxpm-core`.
+- [x] Validación web del working tree (`check`, 149/149 pruebas con cobertura, build, contrato OpenAPI 53/53, contraste 40 pares y E2E Playwright) ejecutada el `2026-12-31`.
+- [x] Servidor Rust/SQLite ejecutado en Windows con base temporal, seed demo de dos años (`applied=True`, 14 productos, 1648 ventas), PWA mismo origen y 5 proxies Node demo contra la API autenticada; no sustituye la validación del EXE.
+- [x] EXE portable release actual compilado en Windows y ejecutado con una primaria y cinco secundarias (`artifacts/desktop-smoke.json`); smoke de autenticación compartida, producto compartido, PWA, ausencia de SQLite local y venta idempotente sin duplicar stock. El icono y la bandeja requieren revisión manual.
 - [ ] AppImage actual compilado en Linux y smoke test de primaria/secundaria: pendiente de ejecutar en un host con Rust y dependencias GUI.
 - [ ] Icono tray, menú **Abrir panel, Conexiones, Ajustes y Salir** y cierre a tray verificados visualmente en Windows y Linux: pendientes de validación nativa.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
@@ -95,7 +96,7 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 - [ ] Compilación y pruebas Rust, Gradle/Kotlin y Swift/Xcode ejecutadas en CI o hosts nativos.
 - [ ] Migración validada de respaldos a `.vxpm`, conservando copias de seguridad y verificación de integridad.
 
-Las casillas anteriores describen la validación del árbol actual, no la evidencia histórica. `AGENTE.md` conserva resultados de PC del `2026-12-25` para Rust y Desktop, pero esos resultados no marcan estas casillas como verificadas. La fila de E2E histórica citaba `review-modules.spec.ts`, archivo inexistente en `apps/web/tests`; la ejecución del `2026-12-28` solo cubrió `critical-flow.spec.ts`. El detalle de entorno, comandos y salidas está en `AGENTE.md`.
+Las casillas anteriores describen la validación del árbol de trabajo del `2026-12-31` (HEAD `c603931d6733932c24586642b70923403e88f5ef` con cambios sin confirmar), no la evidencia histórica. El detalle de entorno, comandos y salidas saneadas está en `AGENTE.md`. AppImage, icono/bandeja, revisión manual de accesibilidad, compilaciones nativas Rust/Gradle/Swift de VXP-M y migración a `.vxpm` siguen pendientes de validación nativa.
 
 ## 9. Ejecución y evidencia
 

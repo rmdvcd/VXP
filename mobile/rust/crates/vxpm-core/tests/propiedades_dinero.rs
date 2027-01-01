@@ -2,9 +2,9 @@
 // test:TST-03, test:ARQ-06, test:RUST-01
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use vxpm_core::{redondear_half_up_i128, Cantidad, Cup};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
+use vxpm_core::{redondear_half_up_i128, Cantidad, Cup};
 
 fn rango_cup() -> impl Strategy<Value = i64> {
     -1_000_000_000_000i64..=1_000_000_000_000i64

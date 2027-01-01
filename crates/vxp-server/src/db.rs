@@ -541,7 +541,10 @@ impl Database {
         // fábrica. Una base legacy con datos no se expone con el PIN público.
         let is_new = path != Path::new(":memory:")
             && (!path.exists()
-                || path.metadata().map(|metadata| metadata.len() == 0).unwrap_or(false));
+                || path
+                    .metadata()
+                    .map(|metadata| metadata.len() == 0)
+                    .unwrap_or(false));
         let conn = if path == Path::new(":memory:") {
             Connection::open_in_memory()?
         } else {
@@ -770,8 +773,7 @@ impl Database {
                 .ok_or_else(|| AppError::Internal("Rol del actor desconocido".into()))?;
             crate::auth::ensure_override_delegation(actor_role, permission_overrides)?;
             let actor_capabilities = actor.capabilities()?;
-            let capabilities =
-                crate::auth::capabilities_for(parsed_role, permission_overrides)?;
+            let capabilities = crate::auth::capabilities_for(parsed_role, permission_overrides)?;
             crate::auth::ensure_capability_delegation(
                 actor_role,
                 &actor_capabilities,
@@ -897,8 +899,7 @@ impl Database {
     /// en el suyo. Las cuentas Admin permanecen como metadatos de protección, pero
     /// la actualización las rechaza para cualquier actor que no sea Admin.
     pub fn list_users_for_actor(&self, actor_id: &str) -> AppResult<Vec<UserRecord>> {
-        let actor = find_user_by_id_conn(&self.conn, actor_id)?
-            .ok_or(AppError::Unauthorized)?;
+        let actor = find_user_by_id_conn(&self.conn, actor_id)?.ok_or(AppError::Unauthorized)?;
         if !actor.active || !actor.has_capability(Capability::UsersManage)? {
             return Err(AppError::Forbidden);
         }
@@ -990,14 +991,10 @@ impl Database {
         let previous_capabilities = target.capabilities()?;
         // Jefe administra el negocio y sus empleados, pero no las cuentas
         // técnicas Admin del desarrollador ni puede crear nuevas cuentas Admin.
-        if actor_role != Role::Admin
-            && (target_role == Role::Admin || parsed_role == Role::Admin)
-        {
+        if actor_role != Role::Admin && (target_role == Role::Admin || parsed_role == Role::Admin) {
             return Err(AppError::Forbidden);
         }
-        if actor_role != Role::Admin
-            && !user_scope_contains_actor_conn(&tx, actor_id, id)?
-        {
+        if actor_role != Role::Admin && !user_scope_contains_actor_conn(&tx, actor_id, id)? {
             return Err(AppError::Forbidden);
         }
         // Guardamos siempre el código canónico persistido por `Role::parse`.
@@ -1918,8 +1915,8 @@ pub(crate) fn count_active_administrators_conn(conn: &Connection) -> AppResult<i
         .collect::<Result<Vec<_>, _>>()?;
     let mut count = 0_i64;
     for user in users {
-        let role = Role::parse(&user.role)
-            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        let role =
+            Role::parse(&user.role).ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
         // Jefe y los empleados delegados con users_manage no sustituyen a la
         // cuenta técnica Admin del desarrollador.
         if role == Role::Admin && user.has_capability(Capability::UsersManage)? {
@@ -2181,6 +2178,10 @@ mod tests {
                 "PRAGMA foreign_keys=OFF;
                  DELETE FROM user_branch_assignments;
                  DROP TABLE branches;
+                 DROP TABLE schema_metadata;
+                 DROP TABLE business_records;
+                 ALTER TABLE sale_items DROP COLUMN product_codigo_barras;
+                 ALTER TABLE products DROP COLUMN codigo_barras;
                  PRAGMA user_version=5;",
             )
             .unwrap();
@@ -2191,7 +2192,16 @@ mod tests {
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, crate::migrations::SCHEMA_VERSION);
+        let scale: String = db
+            .conn()
+            .query_row(
+                "SELECT value FROM schema_metadata WHERE key='quantity_scale'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(scale, "3");
         assert_eq!(
             db.conn()
                 .query_row("SELECT COUNT(*) FROM branches WHERE id='main'", [], |row| {
@@ -2251,14 +2261,14 @@ mod tests {
 
         // Con otro administrador activo se permite la auto-degradación de rol.
         let demoted = db
-            .update_user(&first.id, &first.id, Some("reader"), None, None)
+            .update_user(&first.id, &first.id, Some("vendedor"), None, None)
             .unwrap();
-        assert_eq!(demoted.role, "reader");
+        assert_eq!(demoted.role, "vendedor");
 
         let mut single = Database::in_memory().unwrap();
         let only = single.create_user("only", "hash".into(), "admin").unwrap();
         assert!(single
-            .update_user(&only.id, &only.id, Some("reader"), None, None)
+            .update_user(&only.id, &only.id, Some("vendedor"), None, None)
             .is_err());
         // Jefe hereda users_manage, pero no sustituye a la cuenta técnica Admin.
         assert!(single
@@ -2269,7 +2279,9 @@ mod tests {
     #[test]
     fn jefe_gestiona_empleados_pero_no_cuentas_admin() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
         let employee = db
             .create_user("empleado", "hash-empleado".into(), "vendedor")
@@ -2290,7 +2302,9 @@ mod tests {
     #[test]
     fn jefe_sanea_overrides_reservados_sin_bloquear_cuenta() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
         let target = db
             .create_user_with_permissions(
@@ -2333,15 +2347,8 @@ mod tests {
         ));
 
         // Admin puede retirar el override; después Jefe puede gestionar la cuenta.
-        db.update_user_with_permissions(
-            &admin.id,
-            &target.id,
-            None,
-            None,
-            None,
-            Some(None),
-        )
-        .unwrap();
+        db.update_user_with_permissions(&admin.id, &target.id, None, None, None, Some(None))
+            .unwrap();
         assert!(db
             .update_user(&jefe.id, &target.id, Some("supervisor"), None, None)
             .is_ok());
@@ -2350,7 +2357,9 @@ mod tests {
     #[test]
     fn promocion_no_reactiva_un_umbrella_legacy_conservado() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let target = db
             .create_user_with_permissions(
                 "empleado-legacy",
@@ -2396,7 +2405,9 @@ mod tests {
     #[test]
     fn branch_assignment_checks_actor_scope_and_admin_accounts() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
         let employee = db
             .create_user("empleado", "hash-empleado".into(), "vendedor")
@@ -2412,43 +2423,35 @@ mod tests {
 
         // Admin puede ampliar el ámbito del Jefe; después Jefe sólo puede
         // moverse dentro de las sucursales que él mismo tiene asignadas.
-        db.set_user_branches(
-            &admin.id,
-            &jefe.id,
-            &[main.clone(), second_id.clone()],
-        )
-        .unwrap();
-        db.set_user_branches(&admin.id, &employee.id, &[main.clone()])
+        db.set_user_branches(&admin.id, &jefe.id, &[main.clone(), second_id.clone()])
+            .unwrap();
+        db.set_user_branches(&admin.id, &employee.id, std::slice::from_ref(&main))
             .unwrap();
         assert!(matches!(
-            db.set_user_branches(&reader.id, &employee.id, &[main.clone()]),
+            db.set_user_branches(&reader.id, &employee.id, std::slice::from_ref(&main)),
             Err(AppError::Forbidden)
         ));
         assert_eq!(
             db.branch_ids_for_user(&employee.id).unwrap(),
             vec![main.clone()]
         );
-        db.set_user_branches(
-            &jefe.id,
-            &employee.id,
-            &[main.clone(), second_id.clone()],
-        )
-        .unwrap();
+        db.set_user_branches(&jefe.id, &employee.id, &[main.clone(), second_id.clone()])
+            .unwrap();
         assert!(matches!(
-            db.set_user_branches(&jefe.id, &employee.id, &[outside_id.clone()]),
+            db.set_user_branches(&jefe.id, &employee.id, std::slice::from_ref(&outside_id)),
             Err(AppError::Forbidden)
         ));
         assert!(matches!(
-            db.set_user_branches(&jefe.id, &admin.id, &[main.clone()]),
+            db.set_user_branches(&jefe.id, &admin.id, std::slice::from_ref(&main)),
             Err(AppError::Forbidden)
         ));
 
         // Aunque el usuario objetivo tenga una sucursal externa, Jefe no puede
         // usar esa asignación como puerta para salir de su ámbito.
-        db.set_user_branches(&admin.id, &employee.id, &[outside_id.clone()])
+        db.set_user_branches(&admin.id, &employee.id, std::slice::from_ref(&outside_id))
             .unwrap();
         assert!(matches!(
-            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            db.set_user_branches(&jefe.id, &employee.id, std::slice::from_ref(&main)),
             Err(AppError::Forbidden)
         ));
 
@@ -2458,7 +2461,7 @@ mod tests {
         // Sin sucursales activas el objetivo no puede ocultarse detrás de una
         // asignación externa para eludir el alcance del Jefe.
         assert!(matches!(
-            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            db.set_user_branches(&jefe.id, &employee.id, std::slice::from_ref(&main)),
             Err(AppError::Forbidden)
         ));
         assert!(matches!(
@@ -2470,7 +2473,9 @@ mod tests {
     #[test]
     fn branch_assignment_ignores_inactive_actor_scope() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
         let employee = db
             .create_user("empleado", "hash-empleado".into(), "vendedor")
@@ -2479,35 +2484,34 @@ mod tests {
         let main = "main".to_owned();
         let second_id = second.id.clone();
 
-        db.set_user_branches(&admin.id, &jefe.id, &[second_id.clone()])
+        db.set_user_branches(&admin.id, &jefe.id, std::slice::from_ref(&second_id))
             .unwrap();
-        db.set_user_branches(&admin.id, &employee.id, &[main.clone()])
+        db.set_user_branches(&admin.id, &employee.id, std::slice::from_ref(&main))
             .unwrap();
         db.conn()
             .execute("UPDATE branches SET active=0 WHERE id=?1", [&second_id])
             .unwrap();
 
         assert!(matches!(
-            db.set_user_branches(&jefe.id, &employee.id, &[main.clone()]),
+            db.set_user_branches(&jefe.id, &employee.id, std::slice::from_ref(&main)),
             Err(AppError::Forbidden)
         ));
-        assert_eq!(
-            db.branch_ids_for_user(&employee.id).unwrap(),
-            vec![main]
-        );
+        assert_eq!(db.branch_ids_for_user(&employee.id).unwrap(), vec![main]);
     }
 
     #[test]
     fn jefe_scopes_user_creation_updates_and_listing() {
         let mut db = Database::in_memory().unwrap();
-        let admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
         let outside_employee = db
             .create_user("externo", "hash-externo".into(), "vendedor")
             .unwrap();
         let second = db.create_branch("Sólo del Jefe").unwrap();
         let second_id = second.id.clone();
-        db.set_user_branches(&admin.id, &jefe.id, &[second_id.clone()])
+        db.set_user_branches(&admin.id, &jefe.id, std::slice::from_ref(&second_id))
             .unwrap();
 
         assert!(matches!(
@@ -3014,7 +3018,9 @@ mod tests {
     #[test]
     fn delegation_is_limited_to_new_capabilities_the_actor_has() {
         let mut db = Database::in_memory().unwrap();
-        let _admin = db.create_user("admin", "hash-admin".into(), "admin").unwrap();
+        let _admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
         let restricted = db
             .create_user_with_permissions(
                 "restricted-manager",
@@ -3157,7 +3163,7 @@ mod tests {
         let result = db.update_user_with_permissions(
             &actor.id,
             &actor.id,
-            Some("reader"),
+            Some("vendedor"),
             None,
             None,
             Some(Some("[]")),

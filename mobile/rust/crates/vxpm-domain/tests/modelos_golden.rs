@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use proptest::prelude::*;
 use vxpm_core::{
     AppResult, Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, Instante, LocalId,
-    VXPMError, ModoUso, OperacionId, Rol,
+    ModoUso, OperacionId, Rol, VXPMError,
 };
 use vxpm_domain::model::{
     calcular_stock, consolidar_resumenes, AccionAuditoria, ClienteFijo, ComandoSync, ConteoCaja,
@@ -18,7 +19,6 @@ use vxpm_domain::model::{
     TipoMovimientoStock, TopProducto, Turno, UnidadMedida, Venta, Vinculacion, DURACION_TRIAL_DIAS,
 };
 use vxpm_domain::{AdvertenciaDominio, ResultadoConAvisos, UseCase};
-use proptest::prelude::*;
 
 fn reloj_demo() -> FixedClock {
     FixedClock::desde_epoch_ms(1_768_496_400_000).unwrap()

@@ -4,8 +4,8 @@
 //! Catálogo confirmado por el dueño (`LIC-04`, 2026-12-06):
 //! `MENSUAL`, `TRIMESTRAL`, `ANUAL`, `PERPETUA` y `Trial` de 15 días.
 
-use vxpm_core::{AppResult, EntidadId, Hex, Instante, VXPMError};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, EntidadId, Hex, Instante, VXPMError};
 
 use crate::validacion::texto_opcional;
 

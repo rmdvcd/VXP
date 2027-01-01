@@ -1,9 +1,9 @@
 // DB-01, LOC-01, RUST-03
 //! Repositorio `CRUD` de locales comerciales exigiendo siempre mínimo 1 local activo.
 
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
 use vxpm_core::{AppResult, Instante, LocalId, VXPMError};
 use vxpm_domain::model::Local;
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::error_sql::mapear_error;
 use crate::repo::{bool_a_sql, sql_a_bool};

@@ -8,8 +8,8 @@
 #![deny(clippy::float_arithmetic)]
 
 pub mod model;
-pub mod vxpm_politicas;
 pub mod usecase;
 pub(crate) mod validacion;
+pub mod vxpm_politicas;
 
 pub use usecase::{AdvertenciaDominio, ResultadoConAvisos, UseCase};

@@ -6,6 +6,7 @@
 // test:RUST-05, test:LIC-01..16, test:SEC-03, test:TST-04, test:DIS-08
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+use serde_json::Value;
 use vxpm_core::{Clock, FixedClock, Hex, Instante, LocalId, VXPMError};
 use vxpm_crypto::{ClaveAead, ClaveSecretaEd25519, FirmaEd25519, NonceAead, Signer};
 use vxpm_domain::model::{EstadoLicenciaLocal, TipoLicencia, DURACION_TRIAL_DIAS};
@@ -18,7 +19,6 @@ use vxpm_licencia::{
     SolicitudCifrada, SubToken, TrustDirectory, VerificadorPermisoSecundaria,
     VERSION_PROTOCOLO_LICENCIA,
 };
-use serde_json::Value;
 
 const GOLDEN_JSON: &str = include_str!("../../../tests/golden/licencia.json");
 
@@ -195,10 +195,7 @@ fn codec_gl_round_trip_tamper_y_extraccion_usuario() {
     // Alterar tipo_solicitado (en AAD) falla al abrir.
     let mut sol_tamper = dec;
     sol_tamper.tipo_solicitado = TipoLicencia::Perpetua;
-    assert_eq!(
-        sol_tamper.abrir(&clave),
-        Err(VXPMError::CriptoDescifrado)
-    );
+    assert_eq!(sol_tamper.abrir(&clave), Err(VXPMError::CriptoDescifrado));
 }
 
 /// `test:LIC-03`, `test:LIC-07`, `test:LIC-08`, `test:LIC-11`, `test:LIC-12`, `test:LIC-14`, `test:LIC-16`

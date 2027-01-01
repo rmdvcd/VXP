@@ -6,9 +6,9 @@ use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Instante, VXPMError};
 use vxpm_crypto::llenar_aleatorio;
-use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::estado::ModoTransporte;
@@ -211,12 +211,8 @@ impl AnuncioPrincipal {
         }
         let puerto = puerto_tcp.ok_or(VXPMError::SyncFrameInvalido)?;
         let ip = host_ip.ok_or(VXPMError::SyncFrameInvalido)?;
-        let id = txt_map
-            .remove("id")
-            .ok_or(VXPMError::SyncFrameInvalido)?;
-        let negocio = txt_map
-            .remove("neg")
-            .unwrap_or_else(|| "VXPM".to_owned());
+        let id = txt_map.remove("id").ok_or(VXPMError::SyncFrameInvalido)?;
+        let negocio = txt_map.remove("neg").unwrap_or_else(|| "VXPM".to_owned());
         let transporte = match txt_map.get("modo").map(String::as_str) {
             Some("hotspot") => ModoTransporte::Hotspot,
             Some("relay") | Some("relay_e2ee") => ModoTransporte::RelayE2ee,

@@ -23,9 +23,7 @@ pub fn parsear_permiso(valor: &str) -> Option<PermisoOperativo> {
         "administration" | "administrador" | "administracion" | "administración" => {
             "administration"
         }
-        "management" | "gestion" | "gestión" | "stock" | "inventario" | "clientes" => {
-            "management"
-        }
+        "management" | "gestion" | "gestión" | "stock" | "inventario" | "clientes" => "management",
         "sales" | "ventas" | "vender" | "turno" | "caja" => "sales",
         "monitoring" | "monitoreo" | "reportes" => "monitoring",
         _ => return None,
@@ -37,11 +35,10 @@ pub fn parsear_permiso(valor: &str) -> Option<PermisoOperativo> {
 pub fn normalizar_permisos(valores: &[String]) -> AppResult<Vec<String>> {
     let mut normalizados = Vec::new();
     for valor in valores {
-        let permiso = parsear_permiso(valor).ok_or_else(|| {
-            VXPMError::PermisoOperativoInvalido {
+        let permiso =
+            parsear_permiso(valor).ok_or_else(|| VXPMError::PermisoOperativoInvalido {
                 permiso: valor.clone(),
-            }
-        })?;
+            })?;
         let codigo = permiso.as_str().to_owned();
         if !normalizados.contains(&codigo) {
             normalizados.push(codigo);
@@ -59,10 +56,8 @@ pub fn parsear_capacidad(valor: &str) -> Option<Capability> {
 pub fn normalizar_capacidades(valores: &[String]) -> AppResult<Vec<String>> {
     let mut normalizados = Vec::new();
     for valor in valores {
-        let capacidad = parsear_capacidad(valor).ok_or_else(|| {
-            VXPMError::CapacidadInvalida {
-                capacidad: valor.clone(),
-            }
+        let capacidad = parsear_capacidad(valor).ok_or_else(|| VXPMError::CapacidadInvalida {
+            capacidad: valor.clone(),
         })?;
         let codigo = capacidad.as_str().to_owned();
         if !normalizados.contains(&codigo) {
@@ -130,11 +125,7 @@ pub fn permisos_por_rol(rol: Rol) -> Vec<String> {
 }
 
 #[must_use]
-pub fn permiso_habilitado(
-    _rol: Rol,
-    permisos: &[String],
-    permiso: PermisoOperativo,
-) -> bool {
+pub fn permiso_habilitado(_rol: Rol, permisos: &[String], permiso: PermisoOperativo) -> bool {
     // El rol define los defaults cuando no existe configuración, pero una
     // lista explícita (incluida `[]`) siempre es la fuente efectiva.
     permisos
@@ -239,8 +230,14 @@ mod tests {
         assert_eq!(parsear_permiso("TURNO"), Some(Permission::Sales));
         assert_eq!(parsear_permiso("REPORTES"), Some(Permission::Monitoring));
         assert_eq!(Permission::Sales.as_str(), "sales");
-        assert_eq!(rol_comercial_base(Rol::Principal), vxp_contracts::Role::Jefe);
-        assert_eq!(rol_comercial_base(Rol::Secundaria), vxp_contracts::Role::Manager);
+        assert_eq!(
+            rol_comercial_base(Rol::Principal),
+            vxp_contracts::Role::Jefe
+        );
+        assert_eq!(
+            rol_comercial_base(Rol::Secundaria),
+            vxp_contracts::Role::Manager
+        );
         assert_eq!(
             permisos_por_rol(Rol::Principal),
             vxp_contracts::Role::Jefe
@@ -262,8 +259,16 @@ mod tests {
 
     #[test]
     fn una_lista_vacia_no_concede_acceso_a_ningun_rol() {
-        assert!(!permiso_habilitado(Rol::Secundaria, &[], PermisoOperativo::Sales));
-        assert!(!permiso_habilitado(Rol::Principal, &[], PermisoOperativo::Administration));
+        assert!(!permiso_habilitado(
+            Rol::Secundaria,
+            &[],
+            PermisoOperativo::Sales
+        ));
+        assert!(!permiso_habilitado(
+            Rol::Principal,
+            &[],
+            PermisoOperativo::Administration
+        ));
         assert!(permiso_habilitado(
             Rol::Principal,
             &["VENTAS".to_owned()],
@@ -292,9 +297,11 @@ mod tests {
         let vendedor = capacidades_por_rol(Role::Vendedor);
         assert!(vendedor.contains(&"sales_write".to_owned()));
         assert!(!vendedor.contains(&"stock_adjust".to_owned()));
-        assert!(capacidades_por_rol(Role::Supervisor)
-            .contains(&"stock_adjust".to_owned()));
-        assert!(capacidad_habilitada(&["STOCK_ADJUST".to_owned()], Capability::StockAdjust));
+        assert!(capacidades_por_rol(Role::Supervisor).contains(&"stock_adjust".to_owned()));
+        assert!(capacidad_habilitada(
+            &["STOCK_ADJUST".to_owned()],
+            Capability::StockAdjust
+        ));
         assert!(!capacidad_habilitada(&[], Capability::StockAdjust));
         assert_eq!(
             normalizar_capacidades(&["stock_adjust".to_owned(), "STOCK_ADJUST".to_owned()])

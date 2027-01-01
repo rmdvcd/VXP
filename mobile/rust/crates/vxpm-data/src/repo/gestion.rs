@@ -1,13 +1,13 @@
 // DB-14, LOC-02, RUST-03, ipv-pos.md §8.3
 //! Repositorio *append-only* de gestión de inventario y libro mayor `movimiento_stock`.
 
+use rusqlite::{params, Connection, OptionalExtension as _};
 use vxpm_core::{
-    AppResult, Cantidad, DispositivoId, EntidadId, Instante, LocalId, VXPMError, OperacionId,
+    AppResult, Cantidad, DispositivoId, EntidadId, Instante, LocalId, OperacionId, VXPMError,
 };
 use vxpm_domain::model::{
     GestionInventario, MovimientoStock, TipoGestionInventario, TipoMovimientoStock,
 };
-use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::conexion::en_savepoint;
 use crate::error_sql::mapear_error;

@@ -6,8 +6,8 @@
 
 use std::fmt;
 
-use vxpm_core::{AppResult, EntidadId, LocalId, ModoUso, Rol};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, EntidadId, LocalId, ModoUso, Rol};
 
 use crate::validacion::{
     texto_opcional, texto_requerido, validar_ci_cubano, validar_tarjeta_cobro,

@@ -1,8 +1,8 @@
 // DB-17, SEC-08
 //! Registro de auditoría *append-only* (inmutable y no borrable desde la UI).
 
-use vxpm_core::{AppResult, EntidadId, Instante, LocalId};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, EntidadId, Instante, LocalId};
 
 use crate::validacion::{texto_opcional, texto_requerido};
 

@@ -263,7 +263,9 @@ mod tests {
         );
         assert_eq!(
             Cantidad::desde_milesimas(1_500).exigir_entera(),
-            Err(VXPMError::CantidadInvalida { entrada: "1.5".to_owned() }),
+            Err(VXPMError::CantidadInvalida {
+                entrada: "1.5".to_owned()
+            }),
         );
     }
 

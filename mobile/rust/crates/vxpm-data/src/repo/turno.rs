@@ -1,11 +1,11 @@
 // DB-08, DB-09, LOC-07, USR-08, RUST-03
 //! Repositorio de turnos de caja (único abierto por local) y movimientos auditados (`TurnoRepo`).
 
-use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, VXPMError, OperacionId};
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
+use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, OperacionId, VXPMError};
 use vxpm_domain::model::{
     ConteoCaja, EstadoTurno, MovimientoCaja, ResumenTurno, TipoMovimientoCaja, Turno,
 };
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::error_sql::mapear_error;
 

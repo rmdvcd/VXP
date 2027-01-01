@@ -4,13 +4,11 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
-use vxpm_core::{
-    AppResult, DispositivoId, EntidadId, Hex, Instante, LocalId, VXPMError, Rol,
-};
+use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, DispositivoId, EntidadId, Hex, Instante, LocalId, Rol, VXPMError};
 use vxpm_crypto::{llenar_aleatorio, ClavePublicaEd25519};
 use vxpm_data::BaseDatos;
 use vxpm_domain::model::{EstadoComandoSync, EstadoTurno, Vinculacion};
-use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::bandeja::BandejaComandos;

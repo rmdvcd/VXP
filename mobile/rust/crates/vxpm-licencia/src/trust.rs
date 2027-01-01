@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Hex, Instante, VXPMError};
 use vxpm_crypto::{hash_sha256, ClavePublicaEd25519, Signer};
-use serde::{Deserialize, Serialize};
 
 use crate::codec::ListaRevocaciones;
 

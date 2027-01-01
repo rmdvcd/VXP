@@ -8,18 +8,60 @@
 
 ## Estado de la rama actual
 
-> Rama: `main`; commit base de esta edición: `301b5886823bc3ad850ff5e5265d5057685d712e` (merge del PR #36).
-> El árbol de trabajo añade correcciones sin confirmar para compilar con `rusqlite` 0.41
-> (`u64` ya no implementa `ToSql`: las revisiones se convierten con `db_revision`, se
-> reconoce `standard_cost_cents` en el cuerpo canónico de producto y se retiran una
-> variable mutable y una función sin uso). Las filas siguientes se ejecutaron sobre ese
-> árbol de trabajo, no sobre el commit base.
+> Rama: `main`; HEAD `c603931d6733932c24586642b70923403e88f5ef`.
+> El árbol de trabajo contiene correcciones y formato sin confirmar: compatibilidad con
+> `rusqlite` 0.41 y `Cargo.lock`, correcciones de Clippy y pruebas Rust (roles canónicos
+> `vendedor`, permiso `SALES`, migración v5 y drenaje del cuerpo en `api_not_found` para
+> que las secundarias Desktop devuelvan el 404 de la primaria), `cargo fmt --all` en el
+> workspace y sus dependencias de ruta móviles, y `scripts/test-desktop.ps1` ampliado con
+> `-SecondaryCount`. Las filas de la pasada 2026-12-31 se ejecutaron sobre ese árbol de
+> trabajo, no sobre el commit base. No se hicieron commits ni push.
 
-## Evidencia de la pasada actual — 2026-12-28
+## Evidencia de la pasada actual — 2026-12-31
+
+Entorno: Windows, PowerShell 7; Node.js `v26.15.0`, npm `12.2.3`, Rust/Cargo `1.100.1`,
+Python `3.14.11`, WebView2 `159.0.4402.78` y Chromium de Playwright. HEAD
+`c603931d6733932c24586642b70923403e88f5ef` con el árbol de trabajo descrito arriba.
+Los logs sanitizados de esta pasada están en `artifacts/host-*.log`,
+`artifacts/desktop-smoke.json`, `artifacts/desktop-primary.log` y
+`artifacts/desktop-secondary.log` (carpeta ignorada por Git); no incluyen contraseñas,
+tokens ni bases SQLite.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Dependencias web | `OK` | `npm --prefix apps/web ci --no-audit --no-fund`: instalación completada. |
+| Svelte y TypeScript | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias. |
+| Pruebas web y cobertura | `OK` | `npm --prefix apps/web run test:coverage`: 27 archivos, 149/149 pruebas; 81.47% statements, 70.4% branches, 82.11% functions, 85.34% lines. |
+| Build web | `OK` | `npm --prefix apps/web run build`: build de producción completado en `apps/web/build`. |
+| Pruebas Node de scripts | `OK` | `node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs scripts/backup-contract.test.mjs scripts/demo-authorization.test.mjs scripts/dev-api.test.mjs`: 29/29 pruebas. |
+| Seed demo dos años | `OK` | `node scripts/seed-demo.mjs --output artifacts/vxp-demo-2years.json`: 730 días, 14 productos activos, 8 clientes, 1648 ventas (14 canceladas), 2 sucursales, 21 reposiciones, 5 usuarios/instancias secundarias. |
+| Contrato OpenAPI | `OK` | `node scripts/check-api-contract.mjs`: 53 rutas Rust y 53 paths OpenAPI. |
+| Contraste WCAG | `OK` (automático) | `node scripts/check-contrast.mjs`: 40 pares, 0 FAIL. No sustituye la revisión manual de accesibilidad. |
+| API demo Node + Vite | `OK` (solo demo) | `scripts/dev-api.mjs` en `127.0.0.1:8787`: `/healthz` `status=ok database=ok (demo)`. Vite dev en `127.0.0.1:4175`: `/` 200 y proxy `/healthz` `ok`; `owner-setup` creó Jefe, producto `SMOKE-DEMO-1` creado y leído por el proxy. No valida Rust. |
+| Servidor Rust/SQLite | `OK` | `target/debug/vxp-server.exe` con `VXP_DB_PATH` temporal en `127.0.0.1:8787`: `/healthz` `status=ok database=ok`; PWA mismo origen `/`, `/sw.js`, `/manifest.webmanifest`, `/spa.html`, `/ventas.html` 200; `seed-demo.mjs --apply --replace` `applied=True products=14 sales=1648 users=10`; API autenticada Admin con 14 productos y 1648 ventas; `/api/no-existe` 404. Log `artifacts/host-rust-proxy-smoke.log`. |
+| Proxies Node demo (5) | `OK` (solo Node demo) | `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs` contra el servidor Rust anterior: 5/5 proxies con healthz, PWA, autenticación compartida y productos; POST en `8788` leído en `8792`. No son el EXE Desktop. |
+| Rust fmt | `OK` | `cargo fmt --all -- --check`: sin diferencias. |
+| Rust check | `OK` | `cargo check --workspace --locked`: compilación exitosa; única advertencia `missing_docs` en la dependencia de ruta `mobile/rust/crates/vxpm-core/src/rol.rs:128`. |
+| Rust test | `OK` | `cargo test --workspace --locked`: 88/88 pruebas (3 `vxp-contracts`, 3 `vxp-core`, 10 `vxp-desktop`, 62 `vxp-server`, 10 `vxp-web-core`). |
+| Rust clippy | `OK` | `cargo clippy --workspace --all-targets --locked -- -D warnings`: exit 0. |
+| Compilación servidor Rust | `OK` | `cargo build -p vxp-server --locked`: binario `target/debug/vxp-server.exe` compilado. |
+| EXE Desktop Windows | `OK` | `cargo build -p vxp-desktop --release --locked` (1m24s) y `./scripts/test-desktop.ps1 -SecondaryCount 5`: subsistema GUI 2, primaria `18787` (PID 18376) y 5 secundarias `15174`–`15178` (PIDs 16004/19088/16908/16012/16224) con healthz, PWA, autenticación compartida, producto `DESKTOP-1` y sin SQLite local. Evidencia `artifacts/desktop-smoke.json` (`secondaryCount: 5`). |
+| Venta idempotente Desktop (5 secundarias) | `OK` | Smoke adicional con el EXE release: primaria `18887`, secundarias `15274`–`15278`; venta repetida devolvió el mismo id, stock final 9000 por producto y sin SQLite/caché local; procesos y datos temporales eliminados. |
+| E2E Playwright | `OK` | `npm --prefix apps/web run test:e2e`: 1 prueba pasada (`tests/critical-flow.spec.ts:3`, flujo de producto y venta, 6.0s). |
+| Verificadores móviles estáticos | `OK` | `python -m unittest discover -s mobile/tools -p 'test_*.py' -v`: 13/13; `verificar_arquitectura.py`: OK; `verificar_textos.py`: OK (381 textos, 5 artefactos de diseño). |
+| Rust/Gradle/Swift nativos de VXP-M | `PENDIENTE` | No ejecutados en esta pasada; corresponden a CI o hosts nativos según la regla 9. |
+| actionlint | `OK` | Release oficial `v1.7.12` Windows amd64 con SHA-256 verificado (`6e7241b5…d22f6e9`): `actionlint .github/workflows/ci.yml .github/workflows/desktop.yml .github/workflows/mobile.yml` exit 0 sin hallazgos. |
+| zizmor | `OK` | `zizmor 1.33.1` instalado desde PyPI en venv temporal: `zizmor .github/workflows` exit 0, `No findings to report. Good job! (6 suppressed)` (modo offline). |
+| Auditorías npm | `OK` | `npm --prefix apps/web audit` y `npm --prefix apps/web audit --omit=dev`: `found 0 vulnerabilities` en ambas. |
+| cargo audit | `OK` (2 avisos permitidos) | `cargo-audit 0.23.0` instalado con `cargo install --locked`; `cargo audit --no-fetch --db <snapshot local del 2026-12-16>`: 1654 avisos, 486 dependencias, 0 vulnerabilidades y 2 avisos `unmaintained` permitidos (`chrono 0.4.46` RUSTSEC-2026-0543 y `rustls-pemfile 2.2.0` RUSTSEC-2025-0134), exit 0. La descarga de un snapshot nuevo desde GitHub no terminó en tiempo razonable. Log `artifacts/host-cargo-audit.log`. |
+| Revisión manual de accesibilidad y bandeja Desktop | `PENDIENTE` | No se hizo revisión manual de teclado, foco, temas claro/oscuro, reduced motion ni bandeja del EXE; contraste y E2E son automáticos. |
+
+## Evidencia histórica de la pasada anterior — 2026-12-28
 
 Entorno: Windows, PowerShell 7; Node.js `v26.15.0`, npm `12.2.3`, Rust `1.100.1`,
 Cargo `1.100.1`. La compilación Rust usó `--locked --offline` con un `CARGO_TARGET_DIR`
 y un `CARGO_HOME` temporales para no compartir bloqueos con otro proceso de Cargo.
+Esta tabla pertenece a una pasada anterior y no describe el HEAD actual.
 
 | Superficie | Resultado | Comando y salida observada |
 |---|---|---|
@@ -95,7 +137,7 @@ web (**OK**). La evidencia de `main` sobre Rust no se atribuye a este árbol.
 | `product-craft` | [`design-system.md`](design-system.md) centraliza tokens y reglas UI/UX/IX; conserva estados, feedback, accesibilidad y movimiento reducido. |
 | `security-baseline` | Conserva autorización en servidor, consultas parametrizadas, Argon2id, hash de tokens, CORS explícito y exports CSV. La revisión de `extended.rs` es estática; las pruebas de abuso y la validación dinámica de autorización requieren ejecución independiente. |
 | `sql-databases` | SQLite usa WAL en bases de archivo, foreign keys, `busy_timeout`, `synchronous=NORMAL` y transacciones `Immediate`; en `:memory:` WAL no está disponible. No se aplica sintaxis PostgreSQL ni una migración `STRICT` sin tarea aparte. |
-| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas y acciones fijadas por SHA. Dependabot cubre Actions, npm en `/apps/web` y cargo en `/`. CI incluye un job `workflow-linters` con descargas fijadas de `actionlint` y `zizmor`; los binarios locales no están disponibles, por lo que su ejecución local sigue pendiente. |
+| `github-actions-ci` | Permisos mínimos, concurrencia, timeouts, checkout sin credenciales persistidas y acciones fijadas por SHA. Dependabot cubre Actions, npm en `/apps/web` y cargo en `/`. CI incluye un job `workflow-linters` con descargas fijadas de `actionlint` y `zizmor`; en la pasada local del 2026-12-31 se ejecutaron `actionlint 1.7.12` y `zizmor 1.33.1` sobre `.github/workflows` con resultado `OK`. |
 | `git-workflow` | Commits atómicos y revisión de PR; la rama Arena asignada no se renombra ni se reescribe sin solicitud expresa. |
 | `rust-engineering` | Se respeta `edition = "2021"`. La validación local requiere Rust stable; los resultados de CI no sustituyen esa ejecución. No se migra a Rust 2024 en esta tarea. |
 | `svelte-sveltekit` | El manifiesto del árbol de trabajo declara Svelte 5.63.0 y SvelteKit 3.7.0; las pruebas web actuales validan ese árbol. Esta fila no certifica por sí sola la finalización de R-14 ni de una migración de sintaxis legacy. |
@@ -145,9 +187,9 @@ Entorno: sandbox Linux; Node.js `v26.15.0` y npm `12.2.3`, Rust `1.100.1`, Cargo
 
 **Capturas:** No se generaron capturas nuevas en esta ejecución por ausencia de navegador/display en el sandbox. Las capturas existentes del árbol actual se ubican en `artifacts/` (ignorado por Git), incluyendo `artifacts/review-01-panel.png`, `artifacts/review-02-productos.png`, `artifacts/review-03-producto-nuevo.png`, `artifacts/review-03-ventas.png`, `artifacts/review-04-clientes.png`, `artifacts/review-04-producto-creado.png`, `artifacts/review-05-proveedores.png`, `artifacts/review-05-ventas.png`, `artifacts/review-06-clientes.png`, `artifacts/review-06-compras.png`, `artifacts/review-07-proveedores.png`, `artifacts/review-07-reportes.png`, `artifacts/review-08-compras.png`, `artifacts/review-08-usuarios.png`, `artifacts/review-09-ajustes.png`, `artifacts/review-09-reportes.png`, `artifacts/review-10-tema-claro.png`, `artifacts/review-11-foco.png`, `artifacts/review-a11y-buttons.png`, `artifacts/review-acceso.png`, `artifacts/review-chart.png`, `artifacts/review-dark.png`, `artifacts/review-focus.png`, `artifacts/review-responsive-320.png`, `artifacts/review-responsive-390.png`, `artifacts/review-responsive-768.png` y `artifacts/review-responsive-1024.png`. No se atribuyen capturas antiguas a este diff.
 
-### Validación actual de esta pasada
+### Validación histórica de una pasada de sandbox Linux (no es el árbol actual)
 
-Estas filas describen el working tree actual y no reutilizan la evidencia histórica.
+Estas filas describen un working tree anterior y no reutilizan ni sustituyen la evidencia actual del 2026-12-31.
 
 | Superficie | Resultado | Comando y salida observada |
 |---|---|---|
@@ -346,7 +388,7 @@ cargo build -p vxp-desktop --release --locked
 ./scripts/test-desktop.ps1
 ```
 
-Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secundaria en la interfaz. La release no muestra consola. El script copia solo el EXE a una carpeta aislada, inicia una primaria y una secundaria, comprueba el subsistema GUI del PE, la web y `/healthz`, y verifica que un producto creado en la primaria se lea mediante la secundaria. Los artefactos se guardan en `artifacts/` y no se versionan. Si no se ejecuta en Windows, deja esta superficie `PENDIENTE`.
+Abre `target/release/vxp-desktop.exe` sin argumentos para elegir primaria o secundaria en la interfaz. La release no muestra consola. El script copia solo el EXE a una carpeta aislada, inicia una primaria y una secundaria, comprueba el subsistema GUI del PE, la web y `/healthz`, y verifica que un producto creado en la primaria se lea mediante la secundaria. Acepta `-SecondaryCount N` (validado con `-SecondaryCount 5` en la pasada del 2026-12-31, puertos `15174`–`15178`). Los artefactos se guardan en `artifacts/` y no se versionan. Si no se ejecuta en Windows, deja esta superficie `PENDIENTE`.
 
 ## 8. E2E y accesibilidad
 
@@ -391,9 +433,9 @@ No declares OK sin una nueva ejecución con salida observable.
 4. Conserva solo evidencia web relevante de la versión actual y registros sanitizados; las imágenes antiguas no validan el diff actual.
 5. Una tarea solo se cierra con comando ejecutado, salida observada y evidencia saneada. No atribuyas resultados históricos a los cambios actuales.
 
-## Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
+## Pruebas fuera del alcance de un sandbox Linux y plan para la IA de tu PC
 
-Quedan fuera del alcance de esta edición la ejecución nueva del workspace Rust, del EXE Desktop Windows y sus secundarias reales, la revisión visual manual con Chromium y de `actionlint`. El E2E automatizado de `critical-flow.spec.ts` sí se ejecutó con Chromium temporal; su alcance y el resultado están en la tabla anterior. `zizmor 1.33.1` figura como evidencia histórica y no se reejecutó localmente. Las filas `OK` de la evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de este árbol. La auditoría completa falló en una pasada histórica por vulnerabilidades de desarrollo; las auditorías npm deben repetirse para el commit actual y registrar su salida observable, sin atribuir a este árbol un resultado `found 0 vulnerabilities` sin ejecución. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
+> Nota histórica: este apartado describe limitaciones de pasadas anteriores en sandbox Linux. En la PC Windows del 2026-12-31 se ejecutaron el workspace Rust, el servidor Rust/SQLite, el EXE Desktop con cinco secundarias y venta idempotente, el E2E Playwright, `actionlint`, `zizmor` y las auditorías npm; los resultados observables están en la tabla de la pasada actual. Siguen fuera de alcance la ejecución nativa Rust/Gradle/Swift de VXP-M y la revisión manual de accesibilidad/bandeja. La CI del PR #16 es evidencia remota histórica y no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 

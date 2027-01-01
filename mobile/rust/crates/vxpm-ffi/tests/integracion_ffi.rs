@@ -4,16 +4,16 @@
 
 use vxpm_core::{Hex, Instante, LocalId};
 use vxpm_crypto::{ClaveSecretaEd25519, Signer};
-use vxpm_licencia::{DeviceId, PayloadSubToken, SubToken};
 use vxpm_ffi::{
     formatear_cup, generar_clave_bd_hex, parsear_cup, verificar_panic_safety, version_nucleo,
-    AplicarSubTokenEntrada, AbrirTurnoEntrada, CerrarTurnoEntrada, ConfigCoreDto, CrearClienteEntrada, CrearInsumoEntrada,
-    CrearProductoEntrada, CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto,
-    ConfigurarSyncEntrada, EstadoLicenciaDto, EstadoTurnoDto, LineaVentaEntrada, LocalActivoDto,
-    MetodoPagoDto, ModoTransporteDto, ModoUsoDto, PerfilDto, PoliticaConflictoDto,
-    RegistrarVentaEntrada, ResolucionConflictoDto, RevincularEntrada, RolDto,
-    VincularSecundariaEntrada, VXPMCore,
+    AbrirTurnoEntrada, AplicarSubTokenEntrada, CerrarTurnoEntrada, ConfigCoreDto,
+    ConfigurarSyncEntrada, CrearClienteEntrada, CrearInsumoEntrada, CrearProductoEntrada,
+    CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto, EstadoLicenciaDto, EstadoTurnoDto,
+    LineaVentaEntrada, LocalActivoDto, MetodoPagoDto, ModoTransporteDto, ModoUsoDto, PerfilDto,
+    PoliticaConflictoDto, RegistrarVentaEntrada, ResolucionConflictoDto, RevincularEntrada, RolDto,
+    VXPMCore, VincularSecundariaEntrada,
 };
+use vxpm_licencia::{DeviceId, PayloadSubToken, SubToken};
 
 fn config_memoria(clave_hex: String, epoch_ms: i64) -> ConfigCoreDto {
     ConfigCoreDto {
@@ -68,9 +68,7 @@ async fn flujo_completo_pos_licencia_respaldo_y_simetria_de_rol() {
     let core = VXPMCore::new(config_memoria(clave, t0)).unwrap();
     core.usar_kdf_minimo_para_pruebas().await.unwrap();
     let info_inicial = core.info_nucleo().await.unwrap();
-    assert!(!info_inicial
-        .permisos
-        .contains(&"administration".to_owned()));
+    assert!(!info_inicial.permisos.contains(&"administration".to_owned()));
 
     // Estado inicial de licencia = None -> Bloqueo.
     assert!(matches!(
@@ -235,8 +233,7 @@ async fn flujo_completo_pos_licencia_respaldo_y_simetria_de_rol() {
     assert_eq!(exp.resultado.cantidad_locales, 2);
 
     // BP-02/BKP-10: la API FFI no permite restaurar datos sobre la identidad de otro negocio.
-    let otro_negocio =
-        VXPMCore::new(config_memoria(generar_clave_bd_hex().unwrap(), t0)).unwrap();
+    let otro_negocio = VXPMCore::new(config_memoria(generar_clave_bd_hex().unwrap(), t0)).unwrap();
     otro_negocio.usar_kdf_minimo_para_pruebas().await.unwrap();
     let copia_otro_negocio = otro_negocio
         .exportar_respaldo_bytes("otro-negocio".to_owned(), "OtraClave#2026".to_owned())
@@ -1151,15 +1148,15 @@ async fn administration_no_otorga_administracion_ni_escalamiento() {
 
     // La auditoría local sigue siendo un permiso delegado, pero no un umbrella
     // para exportar respaldos o configurar la sincronización global.
-    assert!(core.listar_auditoria(local_id.as_str().to_owned()).await.is_ok());
-    assert_eq!(
-        core.exportar_respaldo_bytes(
-            "respaldo.vxpm".to_owned(),
-            "ClaveSegura123!".to_owned(),
-        )
+    assert!(core
+        .listar_auditoria(local_id.as_str().to_owned())
         .await
-        .unwrap_err()
-        .code(),
+        .is_ok());
+    assert_eq!(
+        core.exportar_respaldo_bytes("respaldo.vxpm".to_owned(), "ClaveSegura123!".to_owned(),)
+            .await
+            .unwrap_err()
+            .code(),
         "MVX-ROL-001"
     );
     assert_eq!(

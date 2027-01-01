@@ -6,9 +6,7 @@
 //! licencia comercial propia, pero sí un `SubToken` válido emitido y firmado por el principal
 //! vinculado a su `DeviceId` y a su `local_id` asignado (`LIC-09`).
 
-use vxpm_core::{
-    normalizar_permisos, parsear_permiso, AppResult, Clock, LocalId, VXPMError,
-};
+use vxpm_core::{normalizar_permisos, parsear_permiso, AppResult, Clock, LocalId, VXPMError};
 use vxpm_crypto::{ClavePublicaEd25519, Signer};
 
 use crate::codec::SubToken;

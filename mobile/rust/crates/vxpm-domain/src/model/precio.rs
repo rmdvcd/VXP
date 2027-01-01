@@ -1,8 +1,8 @@
 // DB-13, DB-15, LOC-06, MOD-08
 //! Histórico de precios por local (`PrecioHistorico`) y fichas de costo (`FichaCosto`).
 
-use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, VXPMError};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, VXPMError};
 
 /// Registro histórico de precio por producto y local (`DB-13`, `LOC-06`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

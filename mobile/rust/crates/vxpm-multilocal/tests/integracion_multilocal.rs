@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 use vxpm_core::{
-    Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, VXPMError, OperacionId, Rol,
+    Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, OperacionId, Rol, VXPMError,
 };
 use vxpm_crypto::huella_comando;
 use vxpm_data::{BaseDatos, ClaveBaseDatos};

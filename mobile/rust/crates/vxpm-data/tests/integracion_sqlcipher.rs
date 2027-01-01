@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use tempfile::tempdir;
 use vxpm_core::{
-    Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, LocalId, VXPMError, ModoUso,
-    OperacionId, Rol,
+    Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, LocalId, ModoUso, OperacionId, Rol,
+    VXPMError,
 };
 use vxpm_crypto::hash_sha256;
 use vxpm_data::{BaseDatos, ClaveBaseDatos, VERSION_ESQUEMA_ACTUAL};
@@ -19,7 +20,6 @@ use vxpm_domain::model::{
     TipoMovimientoCaja, TipoMovimientoStock, Turno, UnidadMedida, Venta, Vinculacion,
     DURACION_TRIAL_DIAS,
 };
-use tempfile::tempdir;
 
 fn reloj_fijo() -> FixedClock {
     FixedClock::desde_epoch_ms(1_796_572_800_000).unwrap()

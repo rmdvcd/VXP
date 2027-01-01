@@ -5,8 +5,8 @@ use std::fmt;
 
 use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
-use vxpm_core::{AppResult, VXPMError};
 use subtle::ConstantTimeEq;
+use vxpm_core::{AppResult, VXPMError};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::llenar_aleatorio;

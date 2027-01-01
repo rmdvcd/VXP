@@ -3,8 +3,8 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use vxpm_core::{CategoriaError, VXPMError as VXPMErrorNucleo};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{CategoriaError, VXPMError as VXPMErrorNucleo};
 
 /// Resultado canónico de toda operación expuesta por [`crate::VXPMCore`].
 pub type FfiResult<T> = Result<T, VXPMError>;

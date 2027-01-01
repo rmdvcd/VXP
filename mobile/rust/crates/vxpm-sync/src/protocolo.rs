@@ -1,7 +1,8 @@
 // SYN-07, SYN-08, SYN-10, SYN-11, SYN-13, SYN-14, SEC-11, USR-08
 //! Mensajes del protocolo de sincronización, sobres firmados y lista de revocados.
 
-use vxpm_core::{AppResult, Hex, Instante, LocalId, VXPMError, OperacionId};
+use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Hex, Instante, LocalId, OperacionId, VXPMError};
 use vxpm_crypto::{
     huella_comando, ClavePublicaEd25519, FirmaEd25519, Signer, LONGITUD_CLAVE_ED25519,
     LONGITUD_FIRMA_ED25519,
@@ -10,7 +11,6 @@ use vxpm_domain::model::{
     ClienteFijo, ConteoCaja, Insumo, MovimientoCaja, MovimientoStock, Producto, ResumenTurno,
     Servicio, Turno, Venta,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::copia_base::CopiaBaseSync;
 use crate::qr::IdentidadSync;

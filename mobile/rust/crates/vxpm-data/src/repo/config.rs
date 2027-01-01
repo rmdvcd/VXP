@@ -1,8 +1,8 @@
 // RUST-03, LOC-03
 //! Repositorio clave-valor de configuración local del dispositivo (`ConfigRepo`).
 
-use vxpm_core::{AppResult, LocalId, VXPMError, NegocioId};
 use rusqlite::{params, Connection, OptionalExtension as _};
+use vxpm_core::{AppResult, LocalId, NegocioId, VXPMError};
 
 use crate::error_sql::mapear_error;
 

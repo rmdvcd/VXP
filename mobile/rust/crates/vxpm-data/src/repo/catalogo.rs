@@ -1,9 +1,9 @@
 // DB-02, DB-03, DB-04, DB-05, LOC-02, RUST-03
 //! Repositorios de catálogo aislados por `local_id`: `ProductoRepo`, `InsumoRepo` y `ServicioRepo`.
 
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
 use vxpm_core::{AppResult, Cantidad, Cup, EntidadId, Instante, LocalId, VXPMError};
 use vxpm_domain::model::{Elaboracion, Insumo, Producto, Receta, Servicio, UnidadMedida};
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::conexion::en_savepoint;
 use crate::error_sql::mapear_error;

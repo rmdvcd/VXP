@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, VXPMError, OperacionId};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cup, EntidadId, Instante, LocalId, OperacionId, VXPMError};
 
 use crate::validacion::texto_requerido;
 
@@ -217,8 +217,7 @@ impl Turno {
             EstadoTurno::Abierto => Ok(base),
             EstadoTurno::PendienteConfirmacionCierre => {
                 let sol_en = cierre_solicitado_en.ok_or(VXPMError::TurnoSinSolicitudCierre)?;
-                let sol_por =
-                    cierre_solicitado_por.ok_or(VXPMError::TurnoSinSolicitudCierre)?;
+                let sol_por = cierre_solicitado_por.ok_or(VXPMError::TurnoSinSolicitudCierre)?;
                 let res = resumen.ok_or(VXPMError::TurnoSinSolicitudCierre)?;
                 let cnt = conteo.ok_or(VXPMError::TurnoSinSolicitudCierre)?;
                 base.solicitar_cierre_offline(sol_en, sol_por, res, cnt)

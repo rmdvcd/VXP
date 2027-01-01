@@ -26,8 +26,7 @@ pub struct ClavePublicaEd25519([u8; LONGITUD_CLAVE_ED25519]);
 impl ClavePublicaEd25519 {
     /// Construye y valida que los 32 bytes representen un punto válido de Curve25519.
     pub fn desde_bytes(bytes: [u8; LONGITUD_CLAVE_ED25519]) -> AppResult<Self> {
-        let _ =
-            VerifyingKey::from_bytes(&bytes).map_err(|_| VXPMError::CriptoFirmaInvalida)?;
+        let _ = VerifyingKey::from_bytes(&bytes).map_err(|_| VXPMError::CriptoFirmaInvalida)?;
         Ok(Self(bytes))
     }
 

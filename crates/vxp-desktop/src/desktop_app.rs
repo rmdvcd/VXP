@@ -331,9 +331,8 @@ impl RunningServer {
             LogLevel::Info,
             format!("Servidor {} detenido", self.role.label()),
         );
-        self.task.take().map(|task| {
+        self.task.take().inspect(|task| {
             task.abort();
-            task
         })
     }
 }

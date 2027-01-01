@@ -1,6 +1,7 @@
 // SYN-10, SYN-14, SEC-04
 //! `CopiaBaseSync`: copia inicial cifrada y firmada **solo del local asignado**.
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Hex, Instante, LocalId, VXPMError};
 use vxpm_crypto::{
     hash_con_dominio, llenar_aleatorio, Aead, ClaveAead, ClavePublicaEd25519, FirmaEd25519,
@@ -10,7 +11,6 @@ use vxpm_data::BaseDatos;
 use vxpm_domain::model::{
     ClienteFijo, Insumo, Local, Perfil, Producto, Servicio, TarjetaCobro, TelefonoCobro, Turno,
 };
-use serde::{Deserialize, Serialize};
 use zeroize::Zeroize as _;
 
 use crate::qr::IdentidadSync;
@@ -112,10 +112,7 @@ impl CopiaBaseSync {
         let turnos = bd.turnos().listar(local_id)?;
         let huellas_base = bd
             .sync()
-            .listar_comandos_por_estado(
-                local_id,
-                vxpm_domain::model::EstadoComandoSync::Aplicado,
-            )?
+            .listar_comandos_por_estado(local_id, vxpm_domain::model::EstadoComandoSync::Aplicado)?
             .into_iter()
             .map(|c| c.huella().as_str().to_owned())
             .collect();
@@ -134,8 +131,7 @@ impl CopiaBaseSync {
             turnos,
             huellas_base,
         };
-        let plano =
-            serde_json::to_vec(&contenido).map_err(|_| VXPMError::SyncCopiaBaseInvalida)?;
+        let plano = serde_json::to_vec(&contenido).map_err(|_| VXPMError::SyncCopiaBaseInvalida)?;
         let mut nonce_bytes = [0_u8; 24];
         llenar_aleatorio(&mut nonce_bytes)?;
         let clave = derivar_clave_copia(secreto_vinculacion, local_id.as_str(), &nonce_bytes);
@@ -200,8 +196,8 @@ impl CopiaBaseSync {
         Signer::verify(&pub_k, &msg_firma, &FirmaEd25519::desde_bytes(sig_b))
             .map_err(|_| VXPMError::SyncCopiaBaseInvalida)?;
 
-        let ct = Hex::decodificar(&self.ciphertext_hex)
-            .map_err(|_| VXPMError::SyncCopiaBaseInvalida)?;
+        let ct =
+            Hex::decodificar(&self.ciphertext_hex).map_err(|_| VXPMError::SyncCopiaBaseInvalida)?;
         let checksum_real = hash_con_dominio(b"VXPM-SYNC-SNAP-HASH-V1", &ct).a_hex();
         if !checksum_real.eq_ignore_ascii_case(&self.checksum_hex) {
             return Err(VXPMError::SyncCopiaBaseInvalida);

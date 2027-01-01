@@ -16,12 +16,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Hex, Instante, VXPMError};
 use vxpm_crypto::{
     hash_sha256, Aead, ClaveAead, Kdf, NonceAead, ParametrosKdf, SalKdf, LONGITUD_NONCE_AEAD,
     LONGITUD_TAG_AEAD,
 };
-use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// Firma mágica obligatoria al inicio de todo archivo `.vxpm` (`BKP-01`).
@@ -292,8 +292,8 @@ where
     let total_chunks_usize = envuelto.len().div_ceil(opciones.tamano_chunk).max(1);
     let total_chunks =
         u32::try_from(total_chunks_usize).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
-    let tamano_chunk_u32 = u32::try_from(opciones.tamano_chunk)
-        .map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
+    let tamano_chunk_u32 =
+        u32::try_from(opciones.tamano_chunk).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
 
     let cabecera = CabeceraRespaldo {
         cifrado: clave_opt.is_some(),
@@ -390,8 +390,8 @@ pub fn leer_cabecera(archivo: &[u8]) -> AppResult<(CabeceraRespaldo, usize)> {
     }
     let cabecera: CabeceraRespaldo = serde_json::from_slice(&archivo[MIN_FIJO..fin_cabecera])
         .map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
-    let chunk_usize = usize::try_from(cabecera.tamano_chunk)
-        .map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
+    let chunk_usize =
+        usize::try_from(cabecera.tamano_chunk).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
     if !(TAMANO_CHUNK_MIN..=TAMANO_CHUNK_MAX).contains(&chunk_usize) || cabecera.total_chunks == 0 {
         return Err(VXPMError::RespaldoFormatoInvalido);
     }
@@ -445,8 +445,8 @@ where
             kdf_cab.paralelismo,
             kdf_cab.longitud_salida,
         )?;
-        let sal_bytes = Hex::decodificar(&kdf_cab.sal_hex)
-            .map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
+        let sal_bytes =
+            Hex::decodificar(&kdf_cab.sal_hex).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
         let sal = SalKdf::desde_slice(&sal_bytes)?;
         let nonce_hex = cabecera
             .nonce_base_hex

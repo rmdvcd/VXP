@@ -53,10 +53,7 @@ pub fn milesimas_a_entero(milesimas: i64) -> Result<i64, CantidadError> {
 /// El cálculo usa `i128` para no perder precisión antes del redondeo y rechaza
 /// cualquier resultado fuera de `i64`. El signo se conserva; en un empate exacto
 /// se aleja de cero, igual que el núcleo heredado.
-pub fn subtotal_centavos(
-    centavos: i64,
-    cantidad_milesimas: i64,
-) -> Result<i64, CantidadError> {
+pub fn subtotal_centavos(centavos: i64, cantidad_milesimas: i64) -> Result<i64, CantidadError> {
     let producto = i128::from(centavos)
         .checked_mul(i128::from(cantidad_milesimas))
         .ok_or(CantidadError::Desbordamiento)?;
@@ -66,7 +63,9 @@ pub fn subtotal_centavos(
     let cociente = numerador / divisor;
     let resto = numerador % divisor;
     let magnitude = if resto >= divisor - resto {
-        cociente.checked_add(1).ok_or(CantidadError::Desbordamiento)?
+        cociente
+            .checked_add(1)
+            .ok_or(CantidadError::Desbordamiento)?
     } else {
         cociente
     };
@@ -529,8 +528,7 @@ impl Role {
 
     #[must_use]
     pub fn can_manage_catalog(self) -> bool {
-        self.capabilities().contains(&Capability::ProductsWrite)
-            || matches!(self, Self::Manager)
+        self.capabilities().contains(&Capability::ProductsWrite) || matches!(self, Self::Manager)
     }
 
     #[must_use]
@@ -554,14 +552,12 @@ impl Role {
 
     #[must_use]
     pub fn can_manage_customers(self) -> bool {
-        self.capabilities().contains(&Capability::CustomersWrite)
-            || matches!(self, Self::Manager)
+        self.capabilities().contains(&Capability::CustomersWrite) || matches!(self, Self::Manager)
     }
 
     #[must_use]
     pub fn can_cancel_sales(self) -> bool {
-        self.capabilities().contains(&Capability::MovementsWrite)
-            || matches!(self, Self::Manager)
+        self.capabilities().contains(&Capability::MovementsWrite) || matches!(self, Self::Manager)
     }
 
     #[must_use]
@@ -619,7 +615,9 @@ pub fn legacy_permissions_for_capabilities(capabilities: &BTreeSet<Capability>) 
 }
 
 /// Proyección de un override legacy al nuevo modelo granular.
-pub fn capabilities_for_legacy_permissions(permissions: &BTreeSet<Permission>) -> BTreeSet<Capability> {
+pub fn capabilities_for_legacy_permissions(
+    permissions: &BTreeSet<Permission>,
+) -> BTreeSet<Capability> {
     let mut capabilities = BTreeSet::new();
     for permission in permissions {
         let values: &[Capability] = match permission {
@@ -684,12 +682,19 @@ mod tests {
 
     #[test]
     fn roles_comparten_permisos_y_codigos() {
-        assert_eq!(Role::Admin.permissions(), Permission::ALL.into_iter().collect());
+        assert_eq!(
+            Role::Admin.permissions(),
+            Permission::ALL.into_iter().collect()
+        );
         assert_eq!(
             Role::Manager.permissions(),
-            [Permission::Management, Permission::Sales, Permission::Monitoring]
-                .into_iter()
-                .collect()
+            [
+                Permission::Management,
+                Permission::Sales,
+                Permission::Monitoring
+            ]
+            .into_iter()
+            .collect()
         );
         assert_eq!(Permission::parse("sales"), Some(Permission::Sales));
         assert_eq!(Permission::parse("SALES"), Some(Permission::Sales));
@@ -700,8 +705,12 @@ mod tests {
         assert_eq!(Role::parse("administrador"), None);
         assert_eq!(Role::parse("gerente"), None);
         assert_eq!(Role::parse("económico"), None);
-        assert!(!Role::Jefe.permissions().contains(&Permission::Administration));
-        assert!(Role::Admin.permissions().contains(&Permission::Administration));
+        assert!(!Role::Jefe
+            .permissions()
+            .contains(&Permission::Administration));
+        assert!(Role::Admin
+            .permissions()
+            .contains(&Permission::Administration));
     }
 
     #[test]
@@ -710,31 +719,172 @@ mod tests {
             (Capability::PanelRead, Role::CANONICAL.to_vec()),
             (Capability::InventoryRead, Role::CANONICAL.to_vec()),
             (Capability::MovementsRead, Role::CANONICAL.to_vec()),
-            (Capability::ProductsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
-            (Capability::ProductsTrash, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (
+                Capability::ProductsWrite,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero],
+            ),
+            (
+                Capability::ProductsTrash,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero],
+            ),
             (Capability::ProductsPurge, vec![Role::Admin, Role::Jefe]),
-            (Capability::StockWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (
+                Capability::StockWrite,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero],
+            ),
             (Capability::StockClear, vec![Role::Admin, Role::Jefe]),
-            (Capability::SalesWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero, Role::Vendedor]),
-            (Capability::StockAdjust, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
-            (Capability::MovementsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (
+                Capability::SalesWrite,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Almacenero,
+                    Role::Vendedor,
+                ],
+            ),
+            (
+                Capability::StockAdjust,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero],
+            ),
+            (
+                Capability::MovementsWrite,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero],
+            ),
             (Capability::MovementsPurge, vec![Role::Admin, Role::Jefe]),
-            (Capability::CashRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
-            (Capability::CashWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico]),
+            (
+                Capability::CashRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                    Role::Almacenero,
+                ],
+            ),
+            (
+                Capability::CashWrite,
+                vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico],
+            ),
             (Capability::CashReopen, vec![Role::Admin]),
-            (Capability::PriceHistoryRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
-            (Capability::ReportsRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
-            (Capability::AccountingRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
-            (Capability::AccountingWrite, vec![Role::Admin, Role::Jefe, Role::Economico, Role::Contador]),
-            (Capability::FxManage, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador]),
-            (Capability::CustomersRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Almacenero, Role::Vendedor]),
-            (Capability::CustomersWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Almacenero, Role::Vendedor]),
-            (Capability::CostSheetsRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
-            (Capability::CostSheetsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador]),
+            (
+                Capability::PriceHistoryRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                    Role::Almacenero,
+                ],
+            ),
+            (
+                Capability::ReportsRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                ],
+            ),
+            (
+                Capability::AccountingRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                ],
+            ),
+            (
+                Capability::AccountingWrite,
+                vec![Role::Admin, Role::Jefe, Role::Economico, Role::Contador],
+            ),
+            (
+                Capability::FxManage,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                ],
+            ),
+            (
+                Capability::CustomersRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Almacenero,
+                    Role::Vendedor,
+                ],
+            ),
+            (
+                Capability::CustomersWrite,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Almacenero,
+                    Role::Vendedor,
+                ],
+            ),
+            (
+                Capability::CostSheetsRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                    Role::Almacenero,
+                ],
+            ),
+            (
+                Capability::CostSheetsWrite,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                ],
+            ),
             (Capability::UsersManage, vec![Role::Admin, Role::Jefe]),
             (Capability::SettingsManage, vec![Role::Admin, Role::Jefe]),
-            (Capability::SystemHealthRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
-            (Capability::AuditRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
+            (
+                Capability::SystemHealthRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                ],
+            ),
+            (
+                Capability::AuditRead,
+                vec![
+                    Role::Admin,
+                    Role::Jefe,
+                    Role::Supervisor,
+                    Role::Economico,
+                    Role::Contador,
+                    Role::Auditor,
+                ],
+            ),
             (Capability::BackupCreate, vec![Role::Admin, Role::Jefe]),
             (Capability::BackupRestore, vec![Role::Admin, Role::Jefe]),
             (Capability::LicenseManage, vec![Role::Admin, Role::Jefe]),
@@ -747,7 +897,11 @@ mod tests {
                 .map(|(capability, _)| *capability)
                 .collect();
             assert_eq!(role.capabilities(), expected, "matriz de {role:?}");
-            let digits = if matches!(role, Role::Admin | Role::Jefe) { 6 } else { 4 };
+            let digits = if matches!(role, Role::Admin | Role::Jefe) {
+                6
+            } else {
+                4
+            };
             assert_eq!(role.pin_digits(), digits, "PIN de {role:?}");
         }
     }

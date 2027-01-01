@@ -123,6 +123,18 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Permite gestionar servidores, conexiones, ventanas y registros desde la pantalla local de Conexión.",
+          "type": "string",
+          "const": "allow-desktop-start",
+          "markdownDescription": "Permite gestionar servidores, conexiones, ventanas y registros desde la pantalla local de Conexión."
+        },
+        {
+          "description": "Deniega los comandos de gestión de la pantalla local de Conexión.",
+          "type": "string",
+          "const": "deny-desktop-start",
+          "markdownDescription": "Deniega los comandos de gestión de la pantalla local de Conexión."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

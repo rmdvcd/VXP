@@ -1,8 +1,8 @@
 // LOC-03, LOC-05, USR-03, USR-04, USR-06, RUST-08
 //! Selección de [`LocalActivo`] y [`ContextoDispositivo`] (principal vs secundaria atada a local).
 
-use vxpm_core::{AppResult, LocalId, VXPMError, Rol};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, LocalId, Rol, VXPMError};
 
 /// Selección activa en la barra superior de la aplicación (`LOC-03`, `LOC-04`, `UI-12`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

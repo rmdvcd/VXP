@@ -5,8 +5,8 @@
 //! [`ResultadoCanje::SinConexion`] y la activación por código pegado / QR / enlace funciona
 //! completamente sin red (`LIC-10`, `LIC-15`).
 
-use vxpm_core::AppResult;
 use serde::{Deserialize, Serialize};
+use vxpm_core::AppResult;
 
 use crate::dispositivo::DeviceId;
 

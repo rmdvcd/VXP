@@ -6,9 +6,9 @@
 //! una transacción atómica, registra su huella `SHA-256` en `esquema_migraciones` y avanza
 //! `PRAGMA user_version` estrictamente de uno en uno.
 
+use rusqlite::{params, Connection, OptionalExtension as _, TransactionBehavior};
 use vxpm_core::{AppResult, Clock, Instante, VXPMError};
 use vxpm_crypto::hash_sha256;
-use rusqlite::{params, Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::error_sql::mapear_error;
 
@@ -144,10 +144,9 @@ pub(crate) fn ejecutar_lista(
             .map_err(|_| VXPMError::BaseDatosMigracion {
                 version: mig.version,
             })?;
-        tx.commit()
-            .map_err(|_| VXPMError::BaseDatosMigracion {
-                version: mig.version,
-            })?;
+        tx.commit().map_err(|_| VXPMError::BaseDatosMigracion {
+            version: mig.version,
+        })?;
     }
 
     leer_user_version(conn)

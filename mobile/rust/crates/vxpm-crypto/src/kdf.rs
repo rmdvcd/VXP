@@ -4,9 +4,9 @@
 use std::fmt;
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use vxpm_core::{AppResult, VXPMError};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use vxpm_core::{AppResult, VXPMError};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::aead::{ClaveAead, LONGITUD_CLAVE_AEAD};

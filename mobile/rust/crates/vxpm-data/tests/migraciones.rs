@@ -49,14 +49,34 @@ fn migracion_idempotente_incremental_y_rollback_atomico() {
     bd.locales().crear(&local).unwrap();
     assert_eq!(bd.config().obtener("cantidad_escala").unwrap(), None);
 
-    let version = bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj).unwrap();
+    let version = bd
+        .aplicar_migraciones_personalizadas(MIGRACIONES, &reloj)
+        .unwrap();
     assert_eq!(version, 2);
-    assert_eq!(bd.estado_pragmas().unwrap().user_version, VERSION_ESQUEMA_ACTUAL);
+    assert_eq!(
+        bd.estado_pragmas().unwrap().user_version,
+        VERSION_ESQUEMA_ACTUAL
+    );
     assert_eq!(bd.historial_migraciones().unwrap().len(), 2);
-    assert_eq!(bd.config().obtener("cantidad_escala").unwrap().as_deref(), Some("3"));
-    assert_eq!(bd.config().obtener("cantidad_factor").unwrap().as_deref(), Some("1000"));
-    assert_eq!(bd.config().obtener("identificadores_independientes").unwrap().as_deref(), Some("sku,codigo_barras"));
-    assert_eq!(bd.locales().obtener(local.id()).unwrap(), Some(local.clone()));
+    assert_eq!(
+        bd.config().obtener("cantidad_escala").unwrap().as_deref(),
+        Some("3")
+    );
+    assert_eq!(
+        bd.config().obtener("cantidad_factor").unwrap().as_deref(),
+        Some("1000")
+    );
+    assert_eq!(
+        bd.config()
+            .obtener("identificadores_independientes")
+            .unwrap()
+            .as_deref(),
+        Some("sku,codigo_barras")
+    );
+    assert_eq!(
+        bd.locales().obtener(local.id()).unwrap(),
+        Some(local.clone())
+    );
 
     // El índice de SKU se aplica por local, conserva los NULL legacy y evita
     // duplicados que el repositorio no puede resolver de forma determinista.
@@ -114,7 +134,11 @@ fn migracion_idempotente_incremental_y_rollback_atomico() {
     bd.productos().actualizar(&sin_sku).unwrap();
 
     // Re-aplicar el catálogo es idempotente y no duplica metadatos.
-    assert_eq!(bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj).unwrap(), 2);
+    assert_eq!(
+        bd.aplicar_migraciones_personalizadas(MIGRACIONES, &reloj)
+            .unwrap(),
+        2
+    );
     assert_eq!(bd.historial_migraciones().unwrap().len(), 2);
 
     // Una migración posterior fallida revierte atómicamente.
@@ -129,7 +153,10 @@ fn migracion_idempotente_incremental_y_rollback_atomico() {
         Err(VXPMError::BaseDatosMigracion { version: 3 })
     );
     assert_eq!(bd.estado_pragmas().unwrap().user_version, 2);
-    assert_eq!(bd.locales().obtener(local.id()).unwrap(), Some(local.clone()));
+    assert_eq!(
+        bd.locales().obtener(local.id()).unwrap(),
+        Some(local.clone())
+    );
 
     // Alterar el SQL de una migración ya aplicada falla por verificación SHA-256.
     let mig_v2_alterada = Migracion {

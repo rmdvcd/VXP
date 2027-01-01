@@ -1,9 +1,9 @@
 // DB-16, DB-18, LOC-08, SYN-07, USR-06, USR-07, RUST-03
 //! Repositorio de bandeja de comandos `sync_comando` (con dedupe por huella) y `vinculacion`.
 
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
 use vxpm_core::{AppResult, DispositivoId, EntidadId, Instante, LocalId, VXPMError};
 use vxpm_domain::model::{ComandoSync, EstadoComandoSync, HuellaComando, Vinculacion};
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::error_sql::mapear_error;
 use crate::repo::{rol_a_sql, sql_a_rol};

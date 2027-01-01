@@ -6,9 +6,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::thread;
 use std::time::Duration;
 
+use tempfile::TempDir;
 use vxpm_core::{
-    AppResult, Cantidad, Cup, DispositivoId, EntidadId, FixedClock, Instante, LocalId,
-    VXPMError, OperacionId, Rol,
+    AppResult, Cantidad, Cup, DispositivoId, EntidadId, FixedClock, Instante, LocalId, OperacionId,
+    Rol, VXPMError,
 };
 use vxpm_data::{BaseDatos, ClaveBaseDatos};
 use vxpm_domain::model::{
@@ -16,18 +17,16 @@ use vxpm_domain::model::{
     ResumenTurno, TipoMovimientoStock, Turno, Venta,
 };
 use vxpm_sync::{
-    atender_sesion_principal, conectar_tcp, construir_estado_snapshot,
-    descubrir_principales_en, ejecutar_sesion_secundaria, emitir_lista_revocados,
-    gracia_licencia_vigente, guardar_config_sync, guardar_emparejamiento_desde_qr,
-    hash_entidad_mutable, leer_revocaciones_entregadas, listar_conflictos,
-    obtener_o_crear_identidad, preparar_config_hotspot_para_os,
-    programar_cierre_remoto, registrar_edicion_local_mutable, registrar_token_qr_activo,
-    resolver_conflicto, responder_si_consulta, AnuncioPrincipal, AvisoSync, BandejaComandos,
-    CanalCifrado, CapacidadHotspot, CopiaBaseSync, IdentidadSync, ModoTransporte,
-    ParametrosQrVinculacion, PoliticaConflicto, QrVinculacion, ReintentoConexion, RelayTcpServidor,
-    ResolucionConflicto, SobreComando, TipoComandoPayload,
+    atender_sesion_principal, conectar_tcp, construir_estado_snapshot, descubrir_principales_en,
+    ejecutar_sesion_secundaria, emitir_lista_revocados, gracia_licencia_vigente,
+    guardar_config_sync, guardar_emparejamiento_desde_qr, hash_entidad_mutable,
+    leer_revocaciones_entregadas, listar_conflictos, obtener_o_crear_identidad,
+    preparar_config_hotspot_para_os, programar_cierre_remoto, registrar_edicion_local_mutable,
+    registrar_token_qr_activo, resolver_conflicto, responder_si_consulta, AnuncioPrincipal,
+    AvisoSync, BandejaComandos, CanalCifrado, CapacidadHotspot, CopiaBaseSync, IdentidadSync,
+    ModoTransporte, ParametrosQrVinculacion, PoliticaConflicto, QrVinculacion, ReintentoConexion,
+    RelayTcpServidor, ResolucionConflicto, SobreComando, TipoComandoPayload,
 };
-use tempfile::TempDir;
 
 const T0_MS: i64 = 1_796_515_200_000;
 

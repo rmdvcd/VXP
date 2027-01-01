@@ -4,10 +4,10 @@
 //! Siguiendo `ipv-pos.md` §8.1/§8.3, el stock se traza como suma de movimientos inmutables
 //! e idempotentes (`operacion_id` único). Los ajustes exigen motivo obligatorio.
 
-use vxpm_core::{
-    AppResult, Cantidad, DispositivoId, EntidadId, Instante, LocalId, VXPMError, OperacionId,
-};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{
+    AppResult, Cantidad, DispositivoId, EntidadId, Instante, LocalId, OperacionId, VXPMError,
+};
 
 use crate::validacion::{texto_opcional, texto_requerido};
 

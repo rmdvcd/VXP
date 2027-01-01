@@ -3,12 +3,12 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Hex, Instante, LocalId, VXPMError};
 use vxpm_crypto::{
     llenar_aleatorio, ClavePublicaEd25519, ClaveSecretaEd25519, FirmaEd25519, Signer,
     LONGITUD_CLAVE_ED25519, LONGITUD_FIRMA_ED25519,
 };
-use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Prefijo canónico del texto contenido en un QR de vinculación (`SYN-05`).
@@ -176,8 +176,14 @@ impl QrVinculacion {
         params: ParametrosQrVinculacion,
         ahora: Instante,
     ) -> AppResult<Self> {
-        if params.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
-            || params.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
+        if params
+            .relay_url
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            || params
+                .relay_sala
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
         {
             return Err(crate::canal::relay_no_habilitado());
         }
@@ -247,8 +253,14 @@ impl QrVinculacion {
 
     /// Codifica el QR en texto portable `MVXSYNC1:<json>`.
     pub fn codificar(&self) -> AppResult<String> {
-        if self.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
-            || self.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
+        if self
+            .relay_url
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            || self
+                .relay_sala
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
         {
             return Err(crate::canal::relay_no_habilitado());
         }
@@ -271,8 +283,14 @@ impl QrVinculacion {
 
     /// Verifica versión, longitudes, vigencia y firma `Ed25519` estricta (`SYN-05`).
     pub fn verificar(&self, ahora: Instante) -> AppResult<[u8; 32]> {
-        if self.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
-            || self.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
+        if self
+            .relay_url
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            || self
+                .relay_sala
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
         {
             return Err(crate::canal::relay_no_habilitado());
         }
@@ -290,8 +308,8 @@ impl QrVinculacion {
             .map_err(|_| VXPMError::SyncQrInvalido)?;
         let firma_bytes = Hex::decodificar_fijo::<LONGITUD_FIRMA_ED25519>(&self.firma_hex)
             .map_err(|_| VXPMError::SyncQrInvalido)?;
-        let clave_pub = ClavePublicaEd25519::desde_bytes(pub_bytes)
-            .map_err(|_| VXPMError::SyncQrInvalido)?;
+        let clave_pub =
+            ClavePublicaEd25519::desde_bytes(pub_bytes).map_err(|_| VXPMError::SyncQrInvalido)?;
         let firma = FirmaEd25519::desde_bytes(firma_bytes);
 
         let canon = PayloadQrCanonico {

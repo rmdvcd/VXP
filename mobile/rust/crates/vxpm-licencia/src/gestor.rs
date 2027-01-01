@@ -3,12 +3,12 @@
 //! `Bloqueo` vs `Main`, período de prueba de 15 días (`Trial`), transferencia explícita
 //! (`LicenciaTransferida`) y `ModoDesarrollo` exclusivo de compilaciones *debug*.
 
+use serde::{Deserialize, Serialize};
 use vxpm_core::{AppResult, Clock, EntidadId, Instante, VXPMError};
 use vxpm_crypto::Signer;
 use vxpm_domain::model::{
     EstadoLicenciaLocal, RegistroLicenciaLocal, TipoLicencia, DURACION_TRIAL_DIAS,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::codec::{extraer_codigo_desde_entrada, CodigoLicencia, ListaRevocaciones};
 use crate::dispositivo::DeviceId;

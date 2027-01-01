@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use vxpm_core::{
-    AppResult, Cantidad, Clock, Cup, DispositivoId, EntidadId, FixedClock, Hex, Instante, LocalId,
-    normalizar_permisos, permiso_habilitado, permisos_por_rol, PermisoOperativo, VXPMError,
-    ModoUso, OperacionId, Rol, SystemClock, ZONA_HORARIA_CUBA,
+    normalizar_permisos, permiso_habilitado, permisos_por_rol, AppResult, Cantidad, Clock, Cup,
+    DispositivoId, EntidadId, FixedClock, Hex, Instante, LocalId, ModoUso, OperacionId,
+    PermisoOperativo, Rol, SystemClock, VXPMError, ZONA_HORARIA_CUBA,
 };
 use vxpm_crypto::{llenar_aleatorio, ClavePublicaEd25519, ParametrosKdf};
 use vxpm_data::{BaseDatos, ClaveBaseDatos, LONGITUD_CLAVE_BD, VERSION_ESQUEMA_ACTUAL};
@@ -28,20 +28,17 @@ use vxpm_licencia::{
     LicenseManager, LicenseState, MotivoRechazo, RegistroTrial, SubToken, TrustDirectory,
     VerificadorPermisoSecundaria,
 };
-use vxpm_multilocal::{
-    Consolidado, ContextoDispositivo, LocalActivo, LocalManager, ResumenLocal,
-};
+use vxpm_multilocal::{Consolidado, ContextoDispositivo, LocalActivo, LocalManager, ResumenLocal};
 use vxpm_respaldo::{
     exportar_base_datos, importar_base_datos_en_memoria, importar_en_archivo_sqlcipher,
     restaurar_negocio_en_archivo_sqlcipher, restaurar_negocio_en_memoria, OpcionesExportacion,
     PoliticaContrasena, RespaldoPrevio, ResultadoRespaldo, TAMANO_CHUNK_POR_DEFECTO,
 };
 use vxpm_sync::{
-    atender_sesion_principal, conectar_tcp, construir_estado_snapshot,
-    descubrir_principales_lan, detectar_ip_local_probable, ejecutar_sesion_secundaria,
-    guardar_config_sync, guardar_emparejamiento_desde_qr, leer_revocaciones_entregadas,
-    leer_transporte_preferido, listar_conflictos, obtener_emparejamiento,
-    obtener_o_crear_identidad, preparar_config_hotspot,
+    atender_sesion_principal, conectar_tcp, construir_estado_snapshot, descubrir_principales_lan,
+    detectar_ip_local_probable, ejecutar_sesion_secundaria, guardar_config_sync,
+    guardar_emparejamiento_desde_qr, leer_revocaciones_entregadas, leer_transporte_preferido,
+    listar_conflictos, obtener_emparejamiento, obtener_o_crear_identidad, preparar_config_hotspot,
     programar_cierre_remoto, registrar_edicion_local_mutable, registrar_error_sync,
     registrar_token_qr_activo, resolver_conflicto, responder_si_consulta, AnuncioPrincipal,
     AvisoSync, BandejaComandos, CapacidadHotspot, ConfigHotspot, ConflictoSync, EstadoSyncSnapshot,
@@ -51,17 +48,18 @@ use vxpm_sync::{
 };
 
 use crate::dto::{
-    AplicarSubTokenEntrada, AbrirTurnoEntrada, AnuncioPrincipalDto, AvisoSyncDto, CerrarTurnoEntrada, ClienteFijoDto,
-    ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto, ConfigurarSyncEntrada, ConflictoSyncDto,
-    ConsolidadoDto, CrearClienteEntrada, CrearInsumoEntrada, CrearProductoEntrada,
-    CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto, DetalleVentaDto,
-    EstadoComandoSyncDto, EstadoLicenciaDto, EstadoSyncDto, EstadoTurnoDto, InfoNucleoDto,
-    InsumoDto, LocalActivoDto, LocalDto, MetodoPagoDto, ModoTransporteDto, ModoUsoDto, PerfilDto,
-    PoliticaConflictoDto, PrecioHistoricoDto, ProductoDto, QrVinculacionDto, RegistrarVentaEntrada,
-    RegistroAuditoriaDto, ResolucionConflictoDto, RespaldoExportadoDto, ResultadoProductoDto,
-    ResultadoRespaldoDto, ResultadoSyncDto, ResumenLocalDto, RevincularEntrada, RolDto,
-    ServicioDto, TarjetaCobroDto, TelefonoCobroDto, TipoLicenciaDto, TurnoDto, VentaDto,
-    VinculacionDto, VincularSecundariaEntrada, MAX_BYTES_RESPALDO_FFI,
+    AbrirTurnoEntrada, AnuncioPrincipalDto, AplicarSubTokenEntrada, AvisoSyncDto,
+    CerrarTurnoEntrada, ClienteFijoDto, ComandoSyncDto, ConfigCoreDto, ConfigHotspotDto,
+    ConfigurarSyncEntrada, ConflictoSyncDto, ConsolidadoDto, CrearClienteEntrada,
+    CrearInsumoEntrada, CrearProductoEntrada, CrearServicioEntrada, DenominacionConteoDto,
+    DestinoRaizDto, DetalleVentaDto, EstadoComandoSyncDto, EstadoLicenciaDto, EstadoSyncDto,
+    EstadoTurnoDto, InfoNucleoDto, InsumoDto, LocalActivoDto, LocalDto, MetodoPagoDto,
+    ModoTransporteDto, ModoUsoDto, PerfilDto, PoliticaConflictoDto, PrecioHistoricoDto,
+    ProductoDto, QrVinculacionDto, RegistrarVentaEntrada, RegistroAuditoriaDto,
+    ResolucionConflictoDto, RespaldoExportadoDto, ResultadoProductoDto, ResultadoRespaldoDto,
+    ResultadoSyncDto, ResumenLocalDto, RevincularEntrada, RolDto, ServicioDto, TarjetaCobroDto,
+    TelefonoCobroDto, TipoLicenciaDto, TurnoDto, VentaDto, VinculacionDto,
+    VincularSecundariaEntrada, MAX_BYTES_RESPALDO_FFI,
 };
 use crate::dto::{EstadoActualizacionDto, InfoActualizacionDto};
 use crate::error::{ejecutar_async, ejecutar_seguro, FfiResult};
@@ -200,9 +198,7 @@ impl EstadoInterno {
     fn guardar_permisos_verificados(&self, valores: &[String]) -> AppResult<()> {
         let normalizados = normalizar_permisos(valores)?;
         let json = serde_json::to_string(&normalizados).map_err(|_| VXPMError::Interno)?;
-        self.bd
-            .config()
-            .establecer(CLAVE_CFG_PERMISOS, &json)
+        self.bd.config().establecer(CLAVE_CFG_PERMISOS, &json)
     }
 
     fn aplicar_subtoken_verificado(&self, entrada: AplicarSubTokenEntrada) -> AppResult<()> {
@@ -650,9 +646,7 @@ impl VXPMCore {
         }
         let estado_arc = Arc::clone(&self.estado);
         ejecutar_async(move || {
-            let mut guard = estado_arc
-                .lock()
-                .map_err(|_| VXPMError::PanicoInterno)?;
+            let mut guard = estado_arc.lock().map_err(|_| VXPMError::PanicoInterno)?;
             let interno = guard.as_mut().ok_or(VXPMError::InstanciaCerrada)?;
             op(interno)
         })
@@ -1979,8 +1973,10 @@ impl VXPMCore {
 
     /// Obtiene el perfil único del dispositivo.
     pub async fn obtener_perfil(&self) -> FfiResult<Option<PerfilDto>> {
-        self.con_estado_operativo(|st| Ok(st.bd.perfil().obtener_perfil()?.as_ref().map(perfil_a_dto)))
-            .await
+        self.con_estado_operativo(|st| {
+            Ok(st.bd.perfil().obtener_perfil()?.as_ref().map(perfil_a_dto))
+        })
+        .await
     }
 
     /// Guarda o actualiza el perfil del negocio (**solo `Principal`**).
@@ -2036,10 +2032,7 @@ impl VXPMCore {
     /// Lista tarjetas de cobro de `local_id` (enmascaradas).
     pub async fn listar_tarjetas_cobro(&self, local_id: String) -> FfiResult<Vec<TarjetaCobroDto>> {
         self.con_estado_operativo(move |st| {
-            st.exigir_alguno(&[
-                PermisoOperativo::Management,
-                PermisoOperativo::Sales,
-            ])?;
+            st.exigir_alguno(&[PermisoOperativo::Management, PermisoOperativo::Sales])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.perfil().listar_tarjetas(&loc_id)?;
@@ -2084,10 +2077,7 @@ impl VXPMCore {
         local_id: String,
     ) -> FfiResult<Vec<TelefonoCobroDto>> {
         self.con_estado_operativo(move |st| {
-            st.exigir_alguno(&[
-                PermisoOperativo::Management,
-                PermisoOperativo::Sales,
-            ])?;
+            st.exigir_alguno(&[PermisoOperativo::Management, PermisoOperativo::Sales])?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let lista = st.bd.perfil().listar_telefonos(&loc_id)?;
@@ -2306,10 +2296,8 @@ impl VXPMCore {
     ) -> FfiResult<ResultadoRespaldoDto> {
         // Autoriza antes de leer un archivo externo; la importación repite el
         // guard dentro de la transacción para cerrar la comprobación final.
-        self.con_estado_administrativo(|st| {
-            st.contexto.exigir_principal()
-        })
-        .await?;
+        self.con_estado_administrativo(|st| st.contexto.exigir_principal())
+            .await?;
         let ruta = PathBuf::from(ruta_origen.trim());
         let nombre = ruta
             .file_name()
@@ -2360,11 +2348,13 @@ impl VXPMCore {
             st.contexto.exigir_principal()?;
             let loc_id = LocalId::parsear(local_id)?;
             let tid = EntidadId::parsear(turno_id)?;
-            let existente = st.bd.turnos().obtener(&loc_id, &tid)?.ok_or_else(|| {
-                VXPMError::NoEncontrado {
-                    entidad: "turno".to_owned(),
-                }
-            })?;
+            let existente =
+                st.bd
+                    .turnos()
+                    .obtener(&loc_id, &tid)?
+                    .ok_or_else(|| VXPMError::NoEncontrado {
+                        entidad: "turno".to_owned(),
+                    })?;
             let ahora = st.reloj.como_clock().ahora();
             let cerrado = existente.confirmar_cierre(ahora, &confirmado_por)?;
             st.bd.turnos().cerrar(&cerrado)?;
@@ -2427,8 +2417,14 @@ impl VXPMCore {
         self.con_estado_operativo(move |st| {
             st.exigir_sync_global()?;
             if entrada.transporte_preferido == ModoTransporteDto::RelayE2ee
-                || entrada.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
-                || entrada.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || entrada
+                    .relay_url
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
+                || entrada
+                    .relay_sala
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
             {
                 return Err(vxpm_sync::relay_no_habilitado().into());
             }
@@ -2469,9 +2465,7 @@ impl VXPMCore {
         let srv_arc = Arc::clone(&self.servidor_sync);
         ejecutar_async(move || {
             let (negocio, prin_id, transporte, ahora_ms) = {
-                let guard = estado_arc
-                    .lock()
-                    .map_err(|_| VXPMError::PanicoInterno)?;
+                let guard = estado_arc.lock().map_err(|_| VXPMError::PanicoInterno)?;
                 let st = guard.as_ref().ok_or(VXPMError::InstanciaCerrada)?;
                 st.contexto.exigir_principal()?;
                 // El rol del Principal autoriza el servidor; un override
@@ -2502,10 +2496,9 @@ impl VXPMCore {
             }
 
             let bind_tcp = format!("0.0.0.0:{puerto_tcp}");
-            let listener =
-                TcpListener::bind(&bind_tcp).map_err(|e| VXPMError::SyncTransporte {
-                    detalle: e.kind().to_string(),
-                })?;
+            let listener = TcpListener::bind(&bind_tcp).map_err(|e| VXPMError::SyncTransporte {
+                detalle: e.kind().to_string(),
+            })?;
             let _ = listener.set_nonblocking(true);
             let local_addr = listener
                 .local_addr()
@@ -2585,9 +2578,7 @@ impl VXPMCore {
                 });
             }
 
-            let guard = estado_arc
-                .lock()
-                .map_err(|_| VXPMError::PanicoInterno)?;
+            let guard = estado_arc.lock().map_err(|_| VXPMError::PanicoInterno)?;
             let st = guard.as_ref().ok_or(VXPMError::InstanciaCerrada)?;
             let snap =
                 construir_estado_snapshot(&st.bd, None, true, Some(direccion_visible), None)?;
@@ -2737,8 +2728,14 @@ impl VXPMCore {
             let disp_id = st.licencias.device_id().as_str().to_owned();
 
             if transporte == ModoTransporte::RelayE2ee
-                || emp.relay_url.as_deref().is_some_and(|v| !v.trim().is_empty())
-                || emp.relay_sala.as_deref().is_some_and(|v| !v.trim().is_empty())
+                || emp
+                    .relay_url
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
+                || emp
+                    .relay_sala
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
             {
                 return Err(vxpm_sync::relay_no_habilitado().into());
             }

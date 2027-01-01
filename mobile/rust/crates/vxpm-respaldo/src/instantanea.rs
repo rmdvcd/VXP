@@ -5,7 +5,8 @@
 //! validó contra las reglas de dominio, se pobló en una base `SQLCipher` limpia y aprobó
 //! `PRAGMA foreign_key_check` + `PRAGMA integrity_check` (`BKP-06`).
 
-use vxpm_core::{AppResult, Clock, Instante, VXPMError, NegocioId, Rol};
+use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Clock, Instante, NegocioId, Rol, VXPMError};
 use vxpm_data::{BaseDatos, ClaveBaseDatos, VERSION_ESQUEMA_ACTUAL};
 use vxpm_domain::model::{
     ClienteFijo, ComandoSync, EstadoComandoSync, EstadoTurno, FichaCosto, GestionInventario,
@@ -13,7 +14,6 @@ use vxpm_domain::model::{
     RegistroAuditoria, RegistroLicenciaLocal, Servicio, TarjetaCobro, TelefonoCobro, Turno, Venta,
     Vinculacion,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::formato::{
     exportar_con_opciones, importar_con_progreso, normalizar_nombre_archivo, BanderaCancelacion,
@@ -348,8 +348,7 @@ where
     let nombre_archivo = normalizar_nombre_archivo(nombre_sugerido)?;
     let instantanea = capturar_instantanea(bd)?;
     let cantidad_locales = instantanea.locales.len();
-    let json =
-        serde_json::to_vec(&instantanea).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
+    let json = serde_json::to_vec(&instantanea).map_err(|_| VXPMError::RespaldoFormatoInvalido)?;
     let (bytes, advertencias) = exportar_con_opciones(&json, opciones, cancelacion, on_progreso)?;
     let resultado = ResultadoRespaldo {
         mensaje: format!("Respaldo guardado: {nombre_archivo}"),

@@ -1,9 +1,9 @@
 // DB-19, LIC-03, LIC-04, RUST-03
 //! Repositorio *append-only* del historial de estados de licencia local (`LicenciaRepo`).
 
+use rusqlite::{params, Connection, OptionalExtension as _, Row};
 use vxpm_core::{AppResult, EntidadId, Instante};
 use vxpm_domain::model::{EstadoLicenciaLocal, RegistroLicenciaLocal, TipoLicencia};
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
 
 use crate::error_sql::mapear_error;
 

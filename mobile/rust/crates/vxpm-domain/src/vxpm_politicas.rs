@@ -1,8 +1,8 @@
 //! Políticas de integridad, licencias, FEFO, conversión de roles e idempotencia
 //! reutilizadas de la auditoría de VXPM (`rmdvcd/VXPM`).
 
-use vxpm_core::Cup;
 use serde::{Deserialize, Serialize};
+use vxpm_core::Cup;
 
 /// Resultado de validar una referencia de transferencia (`Punto 1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

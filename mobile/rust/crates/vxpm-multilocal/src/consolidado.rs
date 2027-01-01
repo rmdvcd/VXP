@@ -1,8 +1,8 @@
 // LOC-04, ARQ-06, RUST-08, TST-14
 //! Agregación consolidada `"Todos los locales"` con aritmética entera exacta (`Cup` / `Cantidad`).
 
-use vxpm_core::{AppResult, Cantidad, Cup, LocalId};
 use serde::{Deserialize, Serialize};
+use vxpm_core::{AppResult, Cantidad, Cup, LocalId};
 
 /// Resumen operativo y monetario de un único local dentro de un rango de fechas (`LOC-04`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
