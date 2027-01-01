@@ -60,6 +60,17 @@ describe('API pagination and user management', () => {
     expect(page).toEqual({ items: [product], total: 5, limit: 2, offset: 1 });
   });
 
+  it('mantiene la paginación cuando se pasa un objeto vacío', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse([product], {
+      'X-Total-Count': '1', 'X-Limit': '50', 'X-Offset': '0'
+    }));
+
+    const page = await listProductsPage('', {});
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/products?limit=50&offset=0');
+    expect(page).toEqual({ items: [product], total: 1, limit: 50, offset: 0 });
+  });
+
   it('agrega paginación sin perder filtros de contactos ni parámetros de otros listados', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse([])));
     await listContacts('customers', true, { limit: 25, offset: 50 });

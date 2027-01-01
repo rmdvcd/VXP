@@ -72,7 +72,10 @@ export function formatMoney(cents: number): string {
 
 export function formatDate(value: string | number): string {
   const parsed = typeof value === 'number' ? value : Date.parse(value);
-  return Number.isNaN(parsed) ? '—' : date().format(new Date(parsed));
+  const dateValue = new Date(parsed);
+  // Date también rechaza números finitos fuera de su rango; no dejar que una
+  // fecha corrupta de la API rompa el renderizado de una pantalla completa.
+  return Number.isNaN(dateValue.getTime()) ? '—' : date().format(dateValue);
 }
 
 export function formatDay(value: string): string {

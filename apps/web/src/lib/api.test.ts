@@ -19,6 +19,8 @@ describe('formatters and inventory rules', () => {
   it('formats valid dates and marks invalid dates', () => {
     expect(formatDate('2026-12-18T12:00:00Z')).not.toBe('—');
     expect(formatDate('not-a-date')).toBe('—');
+    expect(formatDate(Number.POSITIVE_INFINITY)).toBe('—');
+    expect(formatDate(1e20)).toBe('—');
     expect(formatDate(0)).not.toBe('—');
   });
 

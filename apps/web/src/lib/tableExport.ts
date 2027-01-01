@@ -1,3 +1,5 @@
+import { downloadBlob } from './download.ts';
+
 export type ExportValue = string | number | null | undefined;
 export interface TableExportInput {
   title: string;
@@ -15,17 +17,6 @@ function ascii(value: unknown): string {
 
 function xml(value: unknown): string {
   return ascii(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function download(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function pdfEscape(value: unknown): string {
@@ -77,7 +68,8 @@ function pdfDocument(input: TableExportInput): Blob {
 /** Exporta la tabla visible sin depender de un servicio externo. */
 export function exportTablePdf(input: TableExportInput): void {
   const filename = input.filename || `vxp-${Date.now()}.pdf`;
-  download(pdfDocument({ ...input, filename: filename.endsWith('.pdf') ? filename : `${filename}.pdf` }), filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+  const normalized = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+  downloadBlob(pdfDocument({ ...input, filename: normalized }), normalized);
 }
 
 /** Excel puede abrir esta hoja SpreadsheetML/HTML sin herramientas adicionales. */
@@ -86,5 +78,5 @@ export function exportTableExcel(input: TableExportInput): void {
   const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table><thead><tr>${input.headers.map((header) => `<th>${xml(header)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${input.headers.map((_, index) => `<td>${xml(row[index])}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`;
   const filename = input.filename || `vxp-${Date.now()}.xls`;
   const normalized = filename.endsWith('.xls') ? filename : `${filename}.xls`;
-  download(new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' }), normalized);
+  downloadBlob(new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' }), normalized);
 }

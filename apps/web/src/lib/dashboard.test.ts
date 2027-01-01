@@ -52,6 +52,18 @@ describe('dashboard comercial', () => {
     expect(model.employees[0].name).toBe('Ana');
   });
 
+  it('ordena los días cronológicamente aunque el formato sea DD/MM', () => {
+    const november = detail('sale-november', 1000, 1000, '2026-11-30T10:00:00Z');
+    const december = detail('sale-december', 2000, 1000, '2026-12-01T10:00:00Z');
+    const model = buildDashboardModel([december, november], [product('a')], 30, now);
+
+    expect(model.salesByDay).toEqual([
+      { label: '30/11', value: 1000 },
+      { label: '01/12', value: 2000 }
+    ]);
+    expect(model.profitByDay.map((point) => point.label)).toEqual(['30/11', '01/12']);
+  });
+
   it('respeta el período y no inventa ganancia cuando el reporte no expose coste', () => {
     const old = detail('old', 1000, 1000, '2026-11-01T10:00:00Z');
     const model = buildDashboardModel([old], [product('a')], 7, now);
@@ -91,6 +103,26 @@ describe('dashboard comercial', () => {
     expect(aggregate.mostSold[0].profit).toBeNull();
   });
 
+  it('usa el redondeo entero del servidor para costos y subtotales fraccionarios', () => {
+    const current = detail('sale-rounding', 15, 580, '2026-12-18T10:00:00Z');
+    current.sale.lines[0].unit_price_cents = 25;
+    current.sale.lines[0].line_total_cents = 15;
+    const model = buildDashboardModel([current], [product('a', {
+      price_cents: 25, standard_cost_cents: 25
+    })], 30, now);
+
+    expect(model.profit).toBe(0);
+    expect(model.mostSold[0].revenue).toBe(15);
+    expect(model.mostSold[0].profit).toBe(0);
+
+    current.sale.lines[0].line_total_cents = Number.NaN;
+    const fallback = buildDashboardModel([current], [product('a', {
+      price_cents: 25, standard_cost_cents: 25
+    })], 30, now);
+    expect(fallback.mostSold[0].revenue).toBe(15);
+    expect(fallback.profit).toBe(0);
+  });
+
   it('no presenta rentabilidad parcial como si tuviera costos de todas las ventas', () => {
     const known = detail('sale-known', 1000, 1000, '2026-12-17T10:00:00Z');
     known.sale.lines[0].product_id = 'b';
@@ -103,6 +135,17 @@ describe('dashboard comercial', () => {
     expect(model.profitEstimated).toBe(true);
     expect(model.mostProfitable).toEqual([]);
     expect(model.leastProfitable).toEqual([]);
+  });
+
+  it('valoriza el inventario con el redondeo entero por producto', () => {
+    const model = buildDashboardModel([], [product('a', {
+      price_cents: 25,
+      stock_on_hand_milesimas: 580,
+      stock_reserved_milesimas: 0
+    })], 30, now);
+
+    expect(model.inventoryValue).toBe(15);
+    expect(model.inventory[0].value).toBe(0.58);
   });
 
   it('omite categorías vacías y productos inactivos del anillo de inventario', () => {

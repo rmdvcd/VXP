@@ -12,6 +12,7 @@ describe('navegación por swipe', () => {
     expect(classifySwipe({ startX: 180, startY: 100, endX: 300, endY: 105 }, false, true)).toBe('previous');
     expect(classifySwipe({ startX: 300, startY: 100, endX: 290, endY: 220 }, false, true)).toBe('none');
     expect(classifySwipe({ startX: 20, startY: 100, endX: 120, endY: 105 }, false, false)).toBe('none');
+    expect(classifySwipe({ startX: 200, startY: 100, endX: 300, endY: 105 }, true, true)).toBe('none');
   });
 
   it('no sale de los destinos disponibles', () => {
@@ -20,5 +21,7 @@ describe('navegación por swipe', () => {
     expect(adjacentPath(paths, '/productos', 'previous')).toBe('/');
     expect(adjacentPath(paths, '/', 'previous')).toBeNull();
     expect(adjacentPath(paths, '/ventas', 'next')).toBeNull();
+    expect(adjacentPath(paths, '/ajustes', 'next')).toBeNull();
+    expect(adjacentPath(['/'], '/', 'next')).toBeNull();
   });
 });

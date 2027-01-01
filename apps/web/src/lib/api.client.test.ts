@@ -139,6 +139,25 @@ describe('API client', () => {
     expect(saleRequest?.[1]?.headers.get('Idempotency-Key')).toBeTruthy();
   });
 
+  it('escapa identificadores de producto en todas las rutas de detalle y mutación', async () => {
+    saveSession(session);
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({})));
+    const id = 'product/1?#';
+
+    await getProduct(id);
+    await updateProduct(id, productInput);
+    await deleteProduct(id, 1);
+    await adjustStock(id, { delta_milesimas: -1000, reason: 'Venta', expected_revision: 1 });
+
+    const encoded = 'product%2F1%3F%23';
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `/api/products/${encoded}`,
+      `/api/products/${encoded}`,
+      `/api/products/${encoded}?expected_revision=1`,
+      `/api/products/${encoded}/stock`
+    ]);
+  });
+
   it('reports connection, API and non-JSON errors', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('offline'));
     const connectionError = await listProducts().catch((error) => error);

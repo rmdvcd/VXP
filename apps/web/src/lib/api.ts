@@ -38,6 +38,7 @@ import type {
   Capability,
   Role
 } from './types';
+import { downloadBlob } from './download.ts';
 import {
   applySyncChanges,
   cacheGet,
@@ -305,7 +306,12 @@ function withPagination(path: string, pagination?: ListPagination): string {
 async function requestPage<T>(path: string, pagination: ListPagination, branch = getActiveBranch()): Promise<PageResult<T>> {
   const limit = Math.min(100, Math.max(1, pagination.limit ?? 50));
   const offset = Math.max(0, pagination.offset ?? 0);
-  const paginatedPath = withPagination(path, pagination);
+  // requestPage siempre pide una página. Un objeto vacío no debe convertirse
+  // accidentalmente en la compatibilidad "sin paginación" del servidor.
+  const paginatedPath = withPagination(
+    path,
+    pagination.limit === undefined && pagination.offset === undefined ? { limit, offset } : pagination
+  );
   let total: number | null = null;
   const result = await request<T[] | PageResult<T>>(
     paginatedPath,
@@ -366,13 +372,13 @@ export const listProducts = (search = '', pagination?: ListPagination) =>
   requestList<Product>(`/api/products${search ? `?search=${encodeURIComponent(search)}` : ''}`, pagination);
 export const listProductsPage = (search = '', pagination: ListPagination = { limit: 50, offset: 0 }) =>
   requestPage<Product>(`/api/products${search ? `?search=${encodeURIComponent(search)}` : ''}`, pagination);
-export const getProduct = (id: string) => request<Product>(`/api/products/${id}`);
+export const getProduct = (id: string) => request<Product>(`/api/products/${encodeURIComponent(id)}`);
 export const createProduct = (input: ProductInput) =>
   request<Product>('/api/products', { method: 'POST', body: JSON.stringify(input) });
 export const updateProduct = (id: string, input: ProductInput) =>
-  request<Product>(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+  request<Product>(`/api/products/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) });
 export const deleteProduct = (id: string, expectedRevision: number) =>
-  request<void>(`/api/products/${id}?expected_revision=${expectedRevision}`, { method: 'DELETE' });
+  request<void>(`/api/products/${encodeURIComponent(id)}?expected_revision=${expectedRevision}`, { method: 'DELETE' });
 export const listProductTrash = () => request<Product[]>('/api/products/trash');
 export const restoreProduct = (id: string, expectedRevision: number) =>
   request<Product>(`/api/products/${encodeURIComponent(id)}/restore`, {
@@ -383,7 +389,7 @@ export const purgeProduct = (id: string, expectedRevision: number) =>
     method: 'DELETE', body: JSON.stringify({ expected_revision: expectedRevision })
   });
 export const adjustStock = (id: string, input: StockInput) =>
-  request<Product>(`/api/products/${id}/stock`, { method: 'POST', body: JSON.stringify(input) });
+  request<Product>(`/api/products/${encodeURIComponent(id)}/stock`, { method: 'POST', body: JSON.stringify(input) });
 
 export const listMovements = (includeDeleted = false) =>
   request<StockMovement[]>(`/api/movements${includeDeleted ? '?include_deleted=true' : ''}`);
@@ -623,17 +629,6 @@ export function syncPendingOperations(refreshAfter = false): Promise<FlushResult
   });
   syncInFlight.set(branch, running);
   return running;
-}
-
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }
 
 async function downloadFile(path: string, filename: string): Promise<void> {
