@@ -22,7 +22,7 @@ Consulta [ARQUITECTURA.md](docs/ARQUITECTURA.md), [recomendaciones.md](docs/reco
 
 ## Instalación rápida
 
-Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; Desktop requiere además WebView2 y PowerShell en Windows, o GTK/WebKit2GTK y las herramientas de empaquetado en Linux.
+Para desarrollo y pruebas necesitas Node.js 22 o superior, npm y Rust stable con Cargo. Las pruebas web, Rust y E2E se ejecutan directamente en el equipo con estas herramientas; Desktop requiere además WebView2 y PowerShell en Windows, o GTK/WebKit2GTK y las herramientas de empaquetado en Linux. Si tu PC usa Windows con Docker Desktop y emulador Android, consulta la [guía de desarrollo Windows](docs/DESARROLLO-WINDOWS.md), que distingue la API demo en contenedores de las funciones móviles todavía pendientes.
 
 ### Desarrollo con API de demostración
 
@@ -215,6 +215,7 @@ GitHub Actions ejecuta las comprobaciones web, contrato, E2E y Rust en `.github/
 ## Documentación
 
 - [Guía operativa y de depuración](AGENTE.md)
+- [Desarrollo en Windows con Docker Desktop y emulador Android](docs/DESARROLLO-WINDOWS.md)
 - [Sistema de diseño](design-system.md)
 - [Contrato OpenAPI](packages/api/openapi.json)
 - [Identidad visual](packages/design/README.md)
