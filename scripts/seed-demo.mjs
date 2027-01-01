@@ -19,13 +19,18 @@ import {
   DEFAULT_SECONDARY_COUNT,
   DEFAULT_SEED_DAYS,
   DEMO_PASSWORD,
+  LEGACY_ROLE_CAPABILITIES,
   buildSeedBackup
 } from './seed-data.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = (process.env.VXP_API_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
-const ADMIN_USER = process.env.VXP_SEED_USER || 'admin';
-const ADMIN_PASSWORD = process.env.VXP_SEED_PASSWORD || DEMO_PASSWORD;
+const BOOTSTRAP_ADMIN_USER = 'admin';
+const BOOTSTRAP_ADMIN_PIN = '910409';
+const ADMIN_USER = process.env.VXP_SEED_USER || BOOTSTRAP_ADMIN_USER;
+const ADMIN_PASSWORD = process.env.VXP_SEED_PASSWORD || BOOTSTRAP_ADMIN_PIN;
+const OWNER_USER = process.env.VXP_SEED_OWNER_USER || 'jefe-demo';
+const OWNER_PASSWORD = process.env.VXP_SEED_OWNER_PASSWORD || '123456';
 const DEMO_PASSWORD_VALUE = process.env.VXP_SEED_DEMO_PASSWORD || DEMO_PASSWORD;
 let token = '';
 
@@ -39,8 +44,9 @@ function usage() {
     `  --now <ISO>              Fecha de referencia para pruebas reproducibles\n` +
     `  --generate-only          No contactar la API; equivalente a no usar --apply\n` +
     `  --help                   Muestra esta ayuda\n\n` +
-    `Variables: VXP_API_URL, VXP_SEED_USER, VXP_SEED_PASSWORD, VXP_SEED_DEMO_PASSWORD,\n` +
-    `VXP_SEED_TOKEN, VXP_SEED_OUTPUT, VXP_SEED_DAYS, VXP_SEED_SECONDARY_COUNT, VXP_SEED_NOW.`;
+    `Variables: VXP_API_URL, VXP_SEED_USER, VXP_SEED_PASSWORD, VXP_SEED_OWNER_USER, VXP_SEED_OWNER_PASSWORD,\n` +
+    `VXP_SEED_DEMO_PASSWORD (PIN comercial de 4 dígitos), VXP_SEED_TOKEN, VXP_SEED_OUTPUT, VXP_SEED_DAYS,\n` +
+    `VXP_SEED_SECONDARY_COUNT, VXP_SEED_NOW.`;
 }
 
 function parseArguments(arguments_) {
@@ -88,42 +94,96 @@ async function call(method, route, body, options = {}) {
   return data;
 }
 
+async function ensureOwnerSetup(adminUsername = ADMIN_USER, adminPassword = ADMIN_PASSWORD) {
+  const status = await call('GET', '/api/auth/status', undefined, { token: '' });
+  if (status.needs_owner_setup !== true) return false;
+  if (!/^\d{6}$/.test(OWNER_PASSWORD)) {
+    throw new Error('VXP_SEED_OWNER_PASSWORD debe ser un PIN de 6 dígitos');
+  }
+  const emptyBase = status.needs_setup === true;
+  await call('POST', '/api/auth/owner-setup', {
+    admin_username: emptyBase ? BOOTSTRAP_ADMIN_USER : adminUsername,
+    admin_password: emptyBase ? BOOTSTRAP_ADMIN_PIN : adminPassword,
+    username: OWNER_USER,
+    password: OWNER_PASSWORD,
+    password_confirmation: OWNER_PASSWORD
+  }, { token: '' });
+  return true;
+}
+
+async function validateBootstrapAdmin(bootstrap) {
+  const me = await call('GET', '/api/me', undefined, { token: bootstrap });
+  if (me.role !== 'admin' || me.active === false) {
+    throw new Error('VXP_SEED_TOKEN debe ser una sesión activa de una cuenta Admin técnica');
+  }
+  return me;
+}
+
 async function ensureAdminToken() {
   const status = await call('GET', '/api/auth/status', undefined, { token: '' });
   if (status.needs_setup) {
-    const created = await call('POST', '/api/auth/setup', {
-      username: ADMIN_USER,
-      password: ADMIN_PASSWORD
+    if (ADMIN_USER !== BOOTSTRAP_ADMIN_USER || ADMIN_PASSWORD !== BOOTSTRAP_ADMIN_PIN) {
+      throw new Error('Una base vacía debe crear el Admin inicial admin/910409; no uses credenciales personalizadas para el bootstrap');
+    }
+    // owner-setup crea el Admin técnico y el Jefe en la misma operación de
+    // arranque; después se obtiene una sesión Admin para restaurar usuarios.
+    await ensureOwnerSetup(BOOTSTRAP_ADMIN_USER, BOOTSTRAP_ADMIN_PIN);
+    const admin = await call('POST', '/api/auth/login', {
+      username: BOOTSTRAP_ADMIN_USER,
+      password: BOOTSTRAP_ADMIN_PIN
     }, { token: '' });
-    return created.token;
+    return admin.token;
   }
+
+  let logged;
   try {
-    const logged = await call('POST', '/api/auth/login', {
+    logged = await call('POST', '/api/auth/login', {
       username: ADMIN_USER,
       password: ADMIN_PASSWORD
     }, { token: '' });
-    return logged.token;
   } catch (error) {
     const bootstrap = process.env.VXP_SEED_TOKEN;
     if (!bootstrap) {
-      throw new Error(`No se pudo iniciar sesión como ${ADMIN_USER}. Define VXP_SEED_TOKEN de un administrador.`);
+      throw new Error(`No se pudo iniciar sesión como ${ADMIN_USER}. Define VXP_SEED_PASSWORD con sus credenciales actuales o VXP_SEED_TOKEN de una sesión Admin`);
     }
+    const me = await validateBootstrapAdmin(bootstrap);
     const users = await call('GET', '/api/users', undefined, { token: bootstrap });
     if (!users.some((user) => user.username === ADMIN_USER)) {
+      // El token validado es Admin; crear otra cuenta técnica no convierte a
+      // Jefe ni reutiliza la cuenta del dueño del negocio.
       await call('POST', '/api/users', {
         username: ADMIN_USER,
         password: ADMIN_PASSWORD,
         role: 'admin'
       }, { token: bootstrap });
-      const logged = await call('POST', '/api/auth/login', {
+      const created = await call('POST', '/api/auth/login', {
         username: ADMIN_USER,
         password: ADMIN_PASSWORD
       }, { token: '' });
-      return logged.token;
+      await ensureOwnerSetup(ADMIN_USER, ADMIN_PASSWORD);
+      return created.token;
     }
-    // El token bootstrap ya es una sesión administrativa válida; no hace falta conocer su contraseña.
+    if (status.needs_owner_setup === true) {
+      if (!process.env.VXP_SEED_PASSWORD) {
+        throw new Error(`Falta crear el Jefe separado. Define VXP_SEED_PASSWORD con el PIN actual de ${me.username}; VXP_SEED_TOKEN por sí solo no puede autorizar owner-setup`);
+      }
+      const adminUsername = users.some((user) => user.username === ADMIN_USER) ? ADMIN_USER : me.username;
+      await ensureOwnerSetup(adminUsername, ADMIN_PASSWORD);
+    }
+    // Si el Jefe ya existe, una sesión Admin válida basta para restaurar.
     return bootstrap;
   }
+  await ensureOwnerSetup(ADMIN_USER, ADMIN_PASSWORD);
+  return logged.token;
+}
+
+function apiDemoUser(user) {
+  const role = ({ manager: 'supervisor', operator: 'vendedor', reader: 'auditor' })[user.role] || user.role;
+  const digits = role === 'admin' || role === 'jefe' ? 6 : 4;
+  if (!new RegExp(`^\\d{${digits}}$`).test(user.password || '')) {
+    throw new Error(`El PIN demo de ${user.username} debe tener ${digits} dígitos`);
+  }
+  return { ...user, role, password: user.password };
 }
 
 async function createMissingUsers(users) {
@@ -131,8 +191,9 @@ async function createMissingUsers(users) {
   let created = 0;
   for (const user of users) {
     if (existingUsers.some((item) => item.username === user.username)) continue;
-    await call('POST', '/api/users', user);
-    existingUsers.push({ id: user.username, username: user.username, role: user.role });
+    const apiUser = apiDemoUser(user);
+    await call('POST', '/api/users', apiUser);
+    existingUsers.push({ id: user.username, username: user.username, role: apiUser.role });
     created += 1;
   }
   return created;
@@ -182,9 +243,10 @@ async function main() {
     history: stats,
     users: publicUsers([
       { username: ADMIN_USER, role: 'admin' },
-      { username: 'gerente', role: 'manager' },
-      { username: 'operador', role: 'operator' },
-      { username: 'lector', role: 'reader' },
+      { username: OWNER_USER, role: 'jefe' },
+      { username: 'gerente', role: 'supervisor' },
+      { username: 'operador', role: 'vendedor' },
+      { username: 'lector', role: 'auditor' },
       ...generated.secondaryUsers
     ]),
     applied: false
@@ -198,9 +260,9 @@ async function main() {
   token = await ensureAdminToken();
   await assertCanRestore(options.replace);
   const allUsers = [
-    { username: 'gerente', password: DEMO_PASSWORD_VALUE, role: 'manager' },
-    { username: 'operador', password: DEMO_PASSWORD_VALUE, role: 'operator' },
-    { username: 'lector', password: DEMO_PASSWORD_VALUE, role: 'reader' },
+    { username: 'gerente', password: DEMO_PASSWORD_VALUE, role: 'supervisor', capabilities: [...LEGACY_ROLE_CAPABILITIES.manager] },
+    { username: 'operador', password: DEMO_PASSWORD_VALUE, role: 'vendedor', capabilities: [...LEGACY_ROLE_CAPABILITIES.operator] },
+    { username: 'lector', password: DEMO_PASSWORD_VALUE, role: 'auditor', capabilities: [...LEGACY_ROLE_CAPABILITIES.reader] },
     ...generated.secondaryUsers
   ];
   report.created = { users: await createMissingUsers(allUsers) };
@@ -224,6 +286,12 @@ async function main() {
     if (!finalUsers.some((user) => user.username === secondary.username)) {
       throw new Error(`No se encontró el usuario secundario ${secondary.username}`);
     }
+  }
+  if (!finalUsers.some((user) => user.role === 'jefe' && user.active !== false)) {
+    throw new Error('La verificación no encontró la cuenta Jefe separada');
+  }
+  if (!finalUsers.some((user) => user.role === 'admin' && user.active !== false)) {
+    throw new Error('La verificación no conservó una cuenta Admin activa');
   }
   report.applied = true;
   report.users = publicUsers(finalUsers);

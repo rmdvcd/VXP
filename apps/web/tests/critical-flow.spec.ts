@@ -1,17 +1,24 @@
 import { expect, test } from '@playwright/test';
 
 test('critical product and sale flow', async ({ page }) => {
+  const ownerUsername = 'jefe-e2e';
+  const ownerPin = '123456';
   await page.goto('/acceso');
-  const setupButton = page.getByRole('button', { name: 'Crear administrador' });
+  const ownerSetupButton = page.getByRole('button', { name: 'Crear Jefe y entrar' });
   const loginButton = page.getByRole('button', { name: 'Entrar', exact: true });
-  await expect(setupButton.or(loginButton)).toBeVisible();
-  if (await setupButton.isVisible()) {
-    await page.getByLabel('Usuario').fill('admin');
-    await page.getByLabel('Contraseña').fill('clave-segura-123');
-    await setupButton.click();
+  await expect(ownerSetupButton.or(loginButton)).toBeVisible();
+  if (await ownerSetupButton.isVisible()) {
+    await page.getByLabel('Usuario Admin', { exact: true }).fill('admin');
+    await page.getByLabel('PIN o contraseña Admin actual', { exact: true }).fill('910409');
+    await page.getByLabel('Usuario Jefe', { exact: true }).fill(ownerUsername);
+    await page.getByLabel('Tu PIN de Jefe', { exact: true }).fill(ownerPin);
+    await page.getByLabel('Confirmar PIN', { exact: true }).fill(ownerPin);
+    await ownerSetupButton.click();
   } else {
-    await page.getByLabel('Usuario').fill('admin');
-    await page.getByLabel('Contraseña').fill('clave-segura-123');
+    // El alta del dueño ya existe: la prueba comercial debe autenticarse como
+    // Jefe, no como la cuenta técnica Admin del desarrollador.
+    await page.getByLabel('Usuario', { exact: true }).fill(ownerUsername);
+    await page.getByLabel('PIN o contraseña', { exact: true }).fill(ownerPin);
     await loginButton.click();
   }
   await expect(page).toHaveURL(/\/$/);

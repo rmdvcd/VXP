@@ -5,7 +5,24 @@ import { BACKUP_FORMAT_VERSION } from './backup-contract.mjs';
 
 export const DEFAULT_SEED_DAYS = 730;
 export const DEFAULT_SECONDARY_COUNT = 5;
-export const DEMO_PASSWORD = 'VxpDemo-2026!';
+export const DEMO_PASSWORD = '1234';
+
+// Capacidades exactas de los roles legacy. Se guardan como override al
+// migrar una cuenta a un rol canónico para no alterar su autorización.
+export const LEGACY_ROLE_CAPABILITIES = Object.freeze({
+  manager: Object.freeze([
+    'panel_read', 'inventory_read', 'movements_read', 'products_write', 'products_trash',
+    'sales_write', 'stock_adjust', 'movements_write', 'reports_read', 'customers_read',
+    'customers_write'
+  ]),
+  operator: Object.freeze([
+    'panel_read', 'inventory_read', 'movements_read', 'sales_write', 'reports_read',
+    'customers_read'
+  ]),
+  reader: Object.freeze([
+    'panel_read', 'inventory_read', 'movements_read', 'reports_read', 'customers_read'
+  ])
+});
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -99,14 +116,16 @@ function checkedInteger(value, label, minimum = 0) {
 export function makeSecondaryUsers(count = DEFAULT_SECONDARY_COUNT, password = DEMO_PASSWORD) {
   checkedInteger(count, 'El número de secundarias', 0);
   if (count > 50) throw new Error('El número de secundarias no puede ser mayor que 50');
-  if (typeof password !== 'string' || password.length < 12) {
-    throw new Error('La contraseña demo debe tener al menos 12 caracteres');
+  if (typeof password !== 'string' || !/^\d{4}$/.test(password)) {
+    throw new Error('El PIN demo de las secundarias debe tener 4 dígitos');
   }
   return Array.from({ length: count }, (_, index) => ({
     username: `secundaria-${String(index + 1).padStart(2, '0')}`,
     password,
-    // Desktop usa primary/secondary para la conexión; los roles comerciales siguen siendo los existentes.
-    role: 'operator'
+    // Desktop usa primary/secondary para la conexión; el rol comercial nuevo
+    // conserva explícitamente las capacidades del antiguo rol operator.
+    role: 'vendedor',
+    capabilities: [...LEGACY_ROLE_CAPABILITIES.operator]
   }));
 }
 

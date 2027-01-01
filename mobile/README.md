@@ -31,21 +31,34 @@ Android (Kotlin) / iOS (Swift)
         vxpm-ffi (UniFFI, DTO estables)
                   |
                   v
-       vxpm-core ───────→ vxp-core
-       (roles y         (Permission y Role)
-        defaults)         compartidos)
+       vxpm-core ───────→ vxp-contracts
+       (roles y         (Permission, Capability
+        defaults)         y Role compartidos)
                   |
                   v
        vxpm-domain y crates heredados
 ```
 
-`vxpm-core` depende por ruta de `crates/vxp-core`. `PermisoOperativo` es un
-alias de `vxp_core::Permission`, no una segunda enumeración: los códigos
+`vxpm-core` depende por ruta de `crates/vxp-contracts`. `PermisoOperativo` es un
+alias de `vxp_contracts::Permission`, no una segunda enumeración: los códigos
 canónicos se comparten y los alias legacy se normalizan en un adaptador móvil
 explícito, sin ampliar el parser del servidor. Los
-defaults de `Principal` y `Secundaria` derivan de `vxp_core::Role` (`Admin` y
+defaults de `Principal` y `Secundaria` derivan de `vxp_contracts::Role` (`Jefe` y
 `Manager`, respectivamente), sin convertir los overrides explícitos en permisos
-heredados ni permitir un bypass por rol.
+heredados ni permitir un bypass por rol. `Principal` y `Secundaria` son roles de
+dispositivo, no la cuenta técnica Admin del servidor. La fachada heredada autoriza
+las operaciones de administración local del dueño por `Rol::Principal`, sin
+inyectar `administration` al derivar el rol comercial `Jefe`. El wrapper
+administrativo también respeta un override vacío, pero no exige el umbrella para
+el dueño. Los overrides explícitos de una Secundaria no conceden una sesión Admin
+al servidor ni permiten crear/editar locales, licencias, respaldos o la
+configuración global de sincronización. La re-vinculación local tampoco permite
+a una Secundaria autoascenderse a Principal ni cambiar su `local_asignado`;
+la reasignación posterior corresponde al Principal. La auditoría y las lecturas/ciclos de
+sincronización admitidos conservan el `local_asignado`; `sincronizar_ahora` es una
+operación de Secundaria y `configurar_sync` es exclusiva de Principal. La
+equivalencia granular con las capacidades nativas queda pendiente de validación
+nativa.
 
 Esta es una equivalencia real del contrato de autorización, no una afirmación de
 que todos los modelos comerciales sean idénticos. `vxpm-domain` todavía conserva
@@ -144,12 +157,15 @@ pendiente de validación en dispositivo.
 
 Verificado aquí: generación y sincronización de recursos, seis tests de Python,
 verificador estático, grep de identificadores antiguos, lectura de JSON/TOML/YAML
-y comprobación estructural del grafo y del wrapper Gradle.
+y comprobación estructural del grafo y del wrapper Gradle. La última pasada obtuvo
+nueve pruebas Python y el verificador de arquitectura OK.
 
 Pendiente en CI o en hosts nativos: la resolución y compilación de Cargo con
 `--locked`, bindings UniFFI, Gradle, Kotlin, Swift, XCFramework, XCTest y pruebas
-en dispositivo. No se ejecutaron Rust, Gradle ni Swift en este sandbox porque no
-tienen toolchain instaladas. El lock conserva dependencias opcionales de otras
-plataformas que Cargo registra, pero no importa ni habilita una aplicación PWA.
-La sincronización heredada también requiere revisar permisos de red y su política;
-no se habilitó un servicio relay.
+en dispositivo. En el sandbox se consiguió una toolchain temporal y
+`cargo metadata --no-deps --offline` reconoció los nueve paquetes del workspace,
+pero Cargo no pudo descargar dependencias por el fallo TLS de `index.crates.io`;
+por tanto, el parseo Rust no equivale a compilación o pruebas. El lock conserva
+dependencias opcionales de otras plataformas que Cargo registra, pero no importa
+ni habilita una aplicación PWA. La sincronización heredada también requiere
+revisar permisos de red y su política; no se habilitó un servicio relay.

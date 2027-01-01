@@ -179,6 +179,13 @@ pub enum VXPMError {
         permiso: String,
     },
 
+    /// Una capacidad granular no pertenece al contrato compartido.
+    #[error("La capacidad {capacidad} no es válida.")]
+    CapacidadInvalida {
+        /// Capacidad rechazada.
+        capacidad: String,
+    },
+
     /// Intento de cambiar el rol persistido sin re-vinculación explícita (`ARQ-12`).
     #[error(
         "Para cambiar el rol persistido del dispositivo debes completar una re-vinculación explícita."
@@ -476,6 +483,7 @@ impl VXPMError {
             Self::UltimoLocalActivo => "MVX-LOC-003",
             Self::PermisoDenegado { .. } => "MVX-ROL-001",
             Self::PermisoOperativoInvalido { .. } => "MVX-ROL-006",
+            Self::CapacidadInvalida { .. } => "MVX-ROL-007",
             Self::RevincularRequerida => "MVX-ROL-002",
             Self::AccesoRevocado => "MVX-ROL-003",
             Self::ModoMultiusuarioRequerido => "MVX-ROL-004",
@@ -546,6 +554,7 @@ impl VXPMError {
             | Self::DatoCobroInvalido { .. }
             | Self::RangoFechasInvalido
             | Self::PermisoOperativoInvalido { .. }
+            | Self::CapacidadInvalida { .. }
             | Self::LicenciaFormatoInvalido
             | Self::LicenciaSolicitudCaducada
             | Self::RespaldoFormatoInvalido
@@ -705,6 +714,9 @@ mod tests {
             },
             VXPMError::PermisoOperativoInvalido {
                 permiso: "desconocido".into(),
+            },
+            VXPMError::CapacidadInvalida {
+                capacidad: "desconocida".into(),
             },
             VXPMError::RevincularRequerida,
             VXPMError::AccesoRevocado,

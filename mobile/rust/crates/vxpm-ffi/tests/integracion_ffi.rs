@@ -2,13 +2,17 @@
 // test:RUST-09, test:ARQ-02, test:ARQ-11, test:FFI-01..10, test:SEC-10, test:TST-05
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+use vxpm_core::{Hex, Instante, LocalId};
+use vxpm_crypto::{ClaveSecretaEd25519, Signer};
+use vxpm_licencia::{DeviceId, PayloadSubToken, SubToken};
 use vxpm_ffi::{
     formatear_cup, generar_clave_bd_hex, parsear_cup, verificar_panic_safety, version_nucleo,
-    AbrirTurnoEntrada, CerrarTurnoEntrada, ConfigCoreDto, CrearClienteEntrada, CrearInsumoEntrada,
+    AplicarSubTokenEntrada, AbrirTurnoEntrada, CerrarTurnoEntrada, ConfigCoreDto, CrearClienteEntrada, CrearInsumoEntrada,
     CrearProductoEntrada, CrearServicioEntrada, DenominacionConteoDto, DestinoRaizDto,
-    EstadoLicenciaDto, EstadoTurnoDto, LineaVentaEntrada, LocalActivoDto, VXPMCore,
-    MetodoPagoDto, ModoUsoDto, PerfilDto, RegistrarVentaEntrada, ResolucionConflictoDto,
-    RevincularEntrada, RolDto, VincularSecundariaEntrada,
+    ConfigurarSyncEntrada, EstadoLicenciaDto, EstadoTurnoDto, LineaVentaEntrada, LocalActivoDto,
+    MetodoPagoDto, ModoTransporteDto, ModoUsoDto, PerfilDto, PoliticaConflictoDto,
+    RegistrarVentaEntrada, ResolucionConflictoDto, RevincularEntrada, RolDto,
+    VincularSecundariaEntrada, VXPMCore,
 };
 
 fn config_memoria(clave_hex: String, epoch_ms: i64) -> ConfigCoreDto {
@@ -63,6 +67,10 @@ async fn flujo_completo_pos_licencia_respaldo_y_simetria_de_rol() {
     let clave = generar_clave_bd_hex().unwrap();
     let core = VXPMCore::new(config_memoria(clave, t0)).unwrap();
     core.usar_kdf_minimo_para_pruebas().await.unwrap();
+    let info_inicial = core.info_nucleo().await.unwrap();
+    assert!(!info_inicial
+        .permisos
+        .contains(&"administration".to_owned()));
 
     // Estado inicial de licencia = None -> Bloqueo.
     assert!(matches!(
@@ -1096,6 +1104,108 @@ async fn sincronizacion_tcp_e2e_qr_copia_venta_turno_y_cierre_remoto() {
     let _ = secundaria.close();
 }
 
+/// Un override firmado de `administration` no convierte a una Secundaria en
+/// Principal ni le concede administración global del dispositivo.
+#[tokio::test]
+async fn administration_no_otorga_administracion_ni_escalamiento() {
+    let t0 = 1_796_601_600_000_i64;
+    let local_id = LocalId::nuevo();
+    let dispositivo_secundaria =
+        DeviceId::desde_material_plataforma(b"secundaria-administracion-test").unwrap();
+    let dispositivo_principal =
+        DeviceId::desde_material_plataforma(b"principal-administracion-test").unwrap();
+    let clave_principal = ClaveSecretaEd25519::desde_bytes([7_u8; 32]);
+    let emitido_en = Instante::desde_epoch_ms(t0).unwrap();
+    let payload = PayloadSubToken {
+        version: 1,
+        token_id: "SUB-ADMIN-TEST".to_owned(),
+        principal_lic_id: "LIC-PRINCIPAL-TEST".to_owned(),
+        principal_device_id: dispositivo_principal,
+        secundaria_device_id: dispositivo_secundaria.clone(),
+        local_id: local_id.clone(),
+        emitido_en,
+        vence_en: emitido_en.sumar_dias(7).unwrap(),
+        permisos: vec!["administration".to_owned(), "sales".to_owned()],
+    };
+    let firma = Signer::sign(&clave_principal, &payload.aad_canonico().unwrap());
+    let subtoken = SubToken { payload, firma }.codificar().unwrap();
+
+    let mut config = config_memoria(generar_clave_bd_hex().unwrap(), t0);
+    config.rol = RolDto::Secundaria;
+    config.modo_uso = ModoUsoDto::Multiusuario;
+    config.local_asignado_id = Some(local_id.as_str().to_owned());
+    config.device_id = dispositivo_secundaria.as_str().to_owned();
+    let core = VXPMCore::new(config).unwrap();
+    core.aplicar_subtoken(AplicarSubTokenEntrada {
+        subtoken,
+        clave_publica_principal_hex: Hex::codificar(clave_principal.clave_publica().como_bytes()),
+    })
+    .await
+    .unwrap();
+    assert!(core
+        .info_nucleo()
+        .await
+        .unwrap()
+        .permisos
+        .contains(&"administration".to_owned()));
+
+    // La auditoría local sigue siendo un permiso delegado, pero no un umbrella
+    // para exportar respaldos o configurar la sincronización global.
+    assert!(core.listar_auditoria(local_id.as_str().to_owned()).await.is_ok());
+    assert_eq!(
+        core.exportar_respaldo_bytes(
+            "respaldo.vxpm".to_owned(),
+            "ClaveSegura123!".to_owned(),
+        )
+        .await
+        .unwrap_err()
+        .code(),
+        "MVX-ROL-001"
+    );
+    assert_eq!(
+        core.configurar_sync(ConfigurarSyncEntrada {
+            transporte_preferido: ModoTransporteDto::WifiMdns,
+            politica_conflicto: PoliticaConflictoDto::PrincipalDecide,
+            relay_url: None,
+            relay_sala: None,
+        })
+        .await
+        .unwrap_err()
+        .code(),
+        "MVX-ROL-001"
+    );
+
+    // Tampoco la re-vinculación local permite cambiar de rol o de local.
+    assert_eq!(
+        core.revincular_dispositivo(RevincularEntrada {
+            nuevo_modo: ModoUsoDto::Multiusuario,
+            nuevo_rol: RolDto::Principal,
+            local_asignado_id: None,
+            nombre_local_inicial: None,
+            confirmar_cambio_rol: true,
+        })
+        .await
+        .unwrap_err()
+        .code(),
+        "MVX-ROL-001"
+    );
+    assert_eq!(
+        core.revincular_dispositivo(RevincularEntrada {
+            nuevo_modo: ModoUsoDto::Multiusuario,
+            nuevo_rol: RolDto::Secundaria,
+            local_asignado_id: Some(LocalId::nuevo().as_str().to_owned()),
+            nombre_local_inicial: None,
+            confirmar_cambio_rol: true,
+        })
+        .await
+        .unwrap_err()
+        .code(),
+        "MVX-LOC-004"
+    );
+    assert_eq!(core.rol(), RolDto::Secundaria);
+    let _ = core.close();
+}
+
 /// `test:USR-03`, `test:USR-04`, `test:USR-06`, `test:USR-07`, `test:SEC-11` (`FAS-12`).
 ///
 /// Verifica la matriz completa de permisos FFI (`Principal` vs `Secundaria`), la reasignación
@@ -1268,6 +1378,16 @@ async fn fas_12_permisos_sync_reasignacion_y_persistencia_revocacion() {
             .unwrap_err()
             .code()
             .to_owned(),
+        sec.configurar_sync(ConfigurarSyncEntrada {
+            transporte_preferido: ModoTransporteDto::WifiMdns,
+            politica_conflicto: PoliticaConflictoDto::PrincipalDecide,
+            relay_url: None,
+            relay_sala: None,
+        })
+        .await
+        .unwrap_err()
+        .code()
+        .to_owned(),
         sec.listar_conflictos_sync(true)
             .await
             .unwrap_err()

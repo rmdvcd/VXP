@@ -113,7 +113,7 @@ Trabaja en el repositorio VXP. Lee AGENTE.md, crates/vxp-server/src/auth.rs, han
 Objetivo (R-02): endurecer la autenticación del servidor Rust sin cambiar el modelo de sesiones ni la API pública.
 
 Implementa:
-1. Rate limiting para /api/auth/login y /api/auth/setup con backoff progresivo y bloqueo temporal. Puede ser en memoria en AppState (documenta que es por proceso) o en SQLite si prefieres persistencia; elige la opción más simple y robusta y justifícala. Clave recomendada: usuario normalizado + origen/peer si está disponible, sin confiar ciegamente en cabeceras X-Forwarded-For.
+1. Rate limiting para /api/auth/login, /api/auth/setup y /api/auth/owner-setup con backoff progresivo y bloqueo temporal. Puede ser en memoria en AppState (documenta que es por proceso) o en SQLite si prefieres persistencia; elige la opción más simple y robusta y justifícala. Clave recomendada: usuario normalizado + origen/peer si está disponible, sin confiar ciegamente en cabeceras X-Forwarded-For.
 2. Respuesta uniforme ante usuario inexistente: ejecuta una verificación Argon2 dummy con un hash válido precalculado antes de devolver 401, para reducir la diferencia de tiempos. Mantén el mismo mensaje de error para usuario inexistente y contraseña incorrecta.
 3. Límites estrictos de longitud y tamaño: username y password con máximos razonables, y límite de body para rutas de autenticación (usa DefaultBodyLimit o middleware equivalente). Documenta los valores.
 4. Registra intentos fallidos de login (y bloqueos) en la auditoría si la tabla/estructura existente lo permite; si no, explica la alternativa y añade la migración mínima necesaria solo si es imprescindible.
@@ -515,7 +515,7 @@ Objetivo (R-11): fortalecer la verificación del contrato OpenAPI sin cambiar el
 Pasos:
 1. Amplía scripts/check-api-contract.mjs (y/o añade un test Rust equivalente) para comprobar, como mínimo:
    - que cada ruta registrada en Axum tenga documentados exactamente sus métodos HTTP (GET/POST/PUT/DELETE) y no haya métodos documentados de más;
-   - que cada operación tenga responses coherentes y, para rutas protegidas, security definido (Bearer) y códigos 401/403/400/409 cuando apliquen, usando una allowlist explícita de rutas públicas (/healthz, /api/auth/status, /api/auth/setup, /api/auth/login, /api/openapi.json);
+   - que cada operación tenga responses coherentes y, para rutas protegidas, security definido (Bearer) y códigos 401/403/400/409 cuando apliquen, usando una allowlist explícita de rutas públicas (/healthz, /api/auth/status, /api/auth/setup, /api/auth/login, /api/auth/owner-setup, /api/openapi.json);
    - que los requestBody de mutaciones tengan esquema o referencia válida y que los esquemas referenciados existan.
 2. Si Axum no expone introspección de rutas, usa una fuente de verdad mantenida (manifiesto de rutas con métodos) que el test Rust valide contra peticiones reales al router; evita duplicar listas sin control.
 3. Corrige las discrepancias que encuentres en packages/api/openapi.json; no cambies handlers salvo que el contrato revele un bug real y documentado.

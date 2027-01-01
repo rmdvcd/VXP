@@ -1,6 +1,21 @@
-export type Role = 'admin' | 'manager' | 'operator' | 'reader';
+export const CANONICAL_ROLES = ['admin', 'jefe', 'supervisor', 'economico', 'contador', 'auditor', 'almacenero', 'vendedor'] as const;
+export const DEFAULT_ADMIN_USERNAME = 'admin';
+export const DEFAULT_ADMIN_PIN = '910409';
+export type CanonicalRole = (typeof CANONICAL_ROLES)[number];
+/** Los tres últimos códigos se aceptan solo para sesiones y bases legacy. */
+export type Role = CanonicalRole | 'manager' | 'operator' | 'reader';
 export const PERMISSIONS = ['administration', 'management', 'sales', 'monitoring'] as const;
 export type Permission = (typeof PERMISSIONS)[number];
+export const CAPABILITIES = [
+  'panel_read', 'inventory_read', 'movements_read', 'products_write', 'products_trash',
+  'products_purge', 'stock_write', 'stock_clear', 'sales_write', 'stock_adjust',
+  'movements_write', 'movements_purge', 'cash_read', 'cash_write', 'cash_reopen',
+  'price_history_read', 'reports_read', 'accounting_read', 'accounting_write', 'fx_manage',
+  'customers_read', 'customers_write', 'cost_sheets_read', 'cost_sheets_write', 'users_manage',
+  'settings_manage', 'system_health_read', 'audit_read', 'backup_create', 'backup_restore',
+  'license_manage', 'license_delete'
+] as const;
+export type Capability = (typeof CAPABILITIES)[number];
 
 export interface User {
   id: string;
@@ -11,6 +26,8 @@ export interface User {
   branch_ids?: string[];
   /** Ausente en sesiones legacy: se derivan los permisos del rol. */
   permissions?: Permission[];
+  /** Capacidades granulares; ausente en sesiones legacy. */
+  capabilities?: Capability[];
   permissions_overridden?: boolean;
 }
 
@@ -20,6 +37,8 @@ export interface UserUpdateInput {
   password?: string;
   /** Omiso o null conservan el override; [] explícito no concede módulos. */
   permissions?: Permission[] | null;
+  /** Capacidades granulares; no se combina con permissions. */
+  capabilities?: Capability[] | null;
   /** Quita el override y vuelve a heredar los permisos del rol. */
   reset_permissions?: boolean;
 }
@@ -42,6 +61,8 @@ export interface UserInput {
   role: Role;
   /** Omiso o null heredan el rol; [] explícito no concede módulos. */
   permissions?: Permission[] | null;
+  /** Capacidades granulares; no se combina con permissions. */
+  capabilities?: Capability[] | null;
 }
 
 export interface Branch {
@@ -165,6 +186,20 @@ export interface AuthResponse {
   expires_at?: number;
 }
 
+export interface AuthStatus {
+  needs_setup: boolean;
+  /** Opcional para compatibilidad con servidores que aún no lo devuelven. */
+  needs_owner_setup?: boolean;
+}
+
+export interface OwnerSetupInput {
+  admin_username: string;
+  admin_password: string;
+  username: string;
+  password: string;
+  password_confirmation?: string;
+}
+
 export interface Contact {
   id: string;
   branch_id?: string;
@@ -258,6 +293,31 @@ export interface StockMovement {
   quantity_delta_milesimas: number;
   reason: string;
   created_at: string;
+  /** null para movimientos activos; presente al enviarlos a la papelera. */
+  deleted_at?: string | null;
+}
+
+export type BusinessModule = 'cuadre' | 'contabilidad' | 'monedas' | 'precios' | 'fichas-costo' | 'fiados' | 'licencia' | 'impresiones';
+export type BusinessData = Record<string, unknown>;
+
+export interface BusinessRecord {
+  module: BusinessModule;
+  id: string;
+  branch_id: string;
+  data: BusinessData;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface SystemHealth {
+  status: string;
+  database: string;
+  active_users: number;
+  active_branches: number;
+  business_records: number;
+  time: string;
 }
 
 export interface ReservationConsumption {
@@ -284,6 +344,8 @@ export interface SyncChanges {
   transfers?: StockTransfer[];
   reservation_consumptions?: ReservationConsumption[];
   sale_details?: SaleDetail[];
+  stock_movements?: StockMovement[];
+  business_records?: BusinessRecord[];
   settings?: Settings;
   tombstones?: Tombstone[];
 }
@@ -296,6 +358,8 @@ export interface ExtendedSyncChanges extends SyncChanges {
   transfers: StockTransfer[];
   reservation_consumptions: ReservationConsumption[];
   sale_details: SaleDetail[];
+  stock_movements: StockMovement[];
+  business_records: BusinessRecord[];
   settings: Settings;
   tombstones: Tombstone[];
 }
@@ -351,6 +415,11 @@ export type StockTransferBackupInput = Omit<StockTransfer, 'completed_at'> &
 export type BackupUserBackupInput = Omit<BackupUser, 'branch_ids' | 'permission_overrides'> &
   Partial<Pick<BackupUser, 'branch_ids' | 'permission_overrides'>>;
 
+/** Registros operativos aceptados en backups; serde permite omitir deleted_at. */
+export type BusinessRecordBackupInput = Omit<BusinessRecord, 'deleted_at'> & {
+  deleted_at?: string | null;
+};
+
 export type OperationReceiptBackupInput = Omit<OperationReceipt, 'request_body' | 'response_body'> &
   Partial<Pick<OperationReceipt, 'request_body' | 'response_body'>>;
 
@@ -363,6 +432,7 @@ export interface BackupV3Input {
   customers: ContactBackupInput[];
   settings: Settings;
   branches?: Branch[];
+  business_records?: BusinessRecordBackupInput[];
   stock_movements?: StockMovementBackupInput[];
   reservations?: StockReservationBackupInput[];
   transfers?: StockTransferBackupInput[];
@@ -429,6 +499,7 @@ export interface LegacyBackupInput {
   customers: ContactBackupInput[];
   settings: Settings;
   branches?: Branch[];
+  business_records?: BusinessRecordBackupInput[];
   stock_movements?: LegacyStockMovementBackupInput[];
   reservations?: LegacyStockReservationBackupInput[];
   transfers?: LegacyStockTransferBackupInput[];
@@ -450,6 +521,7 @@ export interface Backup {
   customers: Contact[];
   settings: Settings;
   branches: Branch[];
+  business_records: BusinessRecord[];
   stock_movements: StockMovement[];
   reservations: StockReservation[];
   transfers: StockTransfer[];

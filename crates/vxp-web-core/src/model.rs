@@ -32,7 +32,10 @@ pub enum CoreError {
     RevisionConflict { expected: u64, actual: u64 },
 }
 
-pub use vxp_contracts::{subtotal_centavos, Permission, Role};
+pub use vxp_contracts::{
+    capabilities_for_legacy_permissions, legacy_permissions_for_capabilities, subtotal_centavos,
+    Capability, Permission, Role,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Product {
@@ -395,6 +398,8 @@ mod tests {
     #[test]
     fn roles_have_distinct_permissions() {
         assert!(Role::Admin.can_manage_users());
+        assert!(Role::Jefe.can_manage_users());
+        assert!(!Role::Jefe.permissions().contains(&Permission::Administration));
         assert!(!Role::Manager.can_manage_users());
         assert!(Role::Operator.can_manage_sales());
         assert!(!Role::Reader.can_write());
@@ -418,6 +423,8 @@ mod tests {
         assert_eq!(Permission::parse("VENTAS"), None);
         assert_eq!(Permission::parse("desconocido"), None);
         assert_eq!(Role::parse("manager"), Some(Role::Manager));
+        assert_eq!(Role::parse("jefe"), Some(Role::Jefe));
+        assert_eq!(Role::parse("administrador"), None);
     }
 
     #[test]

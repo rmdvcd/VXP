@@ -5,6 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { BACKUP_FORMAT_VERSION, normalizeBackup } from './backup-contract.mjs';
+import {
+  assertCapabilityDelegation,
+  assertOverrideDelegation,
+  authorizationFor,
+  effectiveCapabilities,
+  hasCapability,
+  normalizeOverrideForStorage,
+  parseCapabilities,
+  parsePermissions,
+  readOverrides
+} from './demo-authorization.mjs';
 
 // Development-only in-memory API for UI/E2E preview. Production uses vxp-server.
 const port = Number(process.env.PORT || 8787);
@@ -14,6 +25,8 @@ const id = (prefix) => `${prefix}-${crypto.randomUUID()}`;
 const token = () => crypto.randomBytes(32).toString('base64url');
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const DEFAULT_BRANCH = 'main';
+const DEFAULT_ADMIN_USERNAME = 'admin';
+const DEFAULT_ADMIN_PIN = '910409';
 
 let users = [];
 const sessions = new Map();
@@ -40,6 +53,7 @@ let reservations = [];
 let transfers = [];
 let stockMovements = [];
 let reservationConsumptions = [];
+let businessRecords = [];
 let settings = { currency: 'USD', locale: 'es-ES', time_zone: 'UTC', utc_offset_minutes: 0 };
 const auditEvents = [];
 let saleMetadata = new Map(sales.map((item) => [item.id, {
@@ -143,24 +157,174 @@ function authorized(request) {
   const session = sessions.get(valueToken);
   return session.user.active === false ? null : session.user;
 }
-function requireRole(user, roles) {
+function requireCapability(user, capability) {
   if (!user) fail(401, 'No autenticado');
-  if (!roles.includes(user.role)) fail(403, 'No tienes permisos para realizar esta acción');
+  if (!hasCapability(user, capability)) fail(403, 'No tienes permisos para realizar esta acción');
+}
+function requireAnyCapability(user, capabilities) {
+  if (!user) fail(401, 'No autenticado');
+  if (!capabilities.some((capability) => hasCapability(user, capability))) {
+    fail(403, 'No tienes permisos para realizar esta acción');
+  }
+}
+// Nombre conservado para los guards administrativos existentes de la demo.
+const requireBusinessAdmin = requireCapability;
+function requireUserManager(user) {
+  if (!user) fail(401, 'No autenticado');
+  if (!hasCapability(user, 'users_manage')) fail(403, 'No tienes permisos para realizar esta acción');
+}
+function requireAdminAccountManager(user) {
+  if (!user || user.role !== 'admin' || !hasCapability(user, 'users_manage')) {
+    fail(403, 'Sólo Admin (desarrollador) puede gestionar cuentas Admin');
+  }
+}
+const CANONICAL_ROLES = ['admin', 'jefe', 'supervisor', 'economico', 'contador', 'auditor', 'almacenero', 'vendedor'];
+function validPinForRole(role, password) {
+  const digits = role === 'admin' || role === 'jefe' ? 6 : 4;
+  return new RegExp(`^\\d{${digits}}$`).test(password || '');
+}
+function createOverrideInput(input) {
+  const hasPermissions = input.permissions != null;
+  const hasCapabilities = input.capabilities != null;
+  if (hasPermissions && hasCapabilities) fail(400, 'No combines permissions y capabilities al crear un usuario');
+  // `permissions` es la proyección legacy del contrato; si el rol nuevo ya
+  // no coincide, se conserva explícitamente como override del usuario.
+  if (input.role && !CANONICAL_ROLES.includes(input.role)) fail(400, 'Rol no válido');
+  if (hasPermissions) return parsePermissions(input.permissions);
+  if (hasCapabilities) return parseCapabilities(input.capabilities);
+  return null;
+}
+function updateOverrideInput(input, target) {
+  const hasPermissions = input.permissions != null;
+  const hasCapabilities = input.capabilities != null;
+  if (hasPermissions && hasCapabilities) fail(400, 'No combines permissions y capabilities en una misma actualización');
+  if (hasPermissions || hasCapabilities) {
+    if (input.reset_permissions) fail(400, 'No combina una lista con reset_permissions');
+    return {
+      supplied: true,
+      values: hasPermissions ? parsePermissions(input.permissions) : parseCapabilities(input.capabilities)
+    };
+  }
+  if (input.reset_permissions) return { supplied: true, values: null };
+  return { supplied: false, values: readOverrides(target) };
+}
+function normalizeWriteOverrides(actor, previousRole, nextRole, update) {
+  const values = update.values;
+  if (values === null) return null;
+  if (update.supplied) assertOverrideDelegation(actor.role, values);
+  if (nextRole !== 'admin') return normalizeOverrideForStorage(values, false);
+  if (previousRole !== 'admin') {
+    return normalizeOverrideForStorage(values, update.supplied && actor.role === 'admin');
+  }
+  return [...new Set(values)].sort();
+}
+function createDemoUser(username, password, role, permissionOverrides = null) {
+  return {
+    id: id('user'), username: username.trim(), passwordHash: hash(password), role,
+    active: true, createdAt: now(), branchIds: [DEFAULT_BRANCH], permissionOverrides
+  };
+}
+function createDemoSession(user) {
+  const sessionToken = token();
+  sessions.set(sessionToken, { user });
+  return sessionToken;
 }
 function publicUser(user) {
   return {
     id: user.id, username: user.username, role: user.role,
-    active: user.active !== false, branch_ids: [...(user.branchIds || [DEFAULT_BRANCH])]
+    active: user.active !== false, branch_ids: [...(user.branchIds || [DEFAULT_BRANCH])],
+    ...authorizationFor(user)
   };
 }
+function canExportAccounts(user) {
+  return user.role === 'admin' && hasCapability(user, 'users_manage');
+}
+function backupUser(user) {
+  const overrides = readOverrides(user);
+  return {
+    ...publicUser(user),
+    password_hash: user.passwordHash,
+    created_at: user.createdAt || now(),
+    permission_overrides: overrides === null ? null : JSON.stringify(overrides)
+  };
+}
+function restoredDemoUser(item) {
+  if (!item || typeof item.id !== 'string' || !item.id.trim()
+      || typeof item.username !== 'string' || !item.username.trim()
+      || typeof item.password_hash !== 'string') {
+    fail(400, 'Usuario no válido en el respaldo');
+  }
+  if (item.active !== undefined && typeof item.active !== 'boolean') {
+    fail(400, 'Estado de usuario no válido en el respaldo');
+  }
+  if (item.branch_ids !== undefined
+      && (!Array.isArray(item.branch_ids)
+        || item.branch_ids.some((branchId) => typeof branchId !== 'string' || !branchId))) {
+    fail(400, 'Asignaciones de sucursal no válidas en el respaldo');
+  }
+  const role = item.role;
+  if (!CANONICAL_ROLES.includes(role) && !['manager', 'operator', 'reader'].includes(role)) {
+    fail(400, 'Rol no válido en el respaldo');
+  }
+  const overrides = item.permission_overrides == null
+    ? null
+    : readOverrides({ permissionOverrides: item.permission_overrides });
+  return {
+    id: item.id,
+    username: item.username.trim(),
+    passwordHash: item.password_hash,
+    role,
+    active: item.active !== false,
+    createdAt: item.created_at || now(),
+    branchIds: item.branch_ids?.length ? [...item.branch_ids] : [DEFAULT_BRANCH],
+    permissionOverrides: overrides === null
+      ? null
+      : normalizeOverrideForStorage(overrides, role === 'admin')
+  };
+}
+const BUSINESS_MODULE_ALIASES = new Map([
+  ['cuadre', 'cuadre'], ['caja', 'cuadre'],
+  ['contabilidad', 'contabilidad'], ['contable', 'contabilidad'],
+  ['monedas', 'monedas'], ['tasas-cambio', 'monedas'], ['tasas_de_cambio', 'monedas'],
+  ['precios', 'precios'], ['historial-precios', 'precios'], ['historial_de_precios', 'precios'],
+  ['fichas-costo', 'fichas-costo'], ['fichas_costo', 'fichas-costo'], ['costo', 'fichas-costo'], ['ipv', 'fichas-costo'],
+  ['fiados', 'fiados'], ['fiado', 'fiados'], ['cuentas-por-cobrar', 'fiados'],
+  ['licencia', 'licencia'], ['license', 'licencia'],
+  ['impresiones', 'impresiones'], ['impresion', 'impresiones'], ['prints', 'impresiones']
+]);
+const BUSINESS_MODULE_CAPABILITIES = {
+  cuadre: { read: 'cash_read', write: 'cash_write', purge: 'settings_manage' },
+  contabilidad: { read: 'accounting_read', write: 'accounting_write', purge: 'settings_manage' },
+  monedas: { read: 'fx_manage', write: 'fx_manage', purge: 'settings_manage' },
+  precios: { read: 'price_history_read', write: 'products_write', purge: 'settings_manage' },
+  'fichas-costo': { read: 'cost_sheets_read', write: 'cost_sheets_write', purge: 'settings_manage' },
+  fiados: { read: 'customers_read', write: 'customers_write', purge: 'settings_manage' },
+  licencia: { read: 'license_manage', write: 'license_manage', purge: 'license_delete' },
+  impresiones: { read: 'audit_read', write: 'audit_read', purge: 'settings_manage' }
+};
+function activeBranchIds(user) {
+  return (user.branchIds || []).filter((branchId) =>
+    branches.some((branch) => branch.id === branchId && branch.active));
+}
 function visibleBranches(user) {
+  const assigned = activeBranchIds(user);
   return branches.filter((branch) => branch.active &&
-    (user.role === 'admin' || (user.branchIds || []).includes(branch.id)));
+    (user.role === 'admin' || assigned.includes(branch.id)));
+}
+function userWithinActorScope(actor, target) {
+  if (actor.role === 'admin') return true;
+  const actorBranches = activeBranchIds(actor);
+  const targetBranches = activeBranchIds(target);
+  return actorBranches.length > 0 && targetBranches.length > 0 &&
+    targetBranches.every((branchId) => actorBranches.includes(branchId));
+}
+function visibleUsersFor(actor) {
+  return users.filter((target) => target.role === 'admin' || userWithinActorScope(actor, target));
 }
 function activeBranch(request, user) {
   const requested = String(request.headers['x-branch-id'] || '').trim();
   const available = visibleBranches(user);
-  const branch = requested || user.branchIds?.[0] || available[0]?.id || DEFAULT_BRANCH;
+  const branch = requested || available[0]?.id || user.branchIds?.[0] || DEFAULT_BRANCH;
   const selected = branches.find((item) => item.id === branch && item.active);
   if (!selected || !available.some((item) => item.id === branch)) fail(403, 'Sucursal no autorizada');
   return branch;
@@ -420,15 +584,50 @@ const server = http.createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       return response.end(fs.readFileSync(path.join(root, 'packages/api/openapi.json')));
     }
-    if (route === '/api/auth/status') return json(response, 200, { needs_setup: users.length === 0 });
+    if (route === '/api/auth/status') {
+      return json(response, 200, {
+        needs_setup: users.length === 0,
+        needs_owner_setup: !users.some((item) => item.role === 'jefe' && item.active !== false)
+      });
+    }
     if (route === '/api/auth/setup' && request.method === 'POST') {
       if (users.length) return error(response, 409, 'Ya existe una instalación configurada');
       const input = await readBody();
-      if (!input.username?.trim() || String(input.password || '').length < 12) return error(response, 400, 'Usuario y contraseña de al menos 12 caracteres son obligatorios');
-      const user = { id: id('user'), username: input.username.trim(), passwordHash: hash(input.password), role: 'admin', active: true, branchIds: [DEFAULT_BRANCH] };
+      if (input.username?.trim() !== DEFAULT_ADMIN_USERNAME || input.password !== DEFAULT_ADMIN_PIN) {
+        return error(response, 400, 'Las credenciales iniciales son admin/910409');
+      }
+      const user = createDemoUser(DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PIN, 'admin');
       users.push(user);
-      const sessionToken = token(); sessions.set(sessionToken, { user });
-      return json(response, 201, { token: sessionToken, user: publicUser(user) });
+      return json(response, 201, { token: createDemoSession(user), user: publicUser(user) });
+    }
+    if (route === '/api/auth/owner-setup' && request.method === 'POST') {
+      const input = await readBody();
+      const adminUsername = typeof input.admin_username === 'string' ? input.admin_username.trim() : '';
+      const adminPassword = typeof input.admin_password === 'string' ? input.admin_password : '';
+      const username = typeof input.username === 'string' ? input.username.trim() : '';
+      const password = typeof input.password === 'string' ? input.password : '';
+      if (!adminUsername || !adminPassword || !username || username.length > 64
+          || !/^\d{6}$/.test(password)
+          || (input.password_confirmation !== undefined && input.password_confirmation !== password)) {
+        return error(response, 400, 'Credenciales Admin o PIN de Jefe no válidos; confirma el PIN de 6 dígitos');
+      }
+      let admin = users.find((item) => item.username === adminUsername && item.role === 'admin' && item.active !== false);
+      if (!admin && users.length === 0) {
+        if (adminUsername !== DEFAULT_ADMIN_USERNAME || adminPassword !== DEFAULT_ADMIN_PIN) {
+          return error(response, 401, 'Credenciales Admin inválidas');
+        }
+        admin = createDemoUser(DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PIN, 'admin');
+        users.push(admin);
+      }
+      if (!admin || admin.passwordHash !== hash(adminPassword)) return error(response, 401, 'Credenciales Admin inválidas');
+      if (users.some((item) => item.role === 'jefe' && item.active !== false)) {
+        return error(response, 409, 'Ya existe un Jefe activo para este negocio');
+      }
+      if (users.some((item) => item.username === username)) return error(response, 409, 'El usuario ya existe');
+      const owner = createDemoUser(username, password, 'jefe');
+      users.push(owner);
+      audit(admin, 'owner_setup', 'user', owner.id);
+      return json(response, 201, { token: createDemoSession(owner), user: publicUser(owner) });
     }
     if (route === '/api/auth/login' && request.method === 'POST') {
       const input = await readBody();
@@ -481,11 +680,10 @@ const server = http.createServer(async (request, response) => {
 
     if (route === '/api/me') return json(response, 200, publicUser(user));
     if (route === '/api/branches' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       return json(response, 200, { branches: visibleBranches(user), active_branch_id: branch });
     }
     if (route === '/api/branches' && request.method === 'POST') {
-      requireRole(user, ['admin']);
+      requireBusinessAdmin(user, 'settings_manage');
       const input = await readBody();
       if (!input.name?.trim() || input.name.trim().length > 120) return error(response, 400, 'Nombre de sucursal no válido');
       if (branches.some((item) => item.name.toLowerCase() === input.name.trim().toLowerCase())) return error(response, 409, 'La sucursal ya existe');
@@ -497,49 +695,83 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (route === '/api/users' && request.method === 'GET') {
-      requireRole(user, ['admin']);
-      const ordered = [...users].sort((left, right) => left.username.localeCompare(right.username, 'es'));
+      requireUserManager(user);
+      const ordered = visibleUsersFor(user).sort((left, right) => left.username.localeCompare(right.username, 'es'));
       return paginatedJson(response, url, ordered.map(publicUser));
     }
     if (route === '/api/users' && request.method === 'POST') {
-      requireRole(user, ['admin']);
+      requireUserManager(user);
       const input = await readBody();
       const username = typeof input.username === 'string' ? input.username.trim() : '';
       const password = typeof input.password === 'string' ? input.password : '';
-      if (!username || username.length > 64 || password.length < 12 || password.length > 128 || !['admin', 'manager', 'operator', 'reader'].includes(input.role)) return error(response, 400, 'Usuario, contraseña y rol no son válidos');
+      if (!username || username.length > 64 || !CANONICAL_ROLES.includes(input.role) || !validPinForRole(input.role, password)) return error(response, 400, 'Usuario, PIN y rol no son válidos');
+      if (input.role === 'admin') requireAdminAccountManager(user);
+      const permissionOverrides = createOverrideInput(input);
       if (users.some((item) => item.username === username)) return error(response, 409, 'El usuario ya existe');
-      const created = { id: id('user'), username, passwordHash: hash(password), role: input.role, active: true, branchIds: [DEFAULT_BRANCH] };
+      const scopedBranchIds = user.role === 'admin' ? [DEFAULT_BRANCH] : activeBranchIds(user);
+      if (!scopedBranchIds.length || scopedBranchIds.some((branchId) => !branches.some((branch) => branch.id === branchId && branch.active))) {
+        return error(response, user.role === 'admin' ? 400 : 403, 'No hay sucursales activas disponibles para el nuevo usuario');
+      }
+      const normalizedOverrides = normalizeWriteOverrides(user, null, input.role, {
+        supplied: permissionOverrides !== null,
+        values: permissionOverrides
+      });
+      const createdCapabilities = effectiveCapabilities({
+        role: input.role,
+        permissionOverrides: normalizedOverrides
+      });
+      assertCapabilityDelegation(user, createdCapabilities);
+      const created = createDemoUser(username, password, input.role, normalizedOverrides);
+      created.branchIds = scopedBranchIds;
       users.push(created);
       audit(user, 'create_user', 'user', created.id);
       return json(response, 201, publicUser(created));
     }
     const userBranchesMatch = route.match(/^\/api\/users\/([^/]+)\/branches$/);
     if (userBranchesMatch && request.method === 'PUT') {
-      requireRole(user, ['admin']);
+      requireUserManager(user);
       const target = users.find((item) => item.id === userBranchesMatch[1]);
       if (!target) return error(response, 404, 'Usuario no encontrado');
+      if (target.role === 'admin') requireAdminAccountManager(user);
+      if (user.role !== 'admin' && !userWithinActorScope(user, target)) return error(response, 403, 'Jefe sólo puede gestionar usuarios dentro de su ámbito');
       const input = await readBody();
       if (!Array.isArray(input.branch_ids) || !input.branch_ids.length || input.branch_ids.some((branchId) => !branches.some((branch) => branch.id === branchId && branch.active))) return error(response, 400, 'Asignaciones de sucursal no válidas');
+      if (user.role !== 'admin' && input.branch_ids.some((branchId) => !user.branchIds?.includes(branchId))) {
+        return error(response, 403, 'Jefe sólo puede asignar sucursales que ya tiene asignadas');
+      }
       target.branchIds = [...new Set(input.branch_ids)];
       audit(user, 'assign_branches', 'user', target.id);
       return json(response, 204, {});
     }
     const userMatch = route.match(/^\/api\/users\/([^/]+)$/);
     if (userMatch && request.method === 'PUT') {
-      requireRole(user, ['admin']);
+      requireUserManager(user);
       const target = users.find((item) => item.id === userMatch[1]);
       if (!target) return error(response, 404, 'Usuario no encontrado');
+      if (target.role === 'admin') requireAdminAccountManager(user);
+      if (user.role !== 'admin' && !userWithinActorScope(user, target)) return error(response, 403, 'Jefe sólo puede gestionar usuarios dentro de su ámbito');
       const input = await readBody();
-      if (input.role == null && input.active == null && input.password == null) return error(response, 400, 'Indica role, active o password para actualizar');
+      const hasAuthorizationUpdate = input.permissions != null || input.capabilities != null || input.reset_permissions === true;
+      if (input.role == null && input.active == null && input.password == null && !hasAuthorizationUpdate) return error(response, 400, 'Indica role, active, password o permisos para actualizar');
       const role = input.role == null ? target.role : input.role;
       const active = input.active == null ? target.active !== false : input.active;
       const password = input.password == null ? undefined : input.password;
-      if (!['admin', 'manager', 'operator', 'reader'].includes(role) || typeof active !== 'boolean' || (password !== undefined && (typeof password !== 'string' || password.length < 12 || password.length > 128))) return error(response, 400, 'Rol, estado o contraseña no son válidos');
+      if ((!CANONICAL_ROLES.includes(role) && role !== target.role) || typeof active !== 'boolean' || (password !== undefined && !validPinForRole(role, password))) return error(response, 400, 'Rol, estado o PIN no son válidos');
+      if (role === 'admin') requireAdminAccountManager(user);
       if (target.id === user.id && !active) return error(response, 409, 'No puedes desactivar tu propio usuario');
-      const removesAdmin = target.role === 'admin' && target.active !== false && (role !== 'admin' || !active);
-      if (removesAdmin && users.filter((item) => item.role === 'admin' && item.active !== false).length <= 1) return error(response, 409, 'Debe quedar al menos un administrador activo');
+      const overrideUpdate = updateOverrideInput(input, target);
+      const permissionOverrides = normalizeWriteOverrides(user, target.role, role, overrideUpdate);
+      const nextCapabilities = effectiveCapabilities({ ...target, role, permissionOverrides });
+      const previousCapabilities = effectiveCapabilities(target);
+      const gainedCapabilities = nextCapabilities.filter((capability) =>
+        !previousCapabilities.includes(capability));
+      assertCapabilityDelegation(user, gainedCapabilities);
+      const removesAdmin = target.role === 'admin' && target.active !== false && hasCapability(target, 'users_manage')
+        && (role !== 'admin' || !active || !nextCapabilities.includes('users_manage'));
+      const activeAdministrators = users.filter((item) => item.role === 'admin' && item.active !== false && hasCapability(item, 'users_manage')).length;
+      if (removesAdmin && activeAdministrators <= 1) return error(response, 409, 'Debe quedar al menos un administrador activo');
       if (password !== undefined) target.passwordHash = hash(password);
-      target.role = role; target.active = active;
+      target.role = role; target.active = active; target.permissionOverrides = permissionOverrides;
       if (!active || password !== undefined) for (const [key, session] of sessions) if (session.user.id === target.id) sessions.delete(key);
       audit(user, 'update_user', 'user', target.id);
       return json(response, 200, publicUser(target));
@@ -547,16 +779,16 @@ const server = http.createServer(async (request, response) => {
 
     const contactRoute = route.match(/^\/api\/customers(?:\/([^/]+))?$/);
     if (contactRoute) {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
       const customerId = contactRoute[1];
       if (!customerId) {
         if (request.method === 'GET') {
+          requireCapability(user, 'customers_read');
           const includeInactive = url.searchParams.get('include_inactive') === 'true';
           const filtered = scopedCustomers(branch, includeInactive).sort((left, right) => left.name.localeCompare(right.name, 'es'));
           return paginatedJson(response, url, filtered);
         }
         if (request.method === 'POST') {
-          requireRole(user, ['admin', 'manager']);
+          requireCapability(user, 'customers_write');
           const input = await readBody();
           if (!input.name?.trim()) return error(response, 400, 'El nombre es obligatorio');
           const created = { id: id('customer'), branch_id: branch, name: input.name.trim(), email: input.email || null, phone: input.phone || null, active: true, revision: 1, updated_at: now() };
@@ -568,9 +800,9 @@ const server = http.createServer(async (request, response) => {
         const item = customers.find((entry) => entry.id === customerId);
         if (!item) return error(response, 404, 'Cliente no encontrado');
         if (item.branch_id !== branch) return error(response, 403, 'Cliente de otra sucursal');
-        if (request.method === 'GET') return json(response, 200, item);
+        if (request.method === 'GET') { requireCapability(user, 'customers_read'); return json(response, 200, item); }
         if (request.method === 'PUT') {
-          requireRole(user, ['admin', 'manager']);
+          requireCapability(user, 'customers_write');
           const input = await readBody();
           if (!input.name?.trim()) return error(response, 400, 'El nombre es obligatorio');
           if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
@@ -580,7 +812,7 @@ const server = http.createServer(async (request, response) => {
           return json(response, 200, item);
         }
         if (request.method === 'DELETE') {
-          requireRole(user, ['admin', 'manager']);
+          requireCapability(user, 'customers_write');
           if (Number(url.searchParams.get('expected_revision')) !== item.revision) return error(response, 409, 'Conflicto de revisión');
           item.active = false; touch(item);
           audit(user, 'deactivate', 'customer', item.id);
@@ -590,11 +822,11 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (route === '/api/settings' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'panel_read');
       return json(response, 200, settings);
     }
     if (route === '/api/settings' && request.method === 'PUT') {
-      requireRole(user, ['admin']);
+      requireBusinessAdmin(user, 'settings_manage');
       const input = await readBody();
       const offset = Number(input.utc_offset_minutes);
       if (!/^[A-Za-z]{3}$/.test(input.currency || '') || typeof input.locale !== 'string' || !input.locale.trim() || typeof input.time_zone !== 'string' || !input.time_zone.trim() || !Number.isSafeInteger(offset) || offset < -840 || offset > 840) return error(response, 400, 'Configuración regional no válida');
@@ -604,14 +836,14 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (route === '/api/products' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'inventory_read');
       const search = (url.searchParams.get('search') || '').toLowerCase();
       const filtered = scopedProducts(branch).filter((item) => !search || `${item.name} ${item.sku} ${item.codigo_barras || ''} ${item.category}`.toLowerCase().includes(search));
       filtered.sort((left, right) => left.name.localeCompare(right.name, 'es'));
       return paginatedJson(response, url, filtered);
     }
     if (route === '/api/products' && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager']);
+      requireCapability(user, 'products_write');
       const input = await readBody();
       const price = Number(input.price_cents); const stock = Number(input.stock_on_hand_milesimas);
       const threshold = Number(input.low_stock_threshold_milesimas); const standardCost = input.standard_cost_cents == null ? undefined : Number(input.standard_cost_cents);
@@ -627,10 +859,12 @@ const server = http.createServer(async (request, response) => {
     }
     const productMatch = route.match(/^\/api\/products\/([^/]+)$/);
     if (productMatch) {
+      if (request.method === 'GET') requireCapability(user, 'inventory_read');
+      if (request.method === 'PUT') requireCapability(user, 'products_write');
+      if (request.method === 'DELETE') requireCapability(user, 'products_trash');
       const item = findProduct(productMatch[1], branch);
       if (request.method === 'GET') return json(response, 200, item);
       if (request.method === 'PUT') {
-        requireRole(user, ['admin', 'manager']);
         const input = await readBody();
         const price = Number(input.price_cents); const threshold = Number(input.low_stock_threshold_milesimas); const standardCost = Number(input.standard_cost_cents || 0);
         const barcode = input.codigo_barras == null ? null : input.codigo_barras;
@@ -641,7 +875,6 @@ const server = http.createServer(async (request, response) => {
         return json(response, 200, item);
       }
       if (request.method === 'DELETE') {
-        requireRole(user, ['admin', 'manager']);
         if (Number(url.searchParams.get('expected_revision')) !== item.revision) return error(response, 409, 'Conflicto de revisión');
         item.active = false; touch(item);
         return json(response, 204, {});
@@ -649,7 +882,7 @@ const server = http.createServer(async (request, response) => {
     }
     const stockMatch = route.match(/^\/api\/products\/([^/]+)\/stock$/);
     if (stockMatch && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireCapability(user, 'stock_adjust');
       const item = findProduct(stockMatch[1], branch);
       const input = await readBody(); const delta_milesimas = Number(input.delta_milesimas);
       if (input.expected_revision !== item.revision) return error(response, 409, 'Conflicto de revisión');
@@ -659,7 +892,7 @@ const server = http.createServer(async (request, response) => {
     }
     const reservationMatch = route.match(/^\/api\/products\/([^/]+)\/reservations$/);
     if (reservationMatch && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireAnyCapability(user, ['sales_write', 'stock_adjust']);
       const item = findProduct(reservationMatch[1], branch);
       const input = await readBody(); const quantity_milesimas = Number(input.quantity_milesimas);
       if (!Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0) return error(response, 400, 'Cantidad de reserva no válida');
@@ -671,12 +904,12 @@ const server = http.createServer(async (request, response) => {
       return json(response, 201, created);
     }
     if (route === '/api/reservations' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'inventory_read');
       return json(response, 200, reservations.filter((item) => item.branch_id === branch));
     }
     const releaseMatch = route.match(/^\/api\/reservations\/([^/]+)$/);
     if (releaseMatch && request.method === 'DELETE') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireAnyCapability(user, ['sales_write', 'stock_adjust']);
       const reservation = reservations.find((item) => item.id === releaseMatch[1]);
       if (!reservation) return error(response, 404, 'Reserva no encontrada');
       if (reservation.branch_id !== branch) return error(response, 403, 'Reserva de otra sucursal');
@@ -687,11 +920,11 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, reservation);
     }
     if (route === '/api/stock/transfers' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'inventory_read');
       return json(response, 200, transfers.filter((item) => item.from_branch_id === branch || item.to_branch_id === branch));
     }
     if (route === '/api/stock/transfers' && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireCapability(user, 'stock_write');
       const input = await readBody(); const quantity_milesimas = Number(input.quantity_milesimas);
       const destination = branches.find((item) => item.id === input.to_branch_id && item.active);
       if (!destination || destination.id === branch || !Number.isSafeInteger(quantity_milesimas) || quantity_milesimas <= 0) return error(response, 400, 'Transferencia no válida');
@@ -705,7 +938,7 @@ const server = http.createServer(async (request, response) => {
     }
     const completeMatch = route.match(/^\/api\/stock\/transfers\/([^/]+)\/complete$/);
     if (completeMatch && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireCapability(user, 'stock_write');
       const transfer = transfers.find((item) => item.id === completeMatch[1]);
       if (!transfer) return error(response, 404, 'Transferencia no encontrada');
       if (transfer.from_branch_id !== branch) return error(response, 403, 'Transferencia de otra sucursal');
@@ -730,12 +963,30 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, transfer);
     }
 
+    if (route === '/api/business' && request.method === 'POST') {
+      const input = await readBody();
+      const module = BUSINESS_MODULE_ALIASES.get(String(input.module).trim().toLowerCase());
+      const capabilities = BUSINESS_MODULE_CAPABILITIES[module];
+      if (!capabilities) return error(response, 400, 'Módulo no válido');
+      requireCapability(user, capabilities.read);
+      requireCapability(user, capabilities.write);
+      if (!input.data || typeof input.data !== 'object' || Array.isArray(input.data)) return error(response, 400, 'Datos del registro no válidos');
+      if (typeof input.id !== 'string' || !input.id.trim()) return error(response, 400, 'ID del registro requerido');
+      if (input.branch_id && input.branch_id !== branch) return error(response, 403, 'La sucursal no coincide');
+      if (businessRecords.some((item) => item.module === module && item.id === input.id && item.branch_id === branch)) {
+        return error(response, 409, 'El registro ya existe');
+      }
+      const record = { module, id: input.id, branch_id: branch, data: input.data, revision: 1, created_at: now(), updated_at: now(), deleted_at: null };
+      businessRecords.push(record);
+      audit(user, `create_${module}`, module, input.id);
+      return json(response, 201, record);
+    }
     if (route === '/api/sales' && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'movements_read');
       return paginatedJson(response, url, [...scopedSales(branch)].reverse());
     }
     if (route === '/api/sales' && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager', 'operator']);
+      requireCapability(user, 'sales_write');
       const input = await readBody();
       if (!Array.isArray(input.lines) || !input.lines.length) return error(response, 400, 'La venta necesita líneas');
       const quantities = new Map(); const validated = [];
@@ -786,13 +1037,13 @@ const server = http.createServer(async (request, response) => {
     }
     const saleDetailMatch = route.match(/^\/api\/sales\/([^/]+)$/);
     if (saleDetailMatch && request.method === 'GET') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'movements_read');
       const item = findSale(saleDetailMatch[1], branch);
       return json(response, 200, { sale: item, metadata: saleMetadata.get(item.id) });
     }
     const cancelSaleMatch = route.match(/^\/api\/sales\/([^/]+)\/cancel$/);
     if (cancelSaleMatch && request.method === 'POST') {
-      requireRole(user, ['admin', 'manager']);
+      requireCapability(user, 'movements_write');
       const item = findSale(cancelSaleMatch[1], branch); const metadata = saleMetadata.get(item.id);
       const input = await readBody();
       if (metadata.status === 'cancelled') return error(response, 409, 'La venta ya está cancelada');
@@ -813,10 +1064,10 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, { sale: item, metadata });
     }
 
-    if (route === '/api/reports/summary') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, summary(branch)); }
-    if (route === '/api/reports/low-stock') { requireRole(user, ['admin', 'manager', 'operator', 'reader']); return json(response, 200, scopedProducts(branch).filter((item) => item.stock_on_hand_milesimas - item.stock_reserved_milesimas <= item.low_stock_threshold_milesimas)); }
+    if (route === '/api/reports/summary') { requireCapability(user, 'panel_read'); return json(response, 200, summary(branch)); }
+    if (route === '/api/reports/low-stock') { requireCapability(user, 'inventory_read'); return json(response, 200, scopedProducts(branch).filter((item) => item.stock_on_hand_milesimas - item.stock_reserved_milesimas <= item.low_stock_threshold_milesimas)); }
     if (route === '/api/reports/advanced') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'reports_read');
       const to = Number(url.searchParams.get('to') || Date.now()); const from = Number(url.searchParams.get('from') || to - 30 * 86_400_000);
       if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from >= to) return error(response, 400, 'El rango de fechas no es válido');
       const selected = scopedSales(branch).filter((item) => saleMetadata.get(item.id)?.status !== 'cancelled' && Date.parse(item.created_at) >= from && Date.parse(item.created_at) < to);
@@ -832,18 +1083,22 @@ const server = http.createServer(async (request, response) => {
       }
       return json(response, 200, { from_ms: from, to_ms: to, sales_count: selected.length, total_cents: total, average_ticket_cents: selected.length ? Math.trunc(total / selected.length) : 0, days: [...days.values()], top_products: [...byProduct.values()].sort((a, b) => b.total_cents - a.total_cents).slice(0, 10) });
     }
-    if (route === '/api/audit') { requireRole(user, ['admin']); return json(response, 200, auditEvents); }
-    if (route === '/api/backup' && request.method === 'GET') {
-      requireRole(user, ['admin']);
+    if (route === '/api/audit') { requireBusinessAdmin(user, 'audit_read'); return json(response, 200, auditEvents); }
+    if (route === '/api/backup' && (request.method === 'GET' || request.method === 'POST')) {
+      requireBusinessAdmin(user, 'backup_create');
+      if (request.method === 'POST') audit(user, 'create_backup', 'backup', 'current');
+      const includeAccounts = canExportAccounts(user);
       return jsonDownload(response, {
         format_version: BACKUP_FORMAT_VERSION, created_at: now(), products, sales: sales.map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) })),
         customers, settings, branches, stock_movements: stockMovements, reservations, transfers,
-        reservation_consumptions: reservationConsumptions, users: users.map(publicUser).map((user) => ({ ...user, password_hash: users.find((item) => item.id === user.id).passwordHash, created_at: now() })),
-        audit_events: auditEvents, operation_receipts: [...operationReceipts.values()].map((receipt) => ({ operation_key: receipt.request?.route || id('receipt'), request_body: JSON.stringify(receipt.request?.body || null), response_body: receipt.body, created_at: now() }))
+        reservation_consumptions: reservationConsumptions, business_records: businessRecords,
+        users: includeAccounts ? users.map(backupUser) : [],
+        audit_events: auditEvents,
+        operation_receipts: includeAccounts ? [...operationReceipts.values()].map((receipt) => ({ operation_key: receipt.request?.route || id('receipt'), request_body: JSON.stringify(receipt.request?.body || null), response_body: receipt.body, created_at: now() })) : []
       }, 'vxp-backup.json');
     }
     if (route === '/api/backup/restore' && request.method === 'POST') {
-      requireRole(user, ['admin']);
+      requireBusinessAdmin(user, 'backup_restore');
       const rawInput = await readBody();
       let input;
       try {
@@ -851,30 +1106,127 @@ const server = http.createServer(async (request, response) => {
       } catch (error) {
         return error(response, 400, error instanceof Error ? error.message : 'Respaldo no válido');
       }
-      if (!Array.isArray(input.products) || !Array.isArray(input.sales)) return error(response, 400, 'Respaldo no válido');
-      const restoredConsumptions = normalizeRestoredConsumptions(input.reservations || [], input.reservation_consumptions || []);
-      branches = input.branches?.length ? input.branches : [{ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() }];
-      if (!branches.some((item) => item.id === DEFAULT_BRANCH)) branches.unshift({ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() });
-      products = input.products.map((item) => ({ ...item, branch_id: item.branch_id || DEFAULT_BRANCH, standard_cost_cents: item.standard_cost_cents || 0 }));
-      customers = (input.customers || []).map((item) => ({ ...item, branch_id: item.branch_id || DEFAULT_BRANCH }));
-      sales = input.sales.map((detail) => ({ ...detail.sale, branch_id: detail.sale.branch_id || DEFAULT_BRANCH }));
-      saleMetadata = new Map(input.sales.map((detail) => [detail.sale.id, { ...detail.metadata, customer_name: detail.metadata.customer_name || null }]));
-      reservations = input.reservations || []; transfers = input.transfers || []; stockMovements = input.stock_movements || []; reservationConsumptions = restoredConsumptions;
-      settings = input.settings || settings;
-      if (input.users?.length) {
-        users = input.users.map((item) => ({ id: item.id, username: item.username, passwordHash: item.password_hash, role: item.role, active: item.active, branchIds: item.branch_ids?.length ? item.branch_ids : [DEFAULT_BRANCH] }));
-        sessions.clear();
+      if (!Array.isArray(input.products) || !Array.isArray(input.sales)
+          || (input.users !== undefined && !Array.isArray(input.users))
+          || (input.branches !== undefined && !Array.isArray(input.branches))) {
+        return error(response, 400, 'Respaldo no válido');
       }
-      audit(user, 'restore', 'backup', '1');
+      input.users = Array.isArray(input.users) ? input.users : [];
+      input.branches = Array.isArray(input.branches) ? input.branches : [];
+      const importingUsers = input.users.length > 0;
+      if (importingUsers && (user.role !== 'admin' || !hasCapability(user, 'users_manage'))) {
+        return error(response, 403, 'Jefe no puede importar o reemplazar cuentas de usuarios');
+      }
+
+      // Normalizamos todo antes de alterar el estado en memoria. Así un usuario
+      // o una sucursal inválida no deja una restauración a medias.
+      const restoredUsers = importingUsers ? input.users.map(restoredDemoUser) : [];
+      const restoredBranches = (input.branches.length
+        ? input.branches
+        : [{ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() }])
+        .map((item) => ({ ...item }));
+      if (!restoredBranches.some((item) => item.id === DEFAULT_BRANCH)) {
+        restoredBranches.unshift({ id: DEFAULT_BRANCH, name: 'Sucursal principal', active: true, created_at: input.created_at || now() });
+      }
+      const restoredBranchIds = new Set(restoredBranches.map((item) => item.id));
+      if (restoredBranchIds.size !== restoredBranches.length) return error(response, 409, 'El respaldo contiene sucursales duplicadas');
+      const importedIds = new Set(restoredUsers.map((item) => item.id));
+      const importedUsernames = new Set(restoredUsers.map((item) => item.username));
+      if (importedIds.size !== restoredUsers.length || importedUsernames.size !== restoredUsers.length) {
+        return error(response, 409, 'El respaldo contiene usuarios duplicados');
+      }
+      for (const item of restoredUsers) {
+        const assigned = item.branchIds?.length ? item.branchIds : [DEFAULT_BRANCH];
+        if (assigned.some((branchId) => !restoredBranchIds.has(branchId))) {
+          return error(response, 400, `Sucursal no válida para ${item.username}`);
+        }
+      }
+
+      const previousUsers = users;
+      const previousBranches = branches;
+      const actorId = user.id;
+      const retainedUsers = importingUsers
+        ? previousUsers.filter((item) => item.id === actorId)
+        : previousUsers;
+      if (importingUsers && retainedUsers.length
+          && !importedIds.has(actorId) && importedUsernames.has(retainedUsers[0].username)) {
+        return error(response, 409, 'El respaldo duplica el nombre del usuario conservado');
+      }
+      // Sin cuentas importadas se conservan todas; con cuentas importadas sólo
+      // puede conservarse la del actuante si el respaldo la omite.
+      const preservedUserIds = new Set(importingUsers
+        ? (importedIds.has(actorId) ? [] : [actorId])
+        : previousUsers.map((item) => item.id));
+      const preservedAssignments = previousUsers
+        .filter((item) => preservedUserIds.has(item.id))
+        .flatMap((item) => (item.branchIds || [DEFAULT_BRANCH])
+          .map((branchId) => ({ userId: item.id, branchId })));
+      const preservedBranchIds = new Set(preservedAssignments.map((item) => item.branchId));
+      const nextBranches = [...restoredBranches];
+      for (const branch of previousBranches) {
+        if (preservedBranchIds.has(branch.id) && !restoredBranchIds.has(branch.id)) {
+          nextBranches.push(branch);
+        }
+      }
+      const nextBranchIds = new Set(nextBranches.map((item) => item.id));
+      const nextUsers = importingUsers
+        ? [...retainedUsers.map((item) => ({ ...item }))]
+        : previousUsers.map((item) => ({ ...item }));
+      if (importingUsers) {
+        for (const item of restoredUsers) {
+          const index = nextUsers.findIndex((current) => current.id === item.id);
+          if (index >= 0) nextUsers[index] = item;
+          else nextUsers.push(item);
+        }
+      }
+      for (const item of nextUsers) {
+        // Las cuentas importadas ya validaron sus branch_ids contra el backup.
+        if (importingUsers && importedIds.has(item.id)) continue;
+        const assigned = (item.branchIds || [DEFAULT_BRANCH]).filter((branchId) => nextBranchIds.has(branchId));
+        item.branchIds = assigned.length ? assigned : [DEFAULT_BRANCH];
+      }
+      const nextUsernames = new Set(nextUsers.map((item) => item.username));
+      if (nextUsernames.size !== nextUsers.length) return error(response, 409, 'El respaldo duplica nombres de usuario');
+      if (importingUsers && !nextUsers.some((item) =>
+        item.role === 'admin' && item.active !== false && hasCapability(item, 'users_manage'))) {
+        return error(response, 409, 'El respaldo debe conservar al menos un Admin activo con users_manage');
+      }
+
+      const restoredConsumptions = normalizeRestoredConsumptions(input.reservations || [], input.reservation_consumptions || []);
+      const nextProducts = input.products.map((item) => ({ ...item, branch_id: item.branch_id || DEFAULT_BRANCH, standard_cost_cents: item.standard_cost_cents || 0 }));
+      const nextCustomers = (input.customers || []).map((item) => ({ ...item, branch_id: item.branch_id || DEFAULT_BRANCH }));
+      const nextSales = input.sales.map((detail) => ({ ...detail.sale, branch_id: detail.sale.branch_id || DEFAULT_BRANCH }));
+      const nextSaleMetadata = new Map(input.sales.map((detail) => [detail.sale.id, { ...detail.metadata, customer_name: detail.metadata.customer_name || null }]));
+
+      users = nextUsers;
+      branches = nextBranches;
+      products = nextProducts;
+      customers = nextCustomers;
+      sales = nextSales;
+      saleMetadata = nextSaleMetadata;
+      reservations = input.reservations || [];
+      transfers = input.transfers || [];
+      stockMovements = input.stock_movements || [];
+      reservationConsumptions = restoredConsumptions;
+      businessRecords = (input.business_records || []).map((record) => ({ ...record }));
+      settings = input.settings || settings;
+      // Rust conserva la sesión del actuante y elimina las demás al importar
+      // cuentas. Sin importar cuentas no se cierra ninguna sesión.
+      for (const [key, session] of sessions) {
+        const current = users.find((item) => item.id === session.user.id);
+        if (!current || (importingUsers && session.user.id !== actorId)) sessions.delete(key);
+        else session.user = current;
+      }
+      audit(users.find((item) => item.id === actorId) || user, 'restore', 'backup', '1');
       return json(response, 200, { restored: true });
     }
     if (route === '/api/export/products.json' || route === '/api/export/sales.json') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, route.endsWith('products.json') ? 'inventory_read' : 'movements_read');
       const isProducts = route.endsWith('products.json');
       return jsonDownload(response, isProducts ? scopedProducts(branch) : scopedSales(branch), `vxp-${isProducts ? 'productos' : 'ventas'}.json`);
     }
     if (route === '/api/export/products.csv' || route === '/api/export/sales.csv') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, route.includes('products') ? 'inventory_read' : 'movements_read');
       const isProducts = route.endsWith('products.csv');
       const rows = isProducts ? scopedProducts(branch).map((item) => [item.id, item.sku, item.codigo_barras || '', item.name, item.category, item.price_cents, item.stock_on_hand_milesimas, item.stock_reserved_milesimas, item.revision]) : scopedSales(branch).map((item) => [item.id, item.created_at, item.total_cents, item.lines.length]);
       const header = isProducts ? 'id,sku,codigo_barras,nombre,categoria,precio_centavos,existencias_milesimas,reservadas_milesimas,revision' : 'id,fecha,total_centavos,lineas';
@@ -882,20 +1234,51 @@ const server = http.createServer(async (request, response) => {
       return response.end([header, ...rows.map((row) => row.map(csvCell).join(','))].join('\n'));
     }
     if (route === '/api/sync/changes') {
-      requireRole(user, ['admin', 'manager', 'operator', 'reader']);
+      requireCapability(user, 'panel_read');
       const allNow = url.searchParams.get('all_now') === 'true'; const since = allNow ? -Infinity : Number(url.searchParams.get('since') || 0);
       const changed = (value) => Date.parse(value) > since;
-      const saleDetails = scopedSales(branch).filter((item) => changed(item.created_at) || changed(saleMetadata.get(item.id)?.updated_at || item.created_at)).map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) }));
+      const canReadInventory = hasCapability(user, 'inventory_read');
+      const canReadMovements = hasCapability(user, 'movements_read');
+      const canReadCustomers = hasCapability(user, 'customers_read');
+      const canViewProductTrash = hasCapability(user, 'products_trash') || hasCapability(user, 'products_purge');
+      const canViewMovementTrash = hasCapability(user, 'movements_write') || hasCapability(user, 'movements_purge');
+      const productChanges = canReadInventory
+        ? scopedProducts(branch, true).filter((item) => (item.active || canViewProductTrash) && changed(item.updated_at))
+        : [];
+      const saleDetails = canReadMovements
+        ? scopedSales(branch).filter((item) => changed(item.created_at) || changed(saleMetadata.get(item.id)?.updated_at || item.created_at)).map((item) => ({ sale: item, metadata: saleMetadata.get(item.id) }))
+        : [];
+      const customerChanges = canReadCustomers
+        ? scopedCustomers(branch, true).filter((item) => changed(item.updated_at))
+        : [];
+      const businessChanges = businessRecords.filter((record) => {
+        if (record.branch_id !== branch || !changed(record.created_at) && !changed(record.updated_at) && !changed(record.deleted_at)) return false;
+        const capabilities = BUSINESS_MODULE_CAPABILITIES[record.module];
+        if (!capabilities || !hasCapability(user, capabilities.read)) return false;
+        return !record.deleted_at || hasCapability(user, capabilities.write) || hasCapability(user, capabilities.purge);
+      });
+      const movementChanges = canReadMovements
+        ? stockMovements.filter((item) => item.branch_id === branch && (!item.deleted_at || canViewMovementTrash)
+          && (!item.deleted_at || changed(item.created_at) || changed(item.deleted_at)))
+        : [];
+      const tombstones = [
+        ...productChanges.filter((item) => !item.active).map((item) => ({ entity_type: 'product', entity_id: item.id })),
+        ...customerChanges.filter((item) => !item.active).map((item) => ({ entity_type: 'customer', entity_id: item.id })),
+        ...movementChanges.filter((item) => item.deleted_at).map((item) => ({ entity_type: 'stock_movement', entity_id: item.id })),
+        ...businessChanges.filter((item) => item.deleted_at).map((item) => ({ entity_type: `business:${item.module}`, entity_id: item.id }))
+      ];
+      const reservationChanges = canReadInventory ? reservations.filter((item) => item.branch_id === branch) : [];
+      const transferChanges = canReadInventory ? transfers.filter((item) => item.from_branch_id === branch || item.to_branch_id === branch) : [];
+      const consumptionChanges = canReadInventory
+        ? reservationConsumptions.filter((item) => reservationChanges.some((reservation) => reservation.id === item.reservation_id))
+        : [];
       return json(response, 200, {
-        products: scopedProducts(branch, true).filter((item) => changed(item.updated_at)), sales: saleDetails.map((detail) => detail.sale),
-        customers: scopedCustomers(branch, true).filter((item) => changed(item.updated_at)), branches: visibleBranches(user),
-        reservations: reservations.filter((item) => item.branch_id === branch), transfers: transfers.filter((item) => item.from_branch_id === branch || item.to_branch_id === branch),
-        reservation_consumptions: reservationConsumptions.filter((item) => reservations.some((reservation) => reservation.id === item.reservation_id && reservation.branch_id === branch)),
-        sale_details: saleDetails, settings,
-        tombstones: [
-          ...scopedProducts(branch, true).filter((item) => !item.active && changed(item.updated_at)).map((item) => ({ entity_type: 'product', entity_id: item.id })),
-          ...scopedCustomers(branch, true).filter((item) => !item.active && changed(item.updated_at)).map((item) => ({ entity_type: 'customer', entity_id: item.id }))
-        ], server_time_ms: Date.now()
+        products: productChanges, sales: saleDetails.map((detail) => detail.sale),
+        customers: customerChanges, branches: visibleBranches(user),
+        reservations: reservationChanges, transfers: transferChanges,
+        reservation_consumptions: consumptionChanges,
+        sale_details: saleDetails, stock_movements: movementChanges, business_records: businessChanges, settings,
+        tombstones, server_time_ms: Date.now()
       });
     }
     return error(response, 404, 'Ruta no encontrada');

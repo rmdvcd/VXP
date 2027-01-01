@@ -1,10 +1,16 @@
 import { browser } from '$app/env';
-import { PERMISSIONS } from './types';
+import { CANONICAL_ROLES, CAPABILITIES, PERMISSIONS } from './types';
 import type {
   AuthResponse,
+  AuthStatus,
+  OwnerSetupInput,
   AdvancedReport,
   AuditEvent,
   BackupInput,
+  BusinessData,
+  BusinessModule,
+  BusinessRecord,
+  SystemHealth,
   ExtendedSyncChanges,
   Branch,
   BranchListResponse,
@@ -19,6 +25,7 @@ import type {
   SaleOptions,
   Settings,
   StockInput,
+  StockMovement,
   StockReservation,
   StockTransfer,
   Summary,
@@ -27,7 +34,9 @@ import type {
   UserUpdateInput,
   ListPagination,
   PageResult,
-  Permission
+  Permission,
+  Capability,
+  Role
 } from './types';
 import {
   applySyncChanges,
@@ -96,24 +105,35 @@ export function getStoredUser(): User | null {
   try {
     const parsed = JSON.parse(value) as Partial<User> | null;
     if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string' || !parsed.role) return null;
+    const roles: Role[] = [...CANONICAL_ROLES, 'manager', 'operator', 'reader'];
+    if (!roles.includes(parsed.role as Role)) return null;
     const rawPermissions = parsed.permissions as unknown;
+    const rawCapabilities = parsed.capabilities as unknown;
     let storedPermissions: Permission[] | undefined;
+    let storedCapabilities: User['capabilities'];
     if (rawPermissions !== undefined) {
       if (!Array.isArray(rawPermissions) || rawPermissions.some((permission) =>
         typeof permission !== 'string' || !PERMISSIONS.includes(permission as Permission)
       )) return null;
       storedPermissions = [...new Set(rawPermissions as Permission[])];
-    } else if (parsed.permissions_overridden === true) {
-      // Un override declarado sin su lista no es una sesión válida.
+    }
+    if (rawCapabilities !== undefined) {
+      if (!Array.isArray(rawCapabilities) || rawCapabilities.some((capability) =>
+        typeof capability !== 'string' || !CAPABILITIES.includes(capability as Capability)
+      )) return null;
+      storedCapabilities = [...new Set(rawCapabilities as NonNullable<User['capabilities']>)];
+    } else if (rawPermissions === undefined && parsed.permissions_overridden === true) {
+      // Un override declarado sin ninguna lista no es una sesión válida.
       return null;
     }
-    // Las sesiones anteriores no tenían active ni permissions; se consideran
+    // Las sesiones anteriores no tenían active ni permisos; se consideran
     // activas y heredan los defaults del rol hasta refresh desde /api/me.
     const normalized = { ...parsed, active: parsed.active !== false } as User;
     if (Array.isArray(parsed.branch_ids)) {
       normalized.branch_ids = parsed.branch_ids.filter((id): id is string => typeof id === 'string');
     }
     if (storedPermissions !== undefined) normalized.permissions = storedPermissions;
+    if (storedCapabilities !== undefined) normalized.capabilities = storedCapabilities;
     if (parsed.permissions_overridden !== undefined) {
       normalized.permissions_overridden = parsed.permissions_overridden === true;
     }
@@ -312,9 +332,11 @@ async function requestList<T>(path: string, pagination?: ListPagination): Promis
   return page.items;
 }
 
-async function requestBlob(path: string): Promise<Blob> {
+async function requestBlob(path: string, options: RequestInit = {}): Promise<Blob> {
   try {
-    const response = await fetch(apiUrl(path), { headers: authHeaders() });
+    const headers = new Headers(options.headers);
+    authHeaders().forEach((value, key) => headers.set(key, value));
+    const response = await fetch(apiUrl(path), { ...options, headers });
     if (!response.ok) {
       const error = await responseError(response);
       if (isTemporaryGatewayStatus(response.status)) {
@@ -329,14 +351,14 @@ async function requestBlob(path: string): Promise<Blob> {
   }
 }
 
-export const authStatus = () => request<{ needs_setup: boolean }>('/api/auth/status');
+export const authStatus = () => request<AuthStatus>('/api/auth/status');
 export const gatewayHealth = () => request<{ status: string }>('/healthz');
 export const login = (username: string, password: string) =>
   request<AuthResponse>('/api/auth/login', {
     method: 'POST', body: JSON.stringify({ username, password })
   });
-export const setup = (username: string, password: string) =>
-  request<AuthResponse>('/api/auth/setup', { method: 'POST', body: JSON.stringify({ username, password }) });
+export const setupOwner = (input: OwnerSetupInput) =>
+  request<AuthResponse>('/api/auth/owner-setup', { method: 'POST', body: JSON.stringify(input) });
 export const logout = () => request<void>('/api/auth/logout', { method: 'POST' });
 export const me = () => request<User>('/api/me');
 
@@ -351,8 +373,79 @@ export const updateProduct = (id: string, input: ProductInput) =>
   request<Product>(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(input) });
 export const deleteProduct = (id: string, expectedRevision: number) =>
   request<void>(`/api/products/${id}?expected_revision=${expectedRevision}`, { method: 'DELETE' });
+export const listProductTrash = () => request<Product[]>('/api/products/trash');
+export const restoreProduct = (id: string, expectedRevision: number) =>
+  request<Product>(`/api/products/${encodeURIComponent(id)}/restore`, {
+    method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
+export const purgeProduct = (id: string, expectedRevision: number) =>
+  request<{ id: string; purged: boolean }>(`/api/products/${encodeURIComponent(id)}/purge`, {
+    method: 'DELETE', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
 export const adjustStock = (id: string, input: StockInput) =>
   request<Product>(`/api/products/${id}/stock`, { method: 'POST', body: JSON.stringify(input) });
+
+export const listMovements = (includeDeleted = false) =>
+  request<StockMovement[]>(`/api/movements${includeDeleted ? '?include_deleted=true' : ''}`);
+export const getMovement = (id: string) =>
+  request<StockMovement>(`/api/movements/${encodeURIComponent(id)}`);
+export const deleteMovement = (id: string) =>
+  request<StockMovement>(`/api/movements/${encodeURIComponent(id)}`, {
+    method: 'DELETE', body: JSON.stringify({})
+  });
+export const restoreMovement = (id: string) =>
+  request<StockMovement>(`/api/movements/${encodeURIComponent(id)}/restore`, {
+    method: 'POST', body: JSON.stringify({})
+  });
+export const purgeMovement = (id: string) =>
+  request<{ id: string; purged: boolean }>(`/api/movements/${encodeURIComponent(id)}/purge`, {
+    method: 'DELETE', body: JSON.stringify({})
+  });
+
+const businessPath = (module: BusinessModule, id?: string, action?: string): string =>
+  `/api/business/${encodeURIComponent(module)}${id ? `/${encodeURIComponent(id)}` : ''}${action ? `/${action}` : ''}`;
+
+export const listBusinessRecords = (module: BusinessModule, includeDeleted = false) =>
+  request<BusinessRecord[]>(`${businessPath(module)}${includeDeleted ? '?include_deleted=true' : ''}`);
+export const getBusinessRecord = (module: BusinessModule, id: string) =>
+  request<BusinessRecord>(businessPath(module, id));
+export const createBusinessRecord = (module: BusinessModule, data: BusinessData) =>
+  request<BusinessRecord>(businessPath(module), { method: 'POST', body: JSON.stringify({ data }) });
+export const updateBusinessRecord = (module: BusinessModule, id: string, data: BusinessData, expectedRevision: number) =>
+  request<BusinessRecord>(businessPath(module, id), {
+    method: 'PUT', body: JSON.stringify({ data, expected_revision: expectedRevision })
+  });
+export const deleteBusinessRecord = (module: BusinessModule, id: string, expectedRevision: number, permanent = false) => {
+  const query = new URLSearchParams({ expected_revision: String(expectedRevision) });
+  if (permanent) query.set('permanent', 'true');
+  return request<BusinessRecord | { id: string; purged: boolean }>(`${businessPath(module, id)}?${query}`, {
+    method: 'DELETE', body: JSON.stringify({})
+  });
+};
+export const restoreBusinessRecord = (module: BusinessModule, id: string, expectedRevision: number) =>
+  request<BusinessRecord>(businessPath(module, id, 'restore'), {
+    method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
+export const closeBusinessRecord = (module: BusinessModule, id: string, expectedRevision: number) =>
+  request<BusinessRecord>(businessPath(module, id, 'close'), {
+    method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
+export const reopenBusinessRecord = (module: BusinessModule, id: string, expectedRevision: number) =>
+  request<BusinessRecord>(businessPath(module, id, 'reopen'), {
+    method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision })
+  });
+export const addFiadoMovement = (id: string, input: {
+  kind: 'charge' | 'payment'; amount_cents: number; reason: string; expected_revision: number;
+}) => request<BusinessRecord>(businessPath('fiados', id, 'movements'), {
+  method: 'POST', body: JSON.stringify(input)
+});
+export const convertBusinessMoney = (id: string, amountCents: number) =>
+  request<{ amount_cents: number; converted_cents: number; rate_millionths: number; base: unknown; quote: unknown }>(
+    businessPath('monedas', id, 'convert'), { method: 'POST', body: JSON.stringify({ amount_cents: amountCents }) }
+  );
+export const printBusinessRecord = (id: string) =>
+  requestBlob(businessPath('impresiones', id, 'print'));
+export const getSystemHealth = () => request<SystemHealth>('/api/system/health');
 
 export const listSales = (pagination?: ListPagination) =>
   requestList<Sale>('/api/sales', pagination);
@@ -549,6 +642,14 @@ async function downloadFile(path: string, filename: string): Promise<void> {
 
 export async function downloadBackup(): Promise<void> {
   await downloadFile('/api/backup', 'vxp-backup.json');
+}
+
+export async function createBackup(): Promise<Blob> {
+  return requestBlob('/api/backup', { method: 'POST' });
+}
+
+export async function downloadCreatedBackup(): Promise<void> {
+  downloadBlob(await createBackup(), 'vxp-backup.json');
 }
 
 function csvCell(value: unknown): string {

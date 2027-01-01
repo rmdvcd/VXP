@@ -43,7 +43,7 @@ Abre la dirección que muestra Vite. El proxy de desarrollo reenvía `/api` y `/
 
 #### Seed de dos años y cinco secundarias demo
 
-El seed genera un `Backup` versión 3 con aproximadamente 730 días de ventas, ajustes de inventario, contactos y existencias. Las cantidades físicas del JSON usan milésimas (escala 3) y los productos incluyen `codigo_barras`. Por defecto crea cinco usuarios `secundaria-01`…`secundaria-05` con rol comercial `operator`; `secondary` sigue siendo la función de conexión de Desktop, no un rol comercial nuevo.
+El seed genera un `Backup` versión 3 con aproximadamente 730 días de ventas, ajustes de inventario, contactos y existencias. Las cantidades físicas del JSON usan milésimas (escala 3) y los productos incluyen `codigo_barras`. El generador prepara cinco usuarios `secundaria-01`…`secundaria-05`; al crearlos mediante la API se usan el rol canónico `vendedor` y un override con las capacidades exactas del legacy `operator`, con PIN demo `1234`. `gerente`, `operador` y `lector` se crean como `supervisor`, `vendedor` y `auditor`, respectivamente, también conservando las capacidades legacy. `secondary` sigue siendo la función de conexión de Desktop, no un rol comercial nuevo.
 
 Los respaldos `format_version` 1 y 2 se siguen aceptando en su forma legacy: cantidades en unidades enteras y nombres como `stock_on_hand` o `quantity`. El restore y el importador los convierten explícitamente a milésimas con comprobación de overflow y validan los subtotales; no aceptan una mezcla ambigua de campos legacy y `_milesimas`. El formato emitido actualmente es siempre v3.
 
@@ -60,7 +60,7 @@ Para cargar una API de demostración limpia (la restauración sustituye los dato
 VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 ```
 
-Sin `--replace`, el seed se niega a reemplazar datos comerciales ya presentes. Los usuarios y sesiones existentes se conservan. `artifacts/` está ignorado por Git; no versiona bases SQLite, tokens ni contraseñas.
+Sin `--replace`, el seed se niega a reemplazar datos comerciales ya presentes. Cuando el respaldo no importa `users`, los usuarios, sus asignaciones y las sesiones existentes se conservan; si el respaldo incluye cuentas, la importación exige Admin con `users_manage` y sólo la sesión del actuante puede conservarse. `artifacts/` está ignorado por Git; no versiona bases SQLite, tokens ni contraseñas.
 
 Para servir cinco proxies secundarios de demostración, con la PWA ya compilada y la API primaria en el puerto 8787:
 
@@ -79,7 +79,7 @@ npm --prefix apps/web run build
 cargo run -p vxp-server
 ```
 
-Abre `http://127.0.0.1:8787`. En el primer inicio crea el administrador; no hay credenciales predeterminadas. El servidor sirve `apps/web/build` y SQLite en `vxp.db` de forma predeterminada.
+Abre `http://127.0.0.1:8787`. Una base nueva crea el **Admin técnico del desarrollador** con usuario `admin` y PIN inicial `910409`; cámbialo después desde Usuarios. En el primer uso del cliente, la pantalla de acceso permite crear una cuenta **Jefe separada** con el PIN de 6 dígitos del dueño del negocio. Admin no se convierte en Jefe. Después puedes crear los demás usuarios desde Usuarios o posponer ese alta. El servidor sirve `apps/web/build` y SQLite en `vxp.db` de forma predeterminada.
 
 El mismo respaldo generado por `seed-demo.mjs` se puede aplicar a Rust/SQLite; en una instancia de demostración:
 
@@ -87,7 +87,7 @@ El mismo respaldo generado por `seed-demo.mjs` se puede aplicar a Rust/SQLite; e
 VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 ```
 
-La carga usa `/api/backup/restore`, conserva los usuarios y sesiones y conserva las fechas históricas. No ejecutes `--replace` sobre una base con datos que quieras conservar.
+La carga usa `/api/backup/restore` y conserva las fechas históricas. Un restore comercial con `users: []` conserva las cuentas, las sucursales necesarias y sus asignaciones; una importación de cuentas exige Admin con `users_manage` y debe dejar al menos un Admin activo con esa capacidad. No ejecutes `--replace` sobre una base con datos que quieras conservar. `GET /api/backup` requiere `backup_create`; sólo una sesión Admin con `users_manage` recibe `users`, `password_hash` y los recibos de operación. Un Jefe con `backup_create` recibe el respaldo comercial con esas colecciones vacías, sin ampliar el acceso a cuentas.
 
 También puedes generar una **base SQLite demo local** con Node 22.5 o superior (`node:sqlite`), sin compilar Rust:
 
@@ -96,7 +96,7 @@ node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output art
 node --test scripts/seed-sqlite.test.mjs
 ```
 
-Este importador crea una base demo con esquema v7 y `quantity_scale=3`, con las cantidades escritas ya en milésimas; conserva los nombres legacy de las columnas SQL. Acepta v3 directamente y normaliza los respaldos legacy v1/v2 antes de insertar, sin modificar una base existente salvo `--replace`. También crea usuarios demo con hash Argon2id y valida las foreign keys; no es una credencial de producción ni sustituye las pruebas del servidor Rust. Los archivos `.db` permanecen ignorados por Git.
+Este importador crea una base demo con esquema v8 y `quantity_scale=3`, con las cantidades escritas ya en milésimas; conserva los nombres legacy de las columnas SQL. Acepta v3 directamente y normaliza los respaldos legacy v1/v2 antes de insertar, sin modificar una base existente salvo `--replace`. También crea usuarios demo con hash Argon2id y valida las foreign keys. El Admin demo usa `admin/910409`, el Jefe demo usa `jefe-demo/123456` y los usuarios comerciales demo usan PIN `1234`, con credenciales y cuentas independientes. Si el Backup incluye `users`, ese arreglo es autoritativo: se conservan sus hashes, roles y `branch_ids`, no se añaden las cuentas demo de fallback y se rechaza transaccionalmente si no queda al menos un Admin activo con `users_manage`. En una base del servidor, el alta del Jefe se realiza mediante `owner-setup`; Admin no se convierte en Jefe. No son credenciales de producción ni sustituyen las pruebas del servidor Rust. Los archivos `.db` permanecen ignorados por Git.
 
 Variables de configuración:
 
@@ -123,7 +123,7 @@ Si la PWA se publica como archivos estáticos en otro origen, compila con `VXP_A
 
 En Windows, la compilación de release usa `windows_subsystem = "windows"`, por lo que no muestra una consola al usuario. La interfaz compilada se embebe en el binario; no necesita una carpeta web junto al ejecutable. Windows necesita el runtime WebView2 (incluido en Windows 11 y disponible para las versiones compatibles de Windows 10). En Linux se genera un AppImage con `tauri build --bundles appimage`, con las dependencias GTK/WebKit2GTK instaladas.
 
-Al ejecutarse, Desktop crea un icono en la barra de tareas. En Windows, el clic derecho abre **Abrir panel, Conexiones, Ajustes y Salir** y el clic izquierdo abre el panel activo. En Linux, Tauri no permite configurar esos botones: el menú contextual nativo se abre con el clic derecho y el evento de clic izquierdo requiere la feature `linux-ksni`, que no se activa automáticamente; su comportamiento visual queda pendiente de validación. **Conexiones** reutiliza la pantalla de primaria/secundaria y **Ajustes** abre la pantalla de ajustes de la misma aplicación. La primaria expone el servidor completo —usuarios, permisos, ajustes, PWA, móviles y operaciones comerciales— y la secundaria proxifica todas las peticiones a esa primaria sin abrir SQLite local. Los permisos `administration`, `management`, `sales` y `monitoring` se aplican por las APIs del servidor a cualquier cliente; no hay una allowlist de Desktop ni se retiran el service worker o el manifest comercial.
+Al ejecutarse, Desktop crea un icono en la barra de tareas. En Windows, el clic derecho abre **Abrir panel, Conexiones, Ajustes y Salir** y el clic izquierdo abre el panel activo. En Linux, Tauri no permite configurar esos botones: el menú contextual nativo se abre con el clic derecho y el evento de clic izquierdo requiere la feature `linux-ksni`, que no se activa automáticamente; su comportamiento visual queda pendiente de validación. **Conexiones** reutiliza la pantalla de primaria/secundaria y **Ajustes** abre la pantalla de ajustes de la misma aplicación. La primaria expone el servidor completo —usuarios, permisos, ajustes, PWA, móviles y operaciones comerciales— y la secundaria proxifica todas las peticiones a esa primaria sin abrir SQLite local. Las capacidades y los permisos legacy se aplican por las APIs del servidor a cualquier cliente; no hay una allowlist de Desktop ni se retiran el service worker o el manifest comercial. `Admin` es la cuenta técnica del desarrollador y `Jefe` la del dueño; Jefe no puede gestionar cuentas Admin ni delegar `cash_reopen`/`license_delete`, y el aislamiento por sucursal se mantiene para Jefe y empleados.
 
 ```powershell
 npm --prefix apps/web ci --no-audit --no-fund
@@ -186,7 +186,7 @@ Ninguna de estas pruebas valida por sí sola la aplicación Desktop: el EXE se p
 
 ## Funcionalidad
 
-- Configuración del primer administrador, inicio de sesión y roles comerciales.
+- Admin técnico del desarrollador (`admin/910409` inicialmente), alta separada del Jefe del negocio y roles comerciales.
 - Productos, edición, archivado, existencias, reservas y alertas de stock bajo.
 - Ventas atómicas con revisiones optimistas para evitar actualizaciones perdidas.
 - Resumen, reportes y exportaciones CSV/JSON.

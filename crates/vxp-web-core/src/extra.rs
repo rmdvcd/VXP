@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::business::BusinessRecord;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Contact {
     pub id: String,
@@ -169,6 +171,9 @@ pub struct StockMovement {
     pub quantity_delta: i64,
     pub reason: String,
     pub created_at: DateTime<Utc>,
+    /// `null` para movimientos activos; la papelera los conserva para restaurar.
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -241,6 +246,8 @@ pub struct Backup {
     pub sales: Vec<SaleDetail>,
     pub customers: Vec<Contact>,
     pub settings: Settings,
+    #[serde(default)]
+    pub business_records: Vec<BusinessRecord>,
     #[serde(default)]
     pub branches: Vec<Branch>,
     #[serde(default)]

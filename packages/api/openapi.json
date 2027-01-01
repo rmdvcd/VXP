@@ -30,7 +30,7 @@
     },
     "/api/auth/status": {
       "get": {
-        "summary": "Indica si falta configurar el primer usuario",
+        "summary": "Indica si falta el bootstrap Admin o el alta del Jefe",
         "responses": {
           "200": {
             "description": "Estado de instalación",
@@ -47,7 +47,8 @@
     },
     "/api/auth/setup": {
       "post": {
-        "summary": "Crea el primer administrador y su sesión de usuario",
+        "summary": "Crea el Admin técnico de fábrica y su sesión de usuario",
+        "description": "Sólo para una base sin usuarios. Admite el usuario admin y el PIN de fábrica 910409; no permite elegir otro Admin inicial.",
         "requestBody": {
           "required": true,
           "content": {
@@ -74,6 +75,46 @@
           },
           "409": {
             "description": "La instalación ya está configurada"
+          }
+        }
+      }
+    },
+    "/api/auth/owner-setup": {
+      "post": {
+        "summary": "Crea la cuenta Jefe del dueño del negocio y abre su sesión",
+        "description": "Verifica las credenciales Admin actuales. Si la base está vacía, crea primero el Admin de fábrica admin/910409. No modifica la cuenta Admin y no obliga a crear los demás usuarios.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerSetupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Jefe creado y sesión iniciada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o PIN de Jefe no válido"
+          },
+          "401": {
+            "description": "Credenciales Admin inválidas"
+          },
+          "403": {
+            "description": "El Admin autenticado no tiene la capacidad users_manage"
+          },
+          "409": {
+            "description": "Ya existe un Jefe activo o el nombre de usuario ya existe"
           }
         }
       }
@@ -1654,7 +1695,7 @@
     },
     "/api/backup": {
       "get": {
-        "summary": "Descarga un respaldo JSON versionado; requiere el permiso Administración",
+        "summary": "Descarga un respaldo JSON versionado; requiere backup_create y limita cuentas e hashes a Admin con users_manage",
         "security": [
           {
             "bearerAuth": []
@@ -1678,11 +1719,45 @@
             "description": "Permiso Administración insuficiente"
           }
         }
+      },
+      "post": {
+        "summary": "Crea una copia y la descarga con el alcance autorizado del actuante",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Copia JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
       }
     },
     "/api/backup/restore": {
       "post": {
-        "summary": "Restaura un respaldo transaccionalmente; requiere el permiso Administración",
+        "summary": "Restaura un respaldo transaccionalmente; requiere la capacidad backup_restore",
+        "description": "Jefe puede restaurar datos comerciales sin reemplazar usuarios: con users vacío se conservan cuentas, sucursales necesarias y asignaciones. La importación de cuentas exige Admin con users_manage, conserva la sesión del actuante y debe dejar al menos un Admin activo con users_manage.",
         "security": [
           {
             "bearerAuth": []
@@ -1706,7 +1781,7 @@
             "description": "No autenticado o sesión inválida"
           },
           "403": {
-            "description": "Permiso Administración insuficiente"
+            "description": "Permiso BackupRestore insuficiente, Jefe intentando importar cuentas o Admin ausente en el respaldo"
           }
         },
         "requestBody": {
@@ -1873,6 +1948,7 @@
     "/api/users/{id}/branches": {
       "put": {
         "summary": "Asigna sucursales a un usuario; requiere el permiso Administración",
+        "description": "Jefe puede asignar únicamente sucursales visibles para él y a usuarios dentro de su mismo ámbito. Admin es la única cuenta que puede modificar cuentas Admin.",
         "security": [
           {
             "bearerAuth": []
@@ -1900,6 +1976,9 @@
           },
           "403": {
             "description": "Rol o sucursal no autorizada"
+          },
+          "409": {
+            "description": "El usuario es Admin y el actuante no es Admin, o no quedan Admins activos con users_manage"
           }
         },
         "parameters": [
@@ -2254,6 +2333,1078 @@
           }
         }
       ]
+    },
+    "/api/products/trash": {
+      "get": {
+        "summary": "Lista productos en la papelera",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      }
+    },
+    "/api/products/{id}/restore": {
+      "post": {
+        "summary": "Restablece un producto",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/products/{id}/purge": {
+      "delete": {
+        "summary": "Elimina definitivamente un producto sin historial comercial",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgedResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/movements": {
+      "get": {
+        "summary": "Lista movimientos y, con permiso, la papelera",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "include_deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StockMovement"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      }
+    },
+    "/api/movements/{id}": {
+      "get": {
+        "summary": "Consulta un movimiento",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockMovement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Envía un movimiento a la papelera",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockMovement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/movements/{id}/restore": {
+      "post": {
+        "summary": "Restablece un movimiento",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockMovement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/movements/{id}/purge": {
+      "delete": {
+        "summary": "Elimina definitivamente un movimiento",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgedResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/health": {
+      "get": {
+        "summary": "Métricas de salud del servidor",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealth"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      }
+    },
+    "/api/business/{module}": {
+      "get": {
+        "summary": "Lista registros de un módulo operativo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "include_deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BusinessRecord"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      },
+      "post": {
+        "summary": "Crea y valida un registro operativo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Registro creado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessDataInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/{module}/{id}": {
+      "get": {
+        "summary": "Consulta un registro operativo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      },
+      "put": {
+        "summary": "Actualiza un registro con revisión optimista",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessUpdateInput"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Envía a papelera o elimina definitivamente",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "permanent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PurgedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/{module}/{id}/restore": {
+      "post": {
+        "summary": "Acción restore sobre un registro",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessActionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/{module}/{id}/close": {
+      "post": {
+        "summary": "Acción close sobre un registro",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessActionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/{module}/{id}/reopen": {
+      "post": {
+        "summary": "Acción reopen sobre un registro",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BusinessModule"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessActionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/fiados/{id}/movements": {
+      "post": {
+        "summary": "Registra un cargo o pago y recalcula el fiado",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FiadoMovementInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/monedas/{id}/convert": {
+      "post": {
+        "summary": "Convierte un importe con una tasa guardada",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoneyConversion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business/impresiones/{id}/print": {
+      "get": {
+        "summary": "Renderiza una impresión segura",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Documento HTML autocontenido",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud JSON o datos no válidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "Recurso no encontrado"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2281,7 +3432,7 @@
             "type": "string",
             "format": "password",
             "maxLength": 128,
-            "description": "En setup se exigen 12–128 caracteres; en login se verifica contra el hash almacenado."
+            "description": "En setup se exigen 6 dígitos numéricos; en login se verifica contra el hash almacenado, incluidos los PIN y contraseñas legacy."
           }
         }
       },
@@ -2423,17 +3574,12 @@
           "password": {
             "type": "string",
             "format": "password",
-            "minLength": 12,
-            "maxLength": 128
+            "pattern": "^(?:[0-9]{4}|[0-9]{6})$",
+            "minLength": 4,
+            "maxLength": 6
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "admin",
-              "manager",
-              "operator",
-              "reader"
-            ]
+            "$ref": "#/components/schemas/CanonicalRole"
           },
           "permissions": {
             "type": [
@@ -2445,6 +3591,17 @@
             },
             "uniqueItems": true,
             "description": "Omiso o null heredan los permisos del rol; [] concede ningún módulo."
+          },
+          "capabilities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "uniqueItems": true,
+            "description": "Capacidades granulares; no se combina con permissions."
           }
         }
       },
@@ -2550,7 +3707,8 @@
           "active",
           "branch_ids",
           "permissions",
-          "permissions_overridden"
+          "permissions_overridden",
+          "capabilities"
         ],
         "properties": {
           "id": {
@@ -2560,13 +3718,7 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "admin",
-              "manager",
-              "operator",
-              "reader"
-            ]
+            "$ref": "#/components/schemas/Role"
           },
           "active": {
             "type": "boolean"
@@ -2588,7 +3740,14 @@
           },
           "permissions_overridden": {
             "type": "boolean",
-            "description": "true si existe un override; false si el usuario hereda los permisos del rol."
+            "description": "true si existe un override granular o legacy; false si hereda el rol."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "uniqueItems": true
           }
         }
       },
@@ -2597,13 +3756,7 @@
         "description": "Actualización parcial de un usuario. Al menos una propiedad debe indicarse.",
         "properties": {
           "role": {
-            "type": "string",
-            "enum": [
-              "admin",
-              "manager",
-              "operator",
-              "reader"
-            ]
+            "$ref": "#/components/schemas/Role"
           },
           "active": {
             "type": "boolean",
@@ -2612,9 +3765,9 @@
           "password": {
             "type": "string",
             "format": "password",
-            "minLength": 12,
-            "maxLength": 128,
-            "description": "Nueva contraseña; al cambiarla se cierran las sesiones del usuario."
+            "pattern": "^(?:[0-9]{4}|[0-9]{6})$",
+            "minLength": 4,
+            "maxLength": 6
           },
           "permissions": {
             "type": [
@@ -2631,6 +3784,17 @@
             "type": "boolean",
             "default": false,
             "description": "Quita el override (NULL) y recalcula los permisos desde el rol. No se puede combinar con una lista de permissions."
+          },
+          "capabilities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "uniqueItems": true,
+            "description": "Capacidades granulares; no se combina con permissions."
           }
         }
       },
@@ -3168,7 +4332,8 @@
           "branch_id",
           "quantity_delta_milesimas",
           "reason",
-          "created_at"
+          "created_at",
+          "deleted_at"
         ],
         "properties": {
           "id": {
@@ -3188,6 +4353,13 @@
           },
           "created_at": {
             "type": "string",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
@@ -3331,7 +4503,7 @@
       },
       "Backup": {
         "type": "object",
-        "description": "Instantánea completa v3 emitida por GET /api/backup; cantidades físicas en milésimas.",
+        "description": "Instantánea v3 emitida por /api/backup; cantidades físicas en milésimas. Las cuentas, hashes y recibos sólo se incluyen para Admin con users_manage.",
         "required": [
           "format_version",
           "created_at",
@@ -3346,7 +4518,8 @@
           "reservation_consumptions",
           "users",
           "audit_events",
-          "operation_receipts"
+          "operation_receipts",
+          "business_records"
         ],
         "properties": {
           "format_version": {
@@ -3427,6 +4600,12 @@
             "items": {
               "$ref": "#/components/schemas/OperationReceipt"
             }
+          },
+          "business_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessRecord"
+            }
           }
         }
       },
@@ -3453,11 +4632,53 @@
       "AuthStatus": {
         "type": "object",
         "required": [
-          "needs_setup"
+          "needs_setup",
+          "needs_owner_setup"
         ],
         "properties": {
           "needs_setup": {
             "type": "boolean"
+          },
+          "needs_owner_setup": {
+            "type": "boolean",
+            "description": "true si no existe un Jefe activo; el cliente puede crearla sin convertir Admin en Jefe."
+          }
+        }
+      },
+      "OwnerSetupInput": {
+        "type": "object",
+        "required": [
+          "admin_username",
+          "admin_password",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "admin_username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Usuario Admin técnico; el bootstrap usa admin."
+          },
+          "admin_password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "PIN o contraseña actual de Admin; su PIN inicial de fábrica es 910409."
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "password": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "PIN de 6 dígitos para la cuenta Jefe separada."
+          },
+          "password_confirmation": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "Opcional para compatibilidad; si se envía, debe coincidir con password."
           }
         }
       },
@@ -3724,6 +4945,8 @@
           "transfers",
           "reservation_consumptions",
           "sale_details",
+          "stock_movements",
+          "business_records",
           "settings",
           "tombstones"
         ],
@@ -3778,6 +5001,18 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SaleDetail"
+            }
+          },
+          "stock_movements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockMovement"
+            }
+          },
+          "business_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessRecord"
             }
           },
           "settings": {
@@ -4099,6 +5334,13 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "description": "Forma de StockMovement aceptada al deserializar un respaldo; conserva los defaults serde."
@@ -4366,6 +5608,12 @@
             "items": {
               "$ref": "#/components/schemas/OperationReceiptBackupInput"
             }
+          },
+          "business_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessRecordInput"
+            }
           }
         }
       },
@@ -4459,6 +5707,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OperationReceiptBackupInput"
+            }
+          },
+          "business_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessRecordInput"
             }
           }
         }
@@ -4635,6 +5889,13 @@
           "quantity_delta": {
             "type": "integer",
             "description": "quantity_delta en unidades enteras legacy; se multiplica por 1000 de forma checked durante restore."
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "description": "Forma legacy v1/v2 de StockMovementBackupInput; las cantidades físicas son unidades enteras y se conviertenChecked a milésimas.",
@@ -4854,6 +6115,337 @@
             "$ref": "#/components/schemas/SaleMetadataBackupInput"
           }
         }
+      },
+      "Capability": {
+        "type": "string",
+        "enum": [
+          "panel_read",
+          "inventory_read",
+          "movements_read",
+          "products_write",
+          "products_trash",
+          "products_purge",
+          "stock_write",
+          "stock_clear",
+          "sales_write",
+          "stock_adjust",
+          "movements_write",
+          "movements_purge",
+          "cash_read",
+          "cash_write",
+          "cash_reopen",
+          "price_history_read",
+          "reports_read",
+          "accounting_read",
+          "accounting_write",
+          "fx_manage",
+          "customers_read",
+          "customers_write",
+          "cost_sheets_read",
+          "cost_sheets_write",
+          "users_manage",
+          "settings_manage",
+          "system_health_read",
+          "audit_read",
+          "backup_create",
+          "backup_restore",
+          "license_manage",
+          "license_delete"
+        ],
+        "description": "Permiso granular validado por el servidor."
+      },
+      "CanonicalRole": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "jefe",
+          "supervisor",
+          "economico",
+          "contador",
+          "auditor",
+          "almacenero",
+          "vendedor"
+        ]
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "jefe",
+          "supervisor",
+          "economico",
+          "contador",
+          "auditor",
+          "almacenero",
+          "vendedor",
+          "manager",
+          "operator",
+          "reader"
+        ],
+        "description": "admin es la cuenta técnica del desarrollador; jefe es el dueño del negocio. Los roles legacy se conservan para sesiones y respaldos existentes."
+      },
+      "BusinessModule": {
+        "type": "string",
+        "enum": [
+          "cuadre",
+          "contabilidad",
+          "monedas",
+          "precios",
+          "fichas-costo",
+          "fiados",
+          "licencia",
+          "impresiones"
+        ]
+      },
+      "BusinessData": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "BusinessRecord": {
+        "type": "object",
+        "required": [
+          "module",
+          "id",
+          "branch_id",
+          "data",
+          "revision",
+          "created_at",
+          "updated_at",
+          "deleted_at"
+        ],
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/BusinessModule"
+          },
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BusinessData"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "BusinessDataInput": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessData"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "BusinessUpdateInput": {
+        "type": "object",
+        "required": [
+          "data",
+          "expected_revision"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessData"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "BusinessActionInput": {
+        "$ref": "#/components/schemas/RevisionInput"
+      },
+      "FiadoMovementInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "amount_cents",
+          "reason",
+          "expected_revision"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "charge",
+              "payment"
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ConvertInput": {
+        "type": "object",
+        "required": [
+          "amount_cents"
+        ],
+        "properties": {
+          "amount_cents": {
+            "type": "integer"
+          }
+        }
+      },
+      "MoneyConversion": {
+        "type": "object",
+        "required": [
+          "amount_cents",
+          "converted_cents",
+          "rate_millionths",
+          "base",
+          "quote"
+        ],
+        "properties": {
+          "amount_cents": {
+            "type": "integer"
+          },
+          "converted_cents": {
+            "type": "integer"
+          },
+          "rate_millionths": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "base": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          }
+        }
+      },
+      "PurgedResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "purged"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "purged": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SystemHealth": {
+        "type": "object",
+        "required": [
+          "status",
+          "database",
+          "active_users",
+          "active_branches",
+          "business_records",
+          "time"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "active_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_branches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "business_records": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BusinessRecordInput": {
+        "type": "object",
+        "required": [
+          "module",
+          "id",
+          "branch_id",
+          "data",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/BusinessModule"
+          },
+          "id": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BusinessData"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "description": "Forma de BusinessRecord aceptada al deserializar un respaldo; deleted_at es opcional."
       }
     }
   }

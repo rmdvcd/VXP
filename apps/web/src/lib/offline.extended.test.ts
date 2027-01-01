@@ -7,7 +7,7 @@ import {
   isSaleCancelled,
   rememberSaleId
 } from './offline';
-import type { Contact, Product, Sale, SaleDetail, SyncChanges } from './types';
+import type { BusinessRecord, Contact, Product, Sale, SaleDetail, StockMovement, SyncChanges } from './types';
 
 const product: Product = {
   id: 'product-1', sku: 'A-1', name: 'Producto', category: null,
@@ -81,5 +81,82 @@ describe('extended offline synchronization', () => {
     cacheGet('/api/customers', [contact], 'test');
     expect(cachedGet('/api/customers', 'test')).toEqual([contact]);
     expect(cachedGet('/api/customers?include_inactive=true', 'test')).toBeUndefined();
+  });
+
+  it('normalizes legacy movement quantities without requiring trash fields', () => {
+    const legacyMovement = {
+      id: 'movement-1', product_id: product.id, branch_id: 'main', quantity_delta: -2,
+      reason: 'Ajuste', created_at: sale.created_at
+    };
+    applySyncChanges({
+      products: [], sales: [], server_time_ms: Date.now(), stock_movements: [legacyMovement]
+    } as unknown as SyncChanges, 'test', true);
+    const stored = JSON.parse(localStorage.getItem('vxp.offline.cache') || '{}');
+    expect(stored.stockMovements).toHaveLength(1);
+    expect(stored.stockMovements[0]).toMatchObject({ quantity_delta_milesimas: -2000 });
+    expect(stored.stockMovements[0].quantity_delta).toBeUndefined();
+    expect(stored.stockMovements[0].deleted_at).toBeUndefined();
+  });
+
+  it('invalidates a tombstone before restoring only authorized trash details', () => {
+    applySyncChanges(changes({ products: [product] }), 'test', true);
+    const tombstone = { entity_type: 'product', entity_id: product.id };
+    applySyncChanges({ products: [], sales: [], server_time_ms: Date.now(), tombstones: [tombstone] }, 'test');
+    expect(JSON.parse(localStorage.getItem('vxp.offline.cache') || '{}').products).toEqual([]);
+
+    const trashed = { ...product, active: false };
+    applySyncChanges(changes({ products: [trashed], sales: [], tombstones: [tombstone] }), 'test', true);
+    expect(JSON.parse(localStorage.getItem('vxp.offline.cache') || '{}').products).toEqual([trashed]);
+    expect(cachedGet('/api/products', 'test')).toEqual([]);
+  });
+
+  it('merges business records by module and id without crossing branches', () => {
+    const record = (module: BusinessRecord['module'], branch_id: string, total: number): BusinessRecord => ({
+      module, id: 'shared-id', branch_id, data: { total }, revision: 1,
+      created_at: sale.created_at, updated_at: sale.created_at, deleted_at: null
+    });
+    applySyncChanges(changes({
+      business_records: [record('cuadre', 'main', 1), record('contabilidad', 'main', 2), record('cuadre', 'branch-b', 9)]
+    }), 'test', true);
+    applySyncChanges(changes({ business_records: [record('cuadre', 'main', 3)] }), 'test');
+    const stored = JSON.parse(localStorage.getItem('vxp.offline.cache') || '{}');
+    expect(stored.businessRecords).toHaveLength(2);
+    expect(stored.businessRecords.find((item: BusinessRecord) => item.module === 'cuadre').data.total).toBe(3);
+    expect(stored.businessRecords.find((item: BusinessRecord) => item.module === 'contabilidad').data.total).toBe(2);
+  });
+
+  it('reads active operational collections without presenting partial trash as complete', () => {
+    const movement: StockMovement = {
+      id: 'movement-active', product_id: product.id, branch_id: 'main', quantity_delta_milesimas: -1000,
+      reason: 'Ajuste', created_at: sale.created_at, deleted_at: null
+    };
+    const record: BusinessRecord = {
+      module: 'cuadre', id: 'record-active', branch_id: 'main', data: { total: 1 }, revision: 1,
+      created_at: sale.created_at, updated_at: sale.created_at, deleted_at: null
+    };
+    applySyncChanges(changes({ stock_movements: [movement], business_records: [record] }), 'test', true);
+    expect(cachedGet('/api/movements', 'test')).toEqual([movement]);
+    expect(cachedGet('/api/movements?include_deleted=true', 'test')).toBeUndefined();
+    expect(cachedGet('/api/business/cuadre', 'test')).toEqual([record]);
+    expect(cachedGet('/api/business/cuadre?include_deleted=true', 'test')).toBeUndefined();
+
+    const trashedMovement = { ...movement, id: 'movement-trashed', deleted_at: sale.created_at };
+    const trashedRecord = { ...record, id: 'record-trashed', deleted_at: sale.created_at };
+    cacheGet('/api/movements?include_deleted=true', [movement, trashedMovement], 'test');
+    cacheGet('/api/business/cuadre?include_deleted=true', [record, trashedRecord], 'test');
+    expect(cachedGet('/api/movements?include_deleted=true', 'test')).toEqual([movement, trashedMovement]);
+    expect(cachedGet('/api/business/cuadre?include_deleted=true', 'test')).toEqual([record, trashedRecord]);
+
+    applySyncChanges({
+      products: [], sales: [], server_time_ms: Date.now(), stock_movements: [], business_records: [],
+      tombstones: [
+        { entity_type: 'stock_movement', entity_id: trashedMovement.id },
+        { entity_type: 'business:cuadre', entity_id: trashedRecord.id }
+      ]
+    }, 'test');
+    expect(cachedGet('/api/movements', 'test')).toEqual([movement]);
+    expect(cachedGet('/api/business/cuadre', 'test')).toEqual([record]);
+    expect(cachedGet('/api/movements?include_deleted=true', 'test')).toBeUndefined();
+    expect(cachedGet('/api/business/cuadre?include_deleted=true', 'test')).toBeUndefined();
   });
 });

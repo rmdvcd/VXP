@@ -89,6 +89,23 @@ test('v1/v2 convierten todas las cantidades y conservan el importe legacy', () =
   assert.equal(withDefaults.sales[0].metadata.tax_cents, 0);
 });
 
+test('normaliza registros operativos sin exigir deleted_at en entradas legacy', () => {
+  const original = legacyBackup();
+  original.business_records = [{
+    module: 'caja', id: 'cuadre-1', branch_id: 'main',
+    data: { day: '2026-12-18', opening_cents: 0, expected_cents: 0, counted_cents: 0 },
+    revision: 1, created_at: '2026-12-18T12:00:00.000Z', updated_at: '2026-12-18T12:00:00.000Z'
+  }];
+  const normalized = normalizeBackup(original);
+  assert.equal(normalized.business_records[0].module, 'cuadre');
+  assert.equal(Object.hasOwn(normalized.business_records[0], 'deleted_at'), false);
+  assert.equal(original.business_records[0].module, 'caja', 'no muta el respaldo recibido');
+
+  const invalid = legacyBackup();
+  invalid.business_records = [{ ...normalized.business_records[0], deleted_at: 'no-es-fecha' }];
+  assert.throws(() => normalizeBackup(invalid), /deleted_at/);
+});
+
 test('rechaza mezclas, camposlegacy en v3, subtotales incorrectos y overflow', () => {
   const mixed = legacyBackup();
   mixed.products[0].stock_on_hand_milesimas = 4_000;
@@ -121,7 +138,7 @@ test('el importador SQLite persiste una copia v1 legacy en escala 3', async () =
     assert.equal(result.integrity, 'ok');
     const db = new DatabaseSync(output, { readOnly: true });
     try {
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
       assert.equal(db.prepare('SELECT stock_on_hand FROM products WHERE id=?').get('p1').stock_on_hand, 4_000);
       assert.equal(db.prepare('SELECT quantity FROM sale_items WHERE id=?').get('l1').quantity, 3_000);
       assert.equal(db.prepare('SELECT line_total_cents FROM sale_items WHERE id=?').get('l1').line_total_cents, 300);

@@ -246,13 +246,36 @@ impl EstadoInterno {
         self.exigir_alguno(&[permiso])
     }
 
-    /// El estado global de sincronización pertenece al Principal. Una
-    /// Secundaria ya queda acotada por `local_asignado_id`.
-    fn exigir_sync_global(&self) -> AppResult<()> {
-        if self.contexto.rol() == Rol::Principal {
-            self.exigir_permiso(PermisoOperativo::Administration)?;
+    /// Autoriza la administración del dispositivo por el rol del dueño.
+    /// `administration` nunca convierte una Secundaria en un administrador:
+    /// las operaciones exclusivas del Principal exigen este guard.
+    fn exigir_administracion_dispositivo(&self) -> AppResult<()> {
+        self.contexto.exigir_principal()
+    }
+
+    /// Auditoría es una lectura local. Principal se autoriza por rol; una
+    /// Secundaria necesita un override explícito y el wrapper de contexto la
+    /// limita además a `local_asignado`.
+    fn exigir_auditoria_local(&self) -> AppResult<()> {
+        match self.contexto.rol() {
+            Rol::Principal => self.contexto.exigir_principal(),
+            Rol::Secundaria => self.exigir_permiso(PermisoOperativo::Administration),
         }
-        Ok(())
+    }
+
+    /// La configuración y el estado global de sincronización pertenecen al
+    /// Principal. No se utiliza `administration` como sustituto de ese rol.
+    fn exigir_sync_global(&self) -> AppResult<()> {
+        self.contexto.exigir_principal()
+    }
+
+    /// Lecturas y ciclos de sincronización locales admiten una Secundaria;
+    /// `local_asignado_id` sigue siendo el filtro efectivo en cada consulta.
+    fn exigir_sync_local(&self) -> AppResult<()> {
+        match self.contexto.rol() {
+            Rol::Principal => self.contexto.exigir_principal(),
+            Rol::Secundaria => Ok(()),
+        }
     }
 
     fn etiqueta_licencia(&mut self) -> &'static str {
@@ -412,6 +435,30 @@ impl EstadoInterno {
     ) -> AppResult<(ContextoDispositivo, ModoUso)> {
         if nuevo_modo == ModoUsoDto::MonoUsuario && nuevo_rol == RolDto::Secundaria {
             return Err(VXPMError::ModoMonoSoloPrincipal);
+        }
+        // Un dispositivo secundaria no puede autoascenderse ni salir de su
+        // local asignado mediante la re-vinculación local. El alta inicial se
+        // hace desde Principal; la reasignación posterior pertenece al Principal.
+        if self.contexto.rol() == Rol::Secundaria {
+            if nuevo_rol == RolDto::Principal {
+                return Err(VXPMError::PermisoDenegado {
+                    rol: self.contexto.rol().etiqueta().to_owned(),
+                });
+            }
+            let solicitado = local_asignado_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            let misma_asignacion = match (self.local_asignado_id(), solicitado) {
+                (Some(actual), Some(raw)) => actual.as_str() == raw,
+                _ => false,
+            };
+            let nuevo_local = nombre_local_inicial
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty());
+            if !misma_asignacion || nuevo_local {
+                return Err(VXPMError::LocalNoAsignado);
+            }
         }
         let modo = convertir_modo_desde_dto(nuevo_modo);
         let ctx = match nuevo_rol {
@@ -632,7 +679,11 @@ impl VXPMCore {
     {
         self.con_estado(move |st| {
             st.exigir_no_revocado()?;
-            st.exigir_permiso(PermisoOperativo::Administration)?;
+            // El rol decide quién administra el dispositivo. Un override de
+            // `administration` no puede ascender a una Secundaria; para el
+            // Principal, un override vacío sigue revocando el acceso operativo.
+            st.exigir_administracion_dispositivo()?;
+            st.exigir_alguno(&PermisoOperativo::ALL)?;
             op(st)
         })
         .await
@@ -1235,6 +1286,7 @@ impl VXPMCore {
         direccion: Option<String>,
     ) -> FfiResult<LocalDto> {
         self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             let loc = st.gestor_locales().crear_local(
                 &nombre,
                 direccion.as_deref(),
@@ -1253,6 +1305,7 @@ impl VXPMCore {
         nueva_direccion: Option<String>,
     ) -> FfiResult<LocalDto> {
         self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             let id = LocalId::parsear(local_id)?;
             let loc =
                 st.gestor_locales()
@@ -1265,6 +1318,7 @@ impl VXPMCore {
     /// Desactiva un local garantizando mínimo 1 activo (**solo `Principal`**, `LOC-01`).
     pub async fn desactivar_local(&self, local_id: String) -> FfiResult<()> {
         self.con_estado_administrativo(move |st| {
+            st.contexto.exigir_principal()?;
             let id = LocalId::parsear(local_id)?;
             st.gestor_locales().desactivar_local(&id)
         })
@@ -2282,8 +2336,8 @@ impl VXPMCore {
 
     /// Lista registros inmutables de auditoría del local (`DB-17`).
     pub async fn listar_auditoria(&self, local_id: String) -> FfiResult<Vec<RegistroAuditoriaDto>> {
-        self.con_estado_administrativo(move |st| {
-            st.exigir_permiso(PermisoOperativo::Administration)?;
+        self.con_estado_operativo(move |st| {
+            st.exigir_auditoria_local()?;
             let loc_id = LocalId::parsear(local_id)?;
             st.contexto.exigir_acceso_local(&loc_id)?;
             let regs = st.bd.auditoria().listar_por_local(&loc_id, 500)?;
@@ -2346,7 +2400,7 @@ impl VXPMCore {
             .ok()
             .and_then(|g| g.as_ref().map(|h| h.direccion_tcp.clone()));
         self.con_estado_operativo(move |st| {
-            st.exigir_sync_global()?;
+            st.exigir_sync_local()?;
             let filtro = st.local_asignado_id().cloned();
             let snap = construir_estado_snapshot(
                 &st.bd,
@@ -2420,7 +2474,9 @@ impl VXPMCore {
                     .map_err(|_| VXPMError::PanicoInterno)?;
                 let st = guard.as_ref().ok_or(VXPMError::InstanciaCerrada)?;
                 st.contexto.exigir_principal()?;
-                st.exigir_permiso(PermisoOperativo::Administration)?;
+                // El rol del Principal autoriza el servidor; un override
+                // `administration` no es necesario ni concede escalamiento.
+                st.exigir_alguno(&PermisoOperativo::ALL)?;
                 if st.modo_uso != ModoUso::Multiusuario {
                     return Err(VXPMError::ModoMultiusuarioRequerido);
                 }
@@ -2668,7 +2724,12 @@ impl VXPMCore {
     ) -> FfiResult<ResultadoSyncDto> {
         self.con_estado_operativo(move |st| {
             st.exigir_no_revocado()?;
-            st.exigir_sync_global()?;
+            st.exigir_sync_local()?;
+            if st.contexto.rol() != Rol::Secundaria {
+                return Err(VXPMError::PermisoDenegado {
+                    rol: st.contexto.rol().etiqueta().to_owned(),
+                });
+            }
             let emp_opt = obtener_emparejamiento(&st.bd)?;
             let emp = emp_opt.ok_or(VXPMError::SyncHandshakeFallido)?;
             let transporte = leer_transporte_preferido(&st.bd)?;
@@ -2807,7 +2868,7 @@ impl VXPMCore {
         estado: Option<EstadoComandoSyncDto>,
     ) -> FfiResult<Vec<ComandoSyncDto>> {
         self.con_estado_operativo(move |st| {
-            st.exigir_sync_global()?;
+            st.exigir_sync_local()?;
             let loc_filtro = match (st.local_asignado_id(), local_id) {
                 (Some(asig), _) => Some(asig.clone()),
                 (None, Some(raw)) => Some(LocalId::parsear(raw)?),

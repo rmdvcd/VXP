@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSeedBackup, makeSecondaryUsers } from './seed-data.mjs';
+import { buildSeedBackup, DEMO_PASSWORD, makeSecondaryUsers } from './seed-data.mjs';
 
 const reference = new Date('2026-12-18T12:00:00.000Z');
 
@@ -18,10 +18,17 @@ test('genera dos años de historial con cinco secundarias', () => {
   assert.equal(stats.secondaryInstances, 5);
   assert.equal(stats.secondaryUsers, 5);
   assert.equal(secondaryUsers.length, 5);
+  assert.equal(DEMO_PASSWORD, '1234');
+  assert.ok(secondaryUsers.every((user) => user.password === DEMO_PASSWORD));
   assert.deepEqual(secondaryUsers.map((user) => user.username), [
     'secundaria-01', 'secundaria-02', 'secundaria-03', 'secundaria-04', 'secundaria-05'
   ]);
-  assert.ok(secondaryUsers.every((user) => user.role === 'operator'));
+  assert.ok(secondaryUsers.every((user) => user.role === 'vendedor'));
+  assert.ok(secondaryUsers.every((user) =>
+    JSON.stringify(user.capabilities) === JSON.stringify([
+      'panel_read', 'inventory_read', 'movements_read', 'sales_write', 'reports_read', 'customers_read'
+    ])
+  ));
   assert.ok(stats.sales > 1000, `se generaron solo ${stats.sales} ventas`);
   assert.equal(stats.skippedSales, 0);
   assert.ok(stats.cancelledSales > 0);

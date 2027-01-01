@@ -14,6 +14,7 @@ const productFields = {
   low_stock_threshold: 'low_stock_threshold_milesimas'
 } as const;
 const lineFields = { quantity: 'quantity_milesimas' } as const;
+const movementFields = { quantity_delta: 'quantity_delta_milesimas' } as const;
 const reservationFields = {
   quantity: 'quantity_milesimas',
   consumed_quantity: 'consumed_quantity_milesimas'
@@ -139,6 +140,10 @@ function normalizeSaleDetail(input: unknown, label: string): UnknownRecord {
   return result;
 }
 
+function normalizeMovement(input: unknown, label: string): UnknownRecord {
+  return normalizeFields(record(input, label), movementFields, label, true);
+}
+
 function normalizeReservation(input: unknown, label: string): UnknownRecord {
   return normalizeFields(record(input, label), reservationFields, label, true, {
     consumed_quantity_milesimas: 0
@@ -159,6 +164,10 @@ function normalizeProducts(value: unknown, label: string): UnknownRecord[] {
 
 function normalizeSales(value: unknown, label: string): UnknownRecord[] {
   return array(value, label).map((item, index) => normalizeSale(item, `${label}[${index}]`));
+}
+
+function normalizeMovements(value: unknown, label: string): UnknownRecord[] {
+  return array(value, label).map((item, index) => normalizeMovement(item, `${label}[${index}]`));
 }
 
 function normalizeReservations(value: unknown, label: string): UnknownRecord[] {
@@ -186,6 +195,8 @@ export function normalizeApiValue(path: string, value: unknown): unknown {
   if (base === '/api/sales') return normalizeSales(value, 'sales');
   if (base.startsWith('/api/sales/')) return normalizeSaleDetail(value, 'saleDetail');
   if (base === '/api/reports/low-stock') return normalizeProducts(value, 'lowStock');
+  if (base === '/api/movements') return normalizeMovements(value, 'movements');
+  if (base.startsWith('/api/movements/')) return normalizeMovement(value, 'movement');
   if (base === '/api/reservations') return normalizeReservations(value, 'reservations');
   if (base === '/api/stock/transfers') return normalizeTransfers(value, 'transfers');
   return value;
@@ -200,6 +211,9 @@ export function normalizeSyncChanges(value: unknown): unknown {
   if (hasOwn(source, 'sales')) result.sales = normalizeApiValue('/api/sales', source.sales);
   if (hasOwn(source, 'reservations')) result.reservations = normalizeApiValue('/api/reservations', source.reservations);
   if (hasOwn(source, 'transfers')) result.transfers = normalizeApiValue('/api/stock/transfers', source.transfers);
+  if (hasOwn(source, 'stock_movements')) {
+    result.stock_movements = normalizeMovements(source.stock_movements, 'stockMovements');
+  }
   if (hasOwn(source, 'reservation_consumptions')) {
     result.reservation_consumptions = normalizeConsumptions(source.reservation_consumptions, 'reservationConsumptions');
   }
@@ -227,6 +241,7 @@ export function normalizeOfflineCache(value: unknown): { value: UnknownRecord; c
   if (hasOwn(source, 'lowStock') && source.lowStock != null) result.lowStock = normalizeProducts(source.lowStock, 'cache.lowStock');
   if (hasOwn(source, 'sales') && source.sales != null) result.sales = normalizeSales(source.sales, 'cache.sales');
   if (hasOwn(source, 'saleDetails') && source.saleDetails != null) result.saleDetails = normalizeSaleDetails(source.saleDetails, 'cache.saleDetails');
+  if (hasOwn(source, 'stockMovements') && source.stockMovements != null) result.stockMovements = normalizeMovements(source.stockMovements, 'cache.stockMovements');
   if (hasOwn(source, 'reservations') && source.reservations != null) result.reservations = normalizeReservations(source.reservations, 'cache.reservations');
   if (hasOwn(source, 'transfers') && source.transfers != null) result.transfers = normalizeTransfers(source.transfers, 'cache.transfers');
   if (hasOwn(source, 'reservationConsumptions') && source.reservationConsumptions != null) {

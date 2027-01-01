@@ -1,4 +1,4 @@
-import type { Branch, Contact, Product, ProductInput, Sale, SaleDetail, SaleLineInput, Settings, StockReservation, StockTransfer, Summary, SyncChanges } from './types';
+import type { BusinessModule, BusinessRecord, Branch, Contact, Product, ProductInput, Sale, SaleDetail, SaleLineInput, Settings, StockMovement, StockReservation, StockTransfer, Summary, SyncChanges } from './types';
 import { subtotalCents as calculateSubtotalCents } from './quantity';
 import {
   normalizeApiValue,
@@ -51,6 +51,11 @@ interface OfflineCache {
   reservationConsumptions: OfflineConsumption[];
   saleDetails: SaleDetail[] | null;
   saleDetailsComplete: boolean;
+  /** Null diferencia una colección no recibida de una lista completa. */
+  stockMovements: StockMovement[] | null;
+  stockMovementsDeletedComplete: boolean;
+  businessRecords: BusinessRecord[] | null;
+  businessRecordsDeletedComplete: Partial<Record<BusinessModule, boolean>>;
   settings: Settings | null;
   pages: Record<string, CachedPage>;
   metadata: OfflineMetadata | null;
@@ -101,6 +106,54 @@ function transferMatches(transfer: StockTransfer, branch = getActiveBranch()): b
   return transfer.from_branch_id === branch || transfer.to_branch_id === branch;
 }
 
+const BUSINESS_MODULES: BusinessModule[] = [
+  'cuadre', 'contabilidad', 'monedas', 'precios', 'fichas-costo', 'fiados', 'licencia', 'impresiones'
+];
+
+function businessModule(value: string): BusinessModule | null {
+  return (BUSINESS_MODULES as string[]).includes(value) ? value as BusinessModule : null;
+}
+
+function movementListMode(path: string): 'active' | 'all' | null {
+  const base = pathname(path);
+  if (base !== '/api/movements') return null;
+  if (path === base) return 'active';
+  if (!path.startsWith(`${base}?`)) return null;
+  const query = new URLSearchParams(path.split('?')[1] || '');
+  if ([...query.keys()].some((key) => key !== 'include_deleted')) return null;
+  return query.get('include_deleted') === 'true' ? 'all' : 'active';
+}
+
+function movementDetailPathId(path: string): string | null {
+  const match = path.match(/^\/api\/movements\/([^/?]+)$/);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
+}
+
+function businessListPath(path: string): { module: BusinessModule; includeDeleted: boolean } | null {
+  const base = pathname(path);
+  const match = base.match(/^\/api\/business\/([^/]+)$/);
+  if (!match) return null;
+  let rawModule: string;
+  try { rawModule = decodeURIComponent(match[1]); } catch { return null; }
+  const module = businessModule(rawModule);
+  if (!module) return null;
+  if (path === base) return { module, includeDeleted: false };
+  if (!path.startsWith(`${base}?`)) return null;
+  const query = new URLSearchParams(path.split('?')[1] || '');
+  if ([...query.keys()].some((key) => key !== 'include_deleted')) return null;
+  return { module, includeDeleted: query.get('include_deleted') === 'true' };
+}
+
+function businessDetailPath(path: string): { module: BusinessModule; id: string } | null {
+  const match = path.match(/^\/api\/business\/([^/]+)\/([^/?]+)$/);
+  if (!match) return null;
+  try {
+    const module = businessModule(decodeURIComponent(match[1]));
+    return module ? { module, id: decodeURIComponent(match[2]) } : null;
+  } catch { return null; }
+}
+
 const emptyCache = (): OfflineCache => ({
   products: [], sales: [], summary: null, lowStock: null,
   productsComplete: false, salesComplete: false,
@@ -109,7 +162,9 @@ const emptyCache = (): OfflineCache => ({
   customersComplete: false,
   customersIncludeInactive: false,
   branches: null, reservations: null, transfers: null, reservationConsumptions: [],
-  saleDetails: null, saleDetailsComplete: false, settings: null,
+  saleDetails: null, saleDetailsComplete: false,
+  stockMovements: null, stockMovementsDeletedComplete: false,
+  businessRecords: null, businessRecordsDeletedComplete: {}, settings: null,
   pages: {}, metadata: null
 });
 
@@ -145,6 +200,10 @@ function cache(branch = getActiveBranch()): OfflineCache {
   if (!('customersComplete' in value)) current.customersComplete = Array.isArray(value.customers);
   if (!('saleDetailsComplete' in value)) current.saleDetailsComplete = Array.isArray(value.saleDetails);
   if (!Array.isArray(current.reservationConsumptions)) current.reservationConsumptions = [];
+  if (typeof current.stockMovementsDeletedComplete !== 'boolean') current.stockMovementsDeletedComplete = false;
+  if (!current.businessRecordsDeletedComplete || typeof current.businessRecordsDeletedComplete !== 'object' || Array.isArray(current.businessRecordsDeletedComplete)) {
+    current.businessRecordsDeletedComplete = {};
+  }
   return current;
 }
 
@@ -372,6 +431,31 @@ function mergeSaleDetails(current: SaleDetail[] | null, incoming: SaleDetail[]):
   return [...merged.values()];
 }
 
+function businessRecordKey(record: BusinessRecord): string {
+  return `${record.module}\u0000${record.id}`;
+}
+
+function mergeBusinessRecords(current: BusinessRecord[] | null, incoming: BusinessRecord[]): BusinessRecord[] {
+  const merged = new Map<string, BusinessRecord>((current || []).map((record) => [businessRecordKey(record), record]));
+  for (const record of incoming) merged.set(businessRecordKey(record), record);
+  return [...merged.values()];
+}
+
+function replaceMovementSnapshot(incoming: StockMovement[], branch: string): StockMovement[] {
+  return incoming.filter((movement) => branchMatches(movement, branch));
+}
+
+function replaceBusinessModuleSnapshot(
+  current: BusinessRecord[] | null,
+  incoming: BusinessRecord[],
+  module: BusinessModule,
+  branch: string
+): BusinessRecord[] {
+  const others = (current || []).filter((record) => record.module !== module && branchMatches(record, branch));
+  const scopedIncoming = incoming.filter((record) => record.module === module && branchMatches(record, branch));
+  return [...others, ...scopedIncoming];
+}
+
 function saleIsCancelledIn(current: OfflineCache, saleId: string): boolean {
   return current.saleDetails?.some((detail) =>
     detail.sale.id === saleId && detail.metadata.status === 'cancelled'
@@ -391,8 +475,66 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
 
   const scoped = <T extends { branch_id?: string }>(items: T[]): T[] =>
     items.filter((item) => branchMatches(item, branch));
+  const productTombstones = new Set<string>();
+  const customerTombstones = new Set<string>();
+  const movementTombstones = new Set<string>();
+  const businessTombstones = new Set<string>();
+
+  // Primero se invalidan las copias locales. Los detalles autorizados se
+  // fusionan después: así un tombstone no borra la papelera que sí puede ver
+  // el usuario, y no deja una copia activa obsoleta para quien no puede verla.
+  if (Array.isArray(changes.tombstones)) {
+    for (const tombstone of changes.tombstones) {
+      if (tombstone.entity_type === 'product') {
+        productTombstones.add(tombstone.entity_id);
+        current.products = (current.products || []).filter((product) => product.id !== tombstone.entity_id);
+        inventoryChanged = true;
+      } else if (tombstone.entity_type === 'customer') {
+        customerTombstones.add(tombstone.entity_id);
+        current.customers = current.customers?.filter((contact) => contact.id !== tombstone.entity_id) || null;
+      } else if (tombstone.entity_type === 'stock_movement') {
+        movementTombstones.add(tombstone.entity_id);
+        current.stockMovements = current.stockMovements?.filter((movement) => movement.id !== tombstone.entity_id) || null;
+      } else if (tombstone.entity_type.startsWith('business:')) {
+        const module = tombstone.entity_type.slice('business:'.length);
+        const key = `${module}\u0000${tombstone.entity_id}`;
+        businessTombstones.add(key);
+        current.businessRecords = current.businessRecords?.filter((record) => businessRecordKey(record) !== key) || null;
+      }
+    }
+  }
+
+  const incomingProducts = Array.isArray(changes.products)
+    ? scoped(changes.products).map((product) => productTombstones.has(product.id) ? { ...product, active: false } : product)
+    : [];
+  const incomingCustomers = Array.isArray(changes.customers)
+    ? scoped(changes.customers).map((contact) => customerTombstones.has(contact.id) ? { ...contact, active: false } : contact)
+    : [];
+  const incomingMovements = Array.isArray(changes.stock_movements)
+    ? scoped(changes.stock_movements).filter((movement) => !movementTombstones.has(movement.id) || movement.deleted_at != null)
+    : [];
+  const incomingBusinessRecords = Array.isArray(changes.business_records)
+    ? scoped(changes.business_records).filter((record) => !businessTombstones.has(businessRecordKey(record)) || record.deleted_at != null)
+    : [];
+  const authorizedDeletedMovements = new Set(
+    incomingMovements.filter((movement) => movement.deleted_at != null).map((movement) => movement.id)
+  );
+  if ([...movementTombstones].some((id) => !authorizedDeletedMovements.has(id))) {
+    current.stockMovementsDeletedComplete = false;
+  }
+  const authorizedDeletedBusiness = new Set(
+    incomingBusinessRecords.filter((record) => record.deleted_at != null).map(businessRecordKey)
+  );
+  for (const key of businessTombstones) {
+    if (authorizedDeletedBusiness.has(key)) continue;
+    const separator = key.indexOf('\u0000');
+    if (separator <= 0) continue;
+    const module = businessModule(key.slice(0, separator));
+    if (module) current.businessRecordsDeletedComplete[module] = false;
+  }
+
   if (Array.isArray(changes.products)) {
-    current.products = mergeById(current.products, scoped(changes.products), replace);
+    current.products = mergeById(current.products, incomingProducts, replace);
     if (replace) current.productsComplete = true;
     inventoryChanged = true;
   } else if (replace) current.productsComplete = false;
@@ -410,7 +552,7 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
   const reservationIds = new Set((current.reservations || []).map((item) => item.id));
 
   if (replace) {
-    current.customers = Array.isArray(changes.customers) ? scoped(changes.customers) : null;
+    current.customers = Array.isArray(changes.customers) ? incomingCustomers : null;
     current.customersComplete = Array.isArray(changes.customers);
     current.customersIncludeInactive = Array.isArray(changes.customers);
     current.branches = Array.isArray(changes.branches) ? changes.branches : null;
@@ -420,8 +562,15 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
     } else current.reservationConsumptions = [];
     current.saleDetails = Array.isArray(changes.sale_details) ? changes.sale_details.filter((detail) => branchMatches(detail.sale, branch)) : null;
     current.saleDetailsComplete = Array.isArray(changes.sale_details);
+    current.stockMovements = Array.isArray(changes.stock_movements) ? incomingMovements : null;
+    // Una respuesta sync no certifica por sí sola la papelera completa: el
+    // servidor puede haber filtrado eliminados por capacidades.
+    current.stockMovementsDeletedComplete = false;
+    current.businessRecords = Array.isArray(changes.business_records) ? incomingBusinessRecords : null;
+    current.businessRecordsDeletedComplete = {};
+    if (Array.isArray(changes.sale_details)) salesChanged = true;
   } else {
-    if (Array.isArray(changes.customers)) current.customers = mergeById(current.customers, scoped(changes.customers), false);
+    if (Array.isArray(changes.customers)) current.customers = mergeById(current.customers, incomingCustomers, false);
     if (Array.isArray(changes.branches)) current.branches = mergeById(current.branches, changes.branches, false);
     if (Array.isArray(changes.transfers)) current.transfers = mergeById(current.transfers, changes.transfers.filter((item) => transferMatches(item, branch)), false);
     if (Array.isArray(changes.reservation_consumptions)) {
@@ -433,22 +582,10 @@ export function applySyncChanges(changes: SyncChanges, source = 'same-origin', r
       current.saleDetails = mergeSaleDetails(current.saleDetails, changes.sale_details.filter((detail) => branchMatches(detail.sale, branch)));
       salesChanged = true;
     }
+    if (Array.isArray(changes.stock_movements)) current.stockMovements = mergeById(current.stockMovements, incomingMovements, false);
+    if (Array.isArray(changes.business_records)) current.businessRecords = mergeBusinessRecords(current.businessRecords, incomingBusinessRecords);
   }
 
-  if (Array.isArray(changes.tombstones)) {
-    for (const tombstone of changes.tombstones) {
-      if (tombstone.entity_type === 'product') {
-        current.products = current.products.map((product) =>
-          product.id === tombstone.entity_id ? { ...product, active: false } : product
-        );
-        inventoryChanged = true;
-      } else if (tombstone.entity_type === 'customer') {
-        current.customers = current.customers?.map((contact) =>
-          contact.id === tombstone.entity_id ? { ...contact, active: false } : contact
-        ) || null;
-      }
-    }
-  }
   if (changes.settings) current.settings = changes.settings;
   if (inventoryChanged) {
     current.summaryDirty = true;
@@ -597,9 +734,39 @@ export function cacheGet(
     const collection = collectionForPath(path);
     if (collection) invalidatePages(current, collection);
   }
+  const movementMode = movementListMode(path);
+  const movementId = movementDetailPathId(path);
+  const businessList = businessListPath(path);
+  const businessDetail = businessDetailPath(path);
   if (pageQuery && Array.isArray(value)) {
     current.pages ||= {};
     current.pages[path] = { items: value, total: validTotal(total) };
+  } else if (movementMode && Array.isArray(value)) {
+    const includeDeleted = movementMode === 'all';
+    current.stockMovements = replaceMovementSnapshot(value as StockMovement[], branch);
+    current.stockMovementsDeletedComplete = includeDeleted;
+  } else if (movementId && value && typeof value === 'object' && !Array.isArray(value)) {
+    const movement = value as StockMovement;
+    if (movement.id === movementId && branchMatches(movement, branch)) {
+      const known = current.stockMovements?.some((item) => item.id === movement.id) === true;
+      current.stockMovements = mergeById(current.stockMovements, [movement], false);
+      if (!known) current.stockMovementsDeletedComplete = false;
+    }
+  } else if (businessList && Array.isArray(value)) {
+    const { module, includeDeleted } = businessList;
+    current.businessRecords = replaceBusinessModuleSnapshot(
+      current.businessRecords, value as BusinessRecord[], module, branch
+    );
+    current.businessRecordsDeletedComplete = { ...current.businessRecordsDeletedComplete, [module]: includeDeleted };
+  } else if (businessDetail && value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as BusinessRecord;
+    if (record.module === businessDetail.module && record.id === businessDetail.id && branchMatches(record, branch)) {
+      const known = current.businessRecords?.some((item) => businessRecordKey(item) === businessRecordKey(record)) === true;
+      current.businessRecords = mergeBusinessRecords(current.businessRecords, [record]);
+      if (!known) {
+        current.businessRecordsDeletedComplete = { ...current.businessRecordsDeletedComplete, [record.module]: false };
+      }
+    }
   } else if (path === '/api/products' || path.startsWith('/api/products?')) {
     if (Array.isArray(value) && !path.includes('?')) {
       current.products = scopedEntities(value as Product[], branch);
@@ -658,6 +825,29 @@ export function cachedGet(path: string, source = 'same-origin', branch = getActi
   const current = cache(branch);
   if (current.metadata && current.metadata.source !== source) return undefined;
   if (paginationQuery(path)) return cachedPage(path, source, branch)?.items;
+  const movementMode = movementListMode(path);
+  if (movementMode) {
+    if (current.stockMovements === null || (movementMode === 'all' && !current.stockMovementsDeletedComplete)) return undefined;
+    const movements = scopedEntities(current.stockMovements, branch);
+    return movementMode === 'all' ? movements : movements.filter((movement) => movement.deleted_at == null);
+  }
+  const movementId = movementDetailPathId(path);
+  if (movementId) {
+    return current.stockMovements?.find((movement) => movement.id === movementId && branchMatches(movement, branch));
+  }
+  const businessList = businessListPath(path);
+  if (businessList) {
+    const { module, includeDeleted } = businessList;
+    if (current.businessRecords === null || (includeDeleted && current.businessRecordsDeletedComplete[module] !== true)) return undefined;
+    const records = scopedEntities(current.businessRecords, branch).filter((record) => record.module === module);
+    return includeDeleted ? records : records.filter((record) => record.deleted_at == null);
+  }
+  const businessDetail = businessDetailPath(path);
+  if (businessDetail) {
+    return current.businessRecords?.find((record) =>
+      record.module === businessDetail.module && record.id === businessDetail.id && branchMatches(record, branch)
+    );
+  }
   if (path === '/api/products' || path.startsWith('/api/products?')) {
     const activeProducts = scopedEntities(current.products, branch).filter((product) => product.active);
     const search = new URLSearchParams(path.split('?')[1] || '').get('search')?.trim().toLowerCase();

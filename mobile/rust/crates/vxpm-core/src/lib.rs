@@ -21,6 +21,7 @@ pub use hex::Hex;
 pub use ids::{DispositivoId, EntidadId, LocalId, NegocioId, OperacionId};
 pub use reloj::{Clock, FechaHoraHavana, FixedClock, Instante, SystemClock, ZONA_HORARIA_CUBA};
 pub use rol::{
-    parsear_permiso, permiso_habilitado, normalizar_permisos, permisos_por_rol,
-    rol_comercial_base, ModoUso, Permission, PermisoOperativo, Role, Rol,
+    capacidad_habilitada, capacidades_por_rol, digitos_pin, normalizar_capacidades,
+    parsear_capacidad, parsear_permiso, permiso_habilitado, normalizar_permisos, permisos_por_rol,
+    pin_valido, rol_comercial_base, Capability, ModoUso, Permission, PermisoOperativo, Role, Rol,
 };

@@ -82,7 +82,7 @@ web (**OK**). La evidencia de `main` sobre Rust no se atribuye a este árbol.
 2. Conserva `apps/web`, `crates/vxp-core`, `crates/vxp-server` y la extensión `mobile/`. El envoltorio Windows existente es `crates/vxp-desktop`; VXP-M es un workspace móvil independiente y no debe sustituir ni simular su integración con `vxp-core`.
 3. Mantén las reglas de productos, stock, ventas, revisiones, reportes y exportaciones. No añadas módulos IPV no solicitados.
 4. La PWA conserva caché y cola offline. El servidor Rust/SQLite es autoritativo al recuperar la conexión.
-5. Los roles `admin`, `manager`, `operator` y `reader` definen permisos comerciales. La autenticación usa una sesión de usuario bearer.
+5. Los roles canónicos son `admin`, `jefe`, `supervisor`, `economico`, `contador`, `auditor`, `almacenero` y `vendedor`; `manager`, `operator` y `reader` se conservan para bases legacy. `admin` es la cuenta técnica del desarrollador y `jefe` la del dueño del negocio. La autenticación usa una sesión de usuario bearer.
 6. No uses relay, VPS, nube o datos móviles para la sincronización local. Usa una LAN de confianza o TLS.
 7. No guardes contraseñas, tokens, bases SQLite, datos personales o secretos en logs y capturas.
 8. Instalar dependencias no equivale a ejecutar pruebas. Registra `OK`, `FALLO` o `PENDIENTE`, commit, superficie y entorno, comando, versión y salida real.
@@ -144,6 +144,19 @@ Entorno: sandbox Linux; Node.js `v26.15.0` y npm `12.2.3`, Rust `1.100.1`, Cargo
 **Módulos de la PWA (acceso, productos, ventas, clientes, proveedores, compras, reportes, usuarios, ajustes):** No se pudieron probar visualmente en el navegador por ausencia de Chromium/display. Las pruebas unitarias cubren la lógica de API, offline, sesión y componentes (70/70 pasan). La revisión visual de temas claro/oscuro, foco, anchos responsive y gráfico de área queda pendiente de ejecución con Playwright en una PC con Chromium.
 
 **Capturas:** No se generaron capturas nuevas en esta ejecución por ausencia de navegador/display en el sandbox. Las capturas existentes del árbol actual se ubican en `artifacts/` (ignorado por Git), incluyendo `artifacts/review-01-panel.png`, `artifacts/review-02-productos.png`, `artifacts/review-03-producto-nuevo.png`, `artifacts/review-03-ventas.png`, `artifacts/review-04-clientes.png`, `artifacts/review-04-producto-creado.png`, `artifacts/review-05-proveedores.png`, `artifacts/review-05-ventas.png`, `artifacts/review-06-clientes.png`, `artifacts/review-06-compras.png`, `artifacts/review-07-proveedores.png`, `artifacts/review-07-reportes.png`, `artifacts/review-08-compras.png`, `artifacts/review-08-usuarios.png`, `artifacts/review-09-ajustes.png`, `artifacts/review-09-reportes.png`, `artifacts/review-10-tema-claro.png`, `artifacts/review-11-foco.png`, `artifacts/review-a11y-buttons.png`, `artifacts/review-acceso.png`, `artifacts/review-chart.png`, `artifacts/review-dark.png`, `artifacts/review-focus.png`, `artifacts/review-responsive-320.png`, `artifacts/review-responsive-390.png`, `artifacts/review-responsive-768.png` y `artifacts/review-responsive-1024.png`. No se atribuyen capturas antiguas a este diff.
+
+### Validación actual de esta pasada
+
+Estas filas describen el working tree actual y no reutilizan la evidencia histórica.
+
+| Superficie | Resultado | Comando y salida observada |
+|---|---|---|
+| Web | `OK` | `npm --prefix apps/web run check`: 0 errores y 0 advertencias; `npm --prefix apps/web run test -- --run`: 24 archivos y 134 pruebas; `npm --prefix apps/web run build`: build completado. |
+| E2E demo Node | `OK` | `VXP_CHROMIUM_PATH=/tmp/chromium LD_LIBRARY_PATH=/tmp/al2023/lib npm --prefix apps/web run test:e2e -- --workers=1`: 1 prueba `critical-flow.spec.ts` passed con Chromium 158.0.8127.0. Cubre Jefe, producto, venta y exportaciones CSV/JSON; no certifica el servidor Rust. |
+| Contratos y seeds Node | `OK` | `node scripts/check-api-contract.mjs`: 53 rutas Rust y 53 paths OpenAPI. `node --test scripts/backup-contract.test.mjs scripts/seed-sqlite.test.mjs scripts/seed-data.test.mjs`: 16/16. |
+| Verificadores móviles estáticos | `OK` | `python3 -m unittest discover -s mobile/tools -p 'test_*.py' -v`: 9/9; `verificar_arquitectura.py` y `verificar_textos.py`: OK. |
+| Rust nativo | `PENDIENTE` | Se dispone de una toolchain temporal para parseo, pero `cargo check -p vxp-server --no-default-features` no pudo resolver dependencias porque el acceso a `index.crates.io` falló con TLS. `cargo metadata --no-deps --offline` reconoció 5 paquetes raíz y 9 móviles; no equivale a compilación ni pruebas. |
+| Desktop nativo | `PENDIENTE` | No se compiló ni ejecutó el EXE/AppImage en esta pasada. |
 
 ### Evidencia histórica de la pasada de sandbox
 
@@ -292,7 +305,7 @@ node --test scripts/seed-data.test.mjs scripts/seed-sqlite.test.mjs
 VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace
 ```
 
-`--apply --replace` sustituye datos comerciales en la API de demostración; sin `--replace` se rechaza si ya existen. El seed crea cinco usuarios `secundaria-01`…`secundaria-05` con roles comerciales existentes. Para cinco proxies Node de demostración, compila la web y ejecuta `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs`; no los presentes como EXE Desktop.
+`--apply --replace` sustituye datos comerciales en la API de demostración; sin `--replace` se rechaza si ya existen. El seed crea cinco usuarios `secundaria-01`…`secundaria-05` como `vendedor` con overrides que reproducen las capacidades legacy `operator` y PIN demo `1234`; Admin y Jefe conservan credenciales independientes. Para cinco proxies Node de demostración, compila la web y ejecuta `SECONDARY_COUNT=5 SECONDARY_BASE_PORT=8788 node scripts/dev-secondary.mjs`; no los presentes como EXE Desktop.
 
 Prueba acceso, productos, edición, stock, venta atómica, reportes, CSV/JSON, temas, teclado/foco y cola offline. Al recuperar red, comprueba el reenvío ordenado y que un conflicto detiene la cola.
 
@@ -317,7 +330,7 @@ VXP_LISTEN=0.0.0.0:8787 VXP_ALLOW_LAN=true cargo run -p vxp-server
 
 Verifica que la web compilada y la API se sirvan desde el mismo origen. Si el navegador está en otro dispositivo, utiliza la IP LAN del servidor; nunca uses `localhost` del navegador para localizar el servidor del equipo de desarrollo.
 
-Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace` contra el servidor Rust. La carga usa el respaldo y conserva usuarios/sesiones; no uses `--replace` si los datos comerciales deben conservarse.
+Para cargar el mismo historial en una base SQLite de demostración, ejecuta `VXP_API_URL=http://127.0.0.1:8787 node scripts/seed-demo.mjs --apply --replace` contra el servidor Rust. La carga usa el respaldo y, si `users` está vacío, conserva usuarios, sucursales y asignaciones; importar cuentas exige Admin+`users_manage` y no uses `--replace` si los datos comerciales deben conservarse.
 
 Como artefacto demo local, con Node 22.5+ también puedes ejecutar `node scripts/seed-sqlite.mjs --input artifacts/vxp-demo-2years.json --output artifacts/vxp-demo-2years.db` y `node --test scripts/seed-sqlite.test.mjs`. Este importador no valida ni sustituye el servidor Rust.
 
@@ -380,7 +393,7 @@ No declares OK sin una nueva ejecución con salida observable.
 
 ## Pruebas fuera del alcance de este entorno y plan para la IA de tu PC
 
-Quedan fuera del alcance de esta edición la ejecución nueva del workspace Rust, del EXE Desktop Windows y sus secundarias reales, del E2E/validación visual con Chromium y de `actionlint`. `zizmor 1.33.1` figura como evidencia histórica y no se reejecutó localmente. Las filas `OK` de la evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de este árbol. La auditoría completa falló en una pasada histórica por vulnerabilidades de desarrollo; las auditorías npm deben repetirse para el commit actual y registrar su salida observable, sin atribuir a este árbol un resultado `found 0 vulnerabilities` sin ejecución. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
+Quedan fuera del alcance de esta edición la ejecución nueva del workspace Rust, del EXE Desktop Windows y sus secundarias reales, la revisión visual manual con Chromium y de `actionlint`. El E2E automatizado de `critical-flow.spec.ts` sí se ejecutó con Chromium temporal; su alcance y el resultado están en la tabla anterior. `zizmor 1.33.1` figura como evidencia histórica y no se reejecutó localmente. Las filas `OK` de la evidencia de PC pertenecen a otra ejecución registrada en `main` y no son resultados de este árbol. La auditoría completa falló en una pasada histórica por vulnerabilidades de desarrollo; las auditorías npm deben repetirse para el commit actual y registrar su salida observable, sin atribuir a este árbol un resultado `found 0 vulnerabilities` sin ejecución. La CI del PR #16 es evidencia remota histórica, no una certificación de tu PC.
 
 Copia y pega esta consigna en el asistente de IA de tu PC:
 

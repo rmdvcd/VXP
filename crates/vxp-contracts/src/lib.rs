@@ -81,13 +81,151 @@ pub fn subtotal_centavos(
     i64::try_from(resultado).map_err(|_| CantidadError::Desbordamiento)
 }
 
+/// Permiso granular de la matriz de roles de VXP.
+///
+/// Los cuatro `Permission` legacy se conservan para no invalidar sesiones y
+/// overrides guardados. Las APIs nuevas utilizan `Capability`, que distingue
+/// lectura de escritura y cada operación de la matriz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    PanelRead,
+    InventoryRead,
+    MovementsRead,
+    ProductsWrite,
+    ProductsTrash,
+    ProductsPurge,
+    StockWrite,
+    StockClear,
+    SalesWrite,
+    StockAdjust,
+    MovementsWrite,
+    MovementsPurge,
+    CashRead,
+    CashWrite,
+    CashReopen,
+    PriceHistoryRead,
+    ReportsRead,
+    AccountingRead,
+    AccountingWrite,
+    FxManage,
+    CustomersRead,
+    CustomersWrite,
+    CostSheetsRead,
+    CostSheetsWrite,
+    UsersManage,
+    SettingsManage,
+    SystemHealthRead,
+    AuditRead,
+    BackupCreate,
+    BackupRestore,
+    LicenseManage,
+    LicenseDelete,
+}
+
+impl Capability {
+    pub const ALL: [Self; 32] = [
+        Self::PanelRead,
+        Self::InventoryRead,
+        Self::MovementsRead,
+        Self::ProductsWrite,
+        Self::ProductsTrash,
+        Self::ProductsPurge,
+        Self::StockWrite,
+        Self::StockClear,
+        Self::SalesWrite,
+        Self::StockAdjust,
+        Self::MovementsWrite,
+        Self::MovementsPurge,
+        Self::CashRead,
+        Self::CashWrite,
+        Self::CashReopen,
+        Self::PriceHistoryRead,
+        Self::ReportsRead,
+        Self::AccountingRead,
+        Self::AccountingWrite,
+        Self::FxManage,
+        Self::CustomersRead,
+        Self::CustomersWrite,
+        Self::CostSheetsRead,
+        Self::CostSheetsWrite,
+        Self::UsersManage,
+        Self::SettingsManage,
+        Self::SystemHealthRead,
+        Self::AuditRead,
+        Self::BackupCreate,
+        Self::BackupRestore,
+        Self::LicenseManage,
+        Self::LicenseDelete,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PanelRead => "panel_read",
+            Self::InventoryRead => "inventory_read",
+            Self::MovementsRead => "movements_read",
+            Self::ProductsWrite => "products_write",
+            Self::ProductsTrash => "products_trash",
+            Self::ProductsPurge => "products_purge",
+            Self::StockWrite => "stock_write",
+            Self::StockClear => "stock_clear",
+            Self::SalesWrite => "sales_write",
+            Self::StockAdjust => "stock_adjust",
+            Self::MovementsWrite => "movements_write",
+            Self::MovementsPurge => "movements_purge",
+            Self::CashRead => "cash_read",
+            Self::CashWrite => "cash_write",
+            Self::CashReopen => "cash_reopen",
+            Self::PriceHistoryRead => "price_history_read",
+            Self::ReportsRead => "reports_read",
+            Self::AccountingRead => "accounting_read",
+            Self::AccountingWrite => "accounting_write",
+            Self::FxManage => "fx_manage",
+            Self::CustomersRead => "customers_read",
+            Self::CustomersWrite => "customers_write",
+            Self::CostSheetsRead => "cost_sheets_read",
+            Self::CostSheetsWrite => "cost_sheets_write",
+            Self::UsersManage => "users_manage",
+            Self::SettingsManage => "settings_manage",
+            Self::SystemHealthRead => "system_health_read",
+            Self::AuditRead => "audit_read",
+            Self::BackupCreate => "backup_create",
+            Self::BackupRestore => "backup_restore",
+            Self::LicenseManage => "license_manage",
+            Self::LicenseDelete => "license_delete",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capability| capability.as_str() == value.trim().to_ascii_lowercase())
+    }
+}
+
 /// Rol comercial de un usuario de VXP.
+///
+/// `Manager`, `Operator` y `Reader` son roles legacy aceptados para no
+/// invalidar bases existentes. Los ocho roles de la matriz son `Admin`,
+/// `Jefe`, `Supervisor`, `Economico`, `Contador`, `Auditor`, `Almacenero` y
+/// `Vendedor`; la interfaz de altas solo ofrece esos ocho.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Admin,
+    Jefe,
+    Supervisor,
+    Economico,
+    Contador,
+    Auditor,
+    Almacenero,
+    Vendedor,
+    /// Legacy: equivale a los permisos comerciales amplios anteriores.
     Manager,
+    /// Legacy: equivale al operador comercial anterior.
     Operator,
+    /// Legacy: equivale al lector comercial anterior.
     Reader,
 }
 
@@ -142,9 +280,48 @@ impl Permission {
 }
 
 impl Role {
+    /// Código canónico persistido en SQLite y serializado por la API.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Jefe => "jefe",
+            Self::Supervisor => "supervisor",
+            Self::Economico => "economico",
+            Self::Contador => "contador",
+            Self::Auditor => "auditor",
+            Self::Almacenero => "almacenero",
+            Self::Vendedor => "vendedor",
+            Self::Manager => "manager",
+            Self::Operator => "operator",
+            Self::Reader => "reader",
+        }
+    }
+
+    /// Ocho roles de la matriz ofrecidos en la interfaz.
+    pub const CANONICAL: [Self; 8] = [
+        Self::Admin,
+        Self::Jefe,
+        Self::Supervisor,
+        Self::Economico,
+        Self::Contador,
+        Self::Auditor,
+        Self::Almacenero,
+        Self::Vendedor,
+    ];
+
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "admin" => Some(Self::Admin),
+            "jefe" => Some(Self::Jefe),
+            "supervisor" => Some(Self::Supervisor),
+            "economico" => Some(Self::Economico),
+            "contador" => Some(Self::Contador),
+            "auditor" => Some(Self::Auditor),
+            "almacenero" => Some(Self::Almacenero),
+            "vendedor" => Some(Self::Vendedor),
+            // Estos códigos se conservan únicamente para bases y clientes legacy.
+            // Los alias en español pertenecen exclusivamente al adaptador VXP-M.
             "manager" => Some(Self::Manager),
             "operator" => Some(Self::Operator),
             "reader" => Some(Self::Reader),
@@ -152,8 +329,23 @@ impl Role {
         }
     }
 
-    /// Permisos heredados cuando el usuario no tiene un override explícito.
-    /// `NULL` en SQLite significa "heredar"; `[]` significa "ninguno".
+    #[must_use]
+    pub const fn is_legacy(self) -> bool {
+        matches!(self, Self::Manager | Self::Operator | Self::Reader)
+    }
+
+    /// longitud del PIN nuevo; las contraseñas legacy se admiten aparte.
+    #[must_use]
+    pub const fn pin_digits(self) -> u8 {
+        match self {
+            Self::Admin | Self::Jefe => 6,
+            _ => 4,
+        }
+    }
+
+    /// Permisos legacy Effective. Los roles nuevos se derivan de sus
+    /// capacidades para que los clientes antiguos sigan recibiendo un array
+    /// válido, sin conceder el permiso umbrella Administration a Jefe.
     #[must_use]
     pub fn permissions(self) -> BTreeSet<Permission> {
         let allowed = match self {
@@ -165,44 +357,313 @@ impl Role {
             ],
             Self::Operator => vec![Permission::Sales, Permission::Monitoring],
             Self::Reader => vec![Permission::Monitoring],
+            _ => legacy_permissions_for_capabilities(&self.capabilities()),
         };
         allowed.into_iter().collect()
     }
 
+    /// Defaults de la matriz. Los roles legacy conservan una proyección de
+    /// sus permisos comerciales anteriores; los overrides se resuelven en
+    /// `vxp-server::auth`.
     #[must_use]
-    pub const fn can_manage_catalog(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
+    pub fn capabilities(self) -> BTreeSet<Capability> {
+        let values: &[Capability] = match self {
+            Self::Admin => &Capability::ALL,
+            Self::Jefe => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ProductsWrite,
+                Capability::ProductsTrash,
+                Capability::ProductsPurge,
+                Capability::StockWrite,
+                Capability::StockClear,
+                Capability::SalesWrite,
+                Capability::StockAdjust,
+                Capability::MovementsWrite,
+                Capability::MovementsPurge,
+                Capability::CashRead,
+                Capability::CashWrite,
+                Capability::PriceHistoryRead,
+                Capability::ReportsRead,
+                Capability::AccountingRead,
+                Capability::AccountingWrite,
+                Capability::FxManage,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+                Capability::CostSheetsRead,
+                Capability::CostSheetsWrite,
+                Capability::UsersManage,
+                Capability::SettingsManage,
+                Capability::SystemHealthRead,
+                Capability::AuditRead,
+                Capability::BackupCreate,
+                Capability::BackupRestore,
+                Capability::LicenseManage,
+            ],
+            Self::Supervisor => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ProductsWrite,
+                Capability::ProductsTrash,
+                Capability::StockWrite,
+                Capability::SalesWrite,
+                Capability::StockAdjust,
+                Capability::MovementsWrite,
+                Capability::CashRead,
+                Capability::CashWrite,
+                Capability::PriceHistoryRead,
+                Capability::ReportsRead,
+                Capability::AccountingRead,
+                Capability::FxManage,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+                Capability::CostSheetsRead,
+                Capability::CostSheetsWrite,
+                Capability::SystemHealthRead,
+                Capability::AuditRead,
+            ],
+            Self::Economico => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::CashRead,
+                Capability::CashWrite,
+                Capability::PriceHistoryRead,
+                Capability::ReportsRead,
+                Capability::AccountingRead,
+                Capability::AccountingWrite,
+                Capability::FxManage,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+                Capability::CostSheetsRead,
+                Capability::CostSheetsWrite,
+                Capability::SystemHealthRead,
+                Capability::AuditRead,
+            ],
+            Self::Contador => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::CashRead,
+                Capability::PriceHistoryRead,
+                Capability::ReportsRead,
+                Capability::AccountingRead,
+                Capability::AccountingWrite,
+                Capability::FxManage,
+                Capability::CostSheetsRead,
+                Capability::CostSheetsWrite,
+                Capability::SystemHealthRead,
+                Capability::AuditRead,
+            ],
+            Self::Auditor => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::CashRead,
+                Capability::PriceHistoryRead,
+                Capability::ReportsRead,
+                Capability::AccountingRead,
+                Capability::CostSheetsRead,
+                Capability::SystemHealthRead,
+                Capability::AuditRead,
+            ],
+            Self::Almacenero => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ProductsWrite,
+                Capability::ProductsTrash,
+                Capability::StockWrite,
+                Capability::SalesWrite,
+                Capability::StockAdjust,
+                Capability::MovementsWrite,
+                Capability::CashRead,
+                Capability::PriceHistoryRead,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+                Capability::CostSheetsRead,
+            ],
+            Self::Vendedor => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::SalesWrite,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+            ],
+            // Proyección legacy: no se amplía con funciones nuevas al abrir
+            // una sesión antigua. Admin ya tiene la matriz completa.
+            Self::Manager => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ProductsWrite,
+                Capability::ProductsTrash,
+                Capability::SalesWrite,
+                Capability::StockAdjust,
+                Capability::MovementsWrite,
+                Capability::ReportsRead,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+            ],
+            Self::Operator => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::SalesWrite,
+                Capability::ReportsRead,
+                Capability::CustomersRead,
+            ],
+            Self::Reader => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ReportsRead,
+                Capability::CustomersRead,
+            ],
+        };
+        values.iter().copied().collect()
+    }
+
+    #[must_use]
+    pub fn can_manage_catalog(self) -> bool {
+        self.capabilities().contains(&Capability::ProductsWrite)
+            || matches!(self, Self::Manager)
     }
 
     #[must_use]
     pub const fn can_manage_stock(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager | Self::Operator)
+        matches!(
+            self,
+            Self::Admin
+                | Self::Manager
+                | Self::Operator
+                | Self::Jefe
+                | Self::Supervisor
+                | Self::Almacenero
+        )
     }
 
     #[must_use]
-    pub const fn can_manage_sales(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager | Self::Operator)
+    pub fn can_manage_sales(self) -> bool {
+        self.capabilities().contains(&Capability::SalesWrite)
+            || matches!(self, Self::Manager | Self::Operator)
     }
 
     #[must_use]
-    pub const fn can_manage_customers(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
+    pub fn can_manage_customers(self) -> bool {
+        self.capabilities().contains(&Capability::CustomersWrite)
+            || matches!(self, Self::Manager)
     }
 
     #[must_use]
-    pub const fn can_cancel_sales(self) -> bool {
-        matches!(self, Self::Admin | Self::Manager)
+    pub fn can_cancel_sales(self) -> bool {
+        self.capabilities().contains(&Capability::MovementsWrite)
+            || matches!(self, Self::Manager)
     }
 
     #[must_use]
-    pub const fn can_manage_users(self) -> bool {
-        matches!(self, Self::Admin)
+    pub fn can_manage_users(self) -> bool {
+        self.capabilities().contains(&Capability::UsersManage)
     }
 
     #[must_use]
     pub const fn can_write(self) -> bool {
-        self != Self::Reader
+        !matches!(self, Self::Reader | Self::Auditor)
     }
+}
+
+pub fn legacy_permissions_for_capabilities(capabilities: &BTreeSet<Capability>) -> Vec<Permission> {
+    let mut permissions = Vec::new();
+    if capabilities.iter().any(|capability| {
+        matches!(
+            capability,
+            Capability::ProductsWrite
+                | Capability::ProductsTrash
+                | Capability::ProductsPurge
+                | Capability::StockWrite
+                | Capability::StockClear
+                | Capability::StockAdjust
+                | Capability::MovementsWrite
+                | Capability::MovementsPurge
+                | Capability::CustomersWrite
+                | Capability::CostSheetsWrite
+        )
+    }) {
+        permissions.push(Permission::Management);
+    }
+    if capabilities.contains(&Capability::SalesWrite) {
+        permissions.push(Permission::Sales);
+    }
+    if capabilities.iter().any(|capability| {
+        matches!(
+            capability,
+            Capability::PanelRead
+                | Capability::InventoryRead
+                | Capability::MovementsRead
+                | Capability::CashRead
+                | Capability::PriceHistoryRead
+                | Capability::ReportsRead
+                | Capability::AccountingRead
+                | Capability::CustomersRead
+                | Capability::CostSheetsRead
+                | Capability::SystemHealthRead
+                | Capability::AuditRead
+        )
+    }) {
+        permissions.push(Permission::Monitoring);
+    }
+    permissions
+}
+
+/// Proyección de un override legacy al nuevo modelo granular.
+pub fn capabilities_for_legacy_permissions(permissions: &BTreeSet<Permission>) -> BTreeSet<Capability> {
+    let mut capabilities = BTreeSet::new();
+    for permission in permissions {
+        let values: &[Capability] = match permission {
+            Permission::Administration => &[
+                Capability::PanelRead,
+                Capability::UsersManage,
+                Capability::SettingsManage,
+                Capability::AuditRead,
+                Capability::BackupCreate,
+                Capability::BackupRestore,
+                Capability::LicenseManage,
+                Capability::LicenseDelete,
+            ],
+            Permission::Management => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ProductsWrite,
+                Capability::ProductsTrash,
+                Capability::StockWrite,
+                Capability::StockAdjust,
+                Capability::MovementsWrite,
+                Capability::ReportsRead,
+                Capability::CustomersRead,
+                Capability::CustomersWrite,
+            ],
+            Permission::Sales => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::SalesWrite,
+                Capability::CustomersRead,
+            ],
+            Permission::Monitoring => &[
+                Capability::PanelRead,
+                Capability::InventoryRead,
+                Capability::MovementsRead,
+                Capability::ReportsRead,
+                Capability::CustomersRead,
+            ],
+        };
+        capabilities.extend(values.iter().copied());
+    }
+    capabilities
 }
 
 #[cfg(test)]
@@ -236,5 +697,58 @@ mod tests {
         assert_eq!(Permission::parse("ventas"), None);
         assert_eq!(Permission::parse("desconocido"), None);
         assert_eq!(Role::parse("manager"), Some(Role::Manager));
+        assert_eq!(Role::parse("administrador"), None);
+        assert_eq!(Role::parse("gerente"), None);
+        assert_eq!(Role::parse("económico"), None);
+        assert!(!Role::Jefe.permissions().contains(&Permission::Administration));
+        assert!(Role::Admin.permissions().contains(&Permission::Administration));
+    }
+
+    #[test]
+    fn matriz_de_ocho_roles_coincide_con_la_especificacion() {
+        let rows = [
+            (Capability::PanelRead, Role::CANONICAL.to_vec()),
+            (Capability::InventoryRead, Role::CANONICAL.to_vec()),
+            (Capability::MovementsRead, Role::CANONICAL.to_vec()),
+            (Capability::ProductsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (Capability::ProductsTrash, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (Capability::ProductsPurge, vec![Role::Admin, Role::Jefe]),
+            (Capability::StockWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (Capability::StockClear, vec![Role::Admin, Role::Jefe]),
+            (Capability::SalesWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero, Role::Vendedor]),
+            (Capability::StockAdjust, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (Capability::MovementsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Almacenero]),
+            (Capability::MovementsPurge, vec![Role::Admin, Role::Jefe]),
+            (Capability::CashRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
+            (Capability::CashWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico]),
+            (Capability::CashReopen, vec![Role::Admin]),
+            (Capability::PriceHistoryRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
+            (Capability::ReportsRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
+            (Capability::AccountingRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
+            (Capability::AccountingWrite, vec![Role::Admin, Role::Jefe, Role::Economico, Role::Contador]),
+            (Capability::FxManage, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador]),
+            (Capability::CustomersRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Almacenero, Role::Vendedor]),
+            (Capability::CustomersWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Almacenero, Role::Vendedor]),
+            (Capability::CostSheetsRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor, Role::Almacenero]),
+            (Capability::CostSheetsWrite, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador]),
+            (Capability::UsersManage, vec![Role::Admin, Role::Jefe]),
+            (Capability::SettingsManage, vec![Role::Admin, Role::Jefe]),
+            (Capability::SystemHealthRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
+            (Capability::AuditRead, vec![Role::Admin, Role::Jefe, Role::Supervisor, Role::Economico, Role::Contador, Role::Auditor]),
+            (Capability::BackupCreate, vec![Role::Admin, Role::Jefe]),
+            (Capability::BackupRestore, vec![Role::Admin, Role::Jefe]),
+            (Capability::LicenseManage, vec![Role::Admin, Role::Jefe]),
+            (Capability::LicenseDelete, vec![Role::Admin]),
+        ];
+        for role in Role::CANONICAL {
+            let expected: BTreeSet<Capability> = rows
+                .iter()
+                .filter(|(_, roles)| roles.contains(&role))
+                .map(|(capability, _)| *capability)
+                .collect();
+            assert_eq!(role.capabilities(), expected, "matriz de {role:?}");
+            let digits = if matches!(role, Role::Admin | Role::Jefe) { 6 } else { 4 };
+            assert_eq!(role.pin_digits(), digits, "PIN de {role:?}");
+        }
     }
 }

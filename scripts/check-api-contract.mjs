@@ -12,6 +12,7 @@ const publicRoutes = new Set([
   '/api/auth/status',
   '/api/auth/setup',
   '/api/auth/login',
+  '/api/auth/owner-setup',
   '/api/openapi.json'
 ]);
 const paginatedRoutes = new Set([
@@ -20,6 +21,8 @@ const paginatedRoutes = new Set([
   '/api/customers',
   '/api/users'
 ]);
+// Estas operaciones POST no reciben un cuerpo JSON en el handler Rust.
+const noBodyPostRoutes = new Set(['/api/auth/logout', '/api/backup']);
 const roleProtected = new Set([
   'POST /api/products',
   'PUT /api/products/{id}',
@@ -39,6 +42,7 @@ const roleProtected = new Set([
   'PUT /api/settings',
   'GET /api/audit',
   'GET /api/backup',
+  'POST /api/backup',
   'POST /api/backup/restore',
   'GET /api/users',
   'POST /api/users',
@@ -135,7 +139,7 @@ function validateOperation(route, method, operation, errors) {
     errors.push(`${label}: falta respuesta 403 para el rol requerido`);
   }
   const hasRequestBody = ['post', 'put', 'patch'].includes(method)
-    && !(method === 'post' && route === '/api/auth/logout');
+    && !(method === 'post' && noBodyPostRoutes.has(route));
   if (hasRequestBody) {
     const schema = operation.requestBody?.content?.['application/json']?.schema;
     if (!schema) errors.push(`${label}: requestBody sin esquema JSON`);
@@ -200,20 +204,61 @@ function validateSemanticContract(documentValue, errors) {
 
   // Serde default afecta a la deserialización, no a la serialización: las
   // instantáneas Backup/Sync completas conservan todos sus campos.
+  checkRequired('AuthStatus', ['needs_setup', 'needs_owner_setup']);
+  checkRequired('OwnerSetupInput', [
+    'admin_username', 'admin_password', 'username', 'password'
+  ]);
+  for (const field of ['password', 'password_confirmation']) {
+    if (schemas.OwnerSetupInput?.properties?.[field]?.pattern !== '^[0-9]{6}$') {
+      errors.push(`schema OwnerSetupInput.${field}: debe exigir un PIN de 6 dígitos`);
+    }
+  }
+  if (documentValue.paths?.['/api/auth/owner-setup']?.post?.requestBody?.content?.['application/json']?.schema?.$ref !== '#/components/schemas/OwnerSetupInput') {
+    errors.push('POST /api/auth/owner-setup: debe documentar OwnerSetupInput');
+  }
   checkRequired('SyncChanges', ['products', 'sales', 'server_time_ms']);
   checkRequired('ExtendedSyncChanges', [
     'products', 'sales', 'server_time_ms', 'customers', 'branches', 'reservations',
-    'transfers', 'reservation_consumptions', 'sale_details', 'settings', 'tombstones'
+    'transfers', 'reservation_consumptions', 'sale_details', 'stock_movements',
+    'business_records', 'settings', 'tombstones'
   ]);
+  for (const [field, reference] of Object.entries({
+    stock_movements: '#/components/schemas/StockMovement',
+    business_records: '#/components/schemas/BusinessRecord'
+  })) {
+    if (schemas.ExtendedSyncChanges?.properties?.[field]?.items?.$ref !== reference) {
+      errors.push(`schema ExtendedSyncChanges.${field}: referencia incorrecta`);
+    }
+  }
   checkRequired('Backup', [
     'format_version', 'created_at', 'products', 'sales', 'customers', 'settings',
     'branches', 'stock_movements', 'reservations', 'transfers', 'reservation_consumptions',
-    'users', 'audit_events', 'operation_receipts'
+    'users', 'audit_events', 'operation_receipts', 'business_records'
   ]);
+  checkRequired('BusinessRecordInput', [
+    'module', 'id', 'branch_id', 'data', 'revision', 'created_at', 'updated_at'
+  ]);
+  for (const name of ['BackupV3Input', 'LegacyBackupInput']) {
+    const reference = schemas[name]?.properties?.business_records?.items?.$ref;
+    if (reference !== '#/components/schemas/BusinessRecordInput') {
+      errors.push(`schema ${name}.business_records: debe usar BusinessRecordInput`);
+    }
+  }
+  if (schemas.Backup?.properties?.business_records?.items?.$ref !== '#/components/schemas/BusinessRecord') {
+    errors.push('schema Backup.business_records: debe conservar el DTO de respuesta');
+  }
   const backupRequired = ['format_version', 'created_at', 'products', 'sales', 'customers', 'settings'];
   checkRequired('BackupV3Input', backupRequired);
   checkRequired('LegacyBackupInput', backupRequired);
   checkRequired('SaleMetadataBackupInput', ['sale_id', 'status', 'revision', 'updated_at']);
+  for (const name of ['UserInput', 'UserUpdateInput']) {
+    if (schemas[name]?.properties?.password?.pattern !== '^(?:[0-9]{4}|[0-9]{6})$') {
+      errors.push(`schema ${name}.password: debe admitir exactamente PIN de 4 o 6 dígitos`);
+    }
+  }
+  if (schemas.UserUpdateInput?.properties?.role?.$ref !== '#/components/schemas/Role') {
+    errors.push('schema UserUpdateInput.role: debe conservar los roles legacy existentes');
+  }
   const backupInputVariants = schemas.BackupInput?.oneOf?.map((entry) => entry?.$ref);
   if (JSON.stringify(backupInputVariants) !== JSON.stringify([
     '#/components/schemas/BackupV3Input', '#/components/schemas/LegacyBackupInput'
@@ -331,11 +376,35 @@ function selfTest(documentValue, routes) {
     ['sync básico en el endpoint ampliado', (value) => {
       value.paths['/api/sync/changes'].get.responses['200'].content['application/json'].schema.$ref = '#/components/schemas/SyncChanges';
     }],
+    ['sync sin colecciones operativas', (value) => {
+      value.components.schemas.ExtendedSyncChanges.required = value.components.schemas.ExtendedSyncChanges.required
+        .filter((field) => field !== 'stock_movements' && field !== 'business_records');
+    }],
     ['campo extendido requerido en restore legacy', (value) => {
       value.components.schemas.LegacyBackupInput.required.push('branches');
     }],
     ['nullable perdido', (value) => {
       value.components.schemas.Product.properties.codigo_barras.type = 'string';
+    }],
+    ['backup sin registros operativos', (value) => {
+      value.components.schemas.Backup.required = value.components.schemas.Backup.required
+        .filter((field) => field !== 'business_records');
+    }],
+    ['deleted_at obligatorio en backup operativo', (value) => {
+      value.components.schemas.BusinessRecordInput.required.push('deleted_at');
+    }],
+    ['PIN con longitud ambigua', (value) => {
+      value.components.schemas.UserInput.properties.password.pattern = '^[0-9]{4,6}$';
+    }],
+    ['rol legacy retirado de actualización', (value) => {
+      value.components.schemas.UserUpdateInput.properties.role.$ref = '#/components/schemas/CanonicalRole';
+    }],
+    ['estado sin configuración del Jefe', (value) => {
+      value.components.schemas.AuthStatus.required = value.components.schemas.AuthStatus.required
+        .filter((field) => field !== 'needs_owner_setup');
+    }],
+    ['confirmación del PIN con longitud ambigua', (value) => {
+      value.components.schemas.OwnerSetupInput.properties.password_confirmation.pattern = '^[0-9]{4}$';
     }]
   ];
   for (const [name, mutate] of cases) {

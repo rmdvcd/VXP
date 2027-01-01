@@ -20,12 +20,12 @@ Objetivos:
 
 | Rol | Permisos |
 |---|---|
-| `admin` | Todos los permisos comerciales y administración de usuarios mediante API. |
-| `manager` | Productos, stock, ventas, reportes y exportaciones. |
-| `operator` | Consultas autorizadas, stock y ventas. |
-| `reader` | Solo lectura de recursos autorizados. |
+| `admin` | Cuenta técnica del desarrollador; capacidades técnicas y gestión de cuentas Admin. |
+| `jefe` | Dueño del negocio; administra empleados y operaciones comerciales dentro de sus sucursales. |
+| `supervisor`, `economico`, `contador`, `auditor`, `almacenero`, `vendedor` | Capacidades comerciales según la matriz de roles. |
+| `manager`, `operator`, `reader` | Roles legacy conservados para sesiones y respaldos existentes. |
 
-La autenticación pertenece a una sesión de usuario. En Desktop, `primary`/`secondary` describe la función de conexión: la primaria ejecuta API y SQLite; la secundaria se conecta a la primaria. No son roles comerciales ni tokens de dispositivo. Los permisos `administration`, `management`, `sales` y `monitoring` se aplican por el servidor a Desktop, la PWA y los clientes móviles; no existe una superficie Desktop que exija un permiso distinto ni que excluya auditoría o respaldos.
+La autenticación pertenece a una sesión de usuario. La base nueva crea `admin/910409` y el primer uso crea una cuenta Jefe separada; Admin no se convierte en Jefe. En Desktop, `primary`/`secondary` describe la función de conexión: la primaria ejecuta API y SQLite; la secundaria se conecta a la primaria. No son roles comerciales ni tokens de dispositivo. Las capacidades y los permisos legacy se aplican por el servidor a Desktop, la PWA y los clientes móviles; no existe una superficie Desktop que exija un permiso distinto ni que excluya auditoría o respaldos.
 
 ## 3. Superficies
 
@@ -38,7 +38,7 @@ La autenticación pertenece a una sesión de usuario. En Desktop, `primary`/`sec
 | VXP-M | `mobile/android`, `mobile/ios` y `mobile/rust`: Android/iOS, UniFFI y recursos generados. |
 | Desarrollo | `scripts/dev-api.mjs`: API temporal en memoria, no persistencia de producción. |
 
-VXP-M no importa Web-Desktop, Tauri, CLI ni el puente PWA/WASM de la fuente. El servicio relay no se incorporó y el transporte relay heredado está deshabilitado; solo se permiten Wi-Fi/LAN y hotspot. No se publican APK/IPA ni se incluyen VPS, base en la nube o publicación en tiendas. El FFI móvil conserva su fachada heredada; los permisos y defaults de rol ya comparten el contrato de `vxp-core`, pero la equivalencia completa de modelos y datos sigue pendiente.
+VXP-M no importa Web-Desktop, Tauri, CLI ni el puente PWA/WASM de la fuente. El servicio relay no se incorporó y el transporte relay heredado está deshabilitado; solo se permiten Wi-Fi/LAN y hotspot. No se publican APK/IPA ni se incluyen VPS, base en la nube o publicación en tiendas. El FFI móvil conserva su fachada heredada; `Principal` y `Secundaria` son roles de dispositivo que derivan de `Jefe` y `Manager`, respectivamente, no la cuenta técnica Admin del servidor. `Principal` no recibe el umbrella `administration`: sus operaciones de administración local se autorizan por el rol y un override vacío sigue revocando el acceso operativo. Una Secundaria con overrides conserva únicamente el alcance de `local_asignado`; `administration` no le concede administración del dispositivo, una sesión Admin, el autoascenso a `Principal` ni la configuración global de sincronización. La re-vinculación local no permite a una Secundaria cambiar de rol o de local; esas operaciones pertenecen al Principal. Los permisos, capacidades y defaults comparten el contrato de `vxp-contracts`, pero la delegación granular nativa y la equivalencia completa de modelos y datos siguen pendientes de validación nativa.
 
 ## 4. Reglas de negocio
 
@@ -57,7 +57,7 @@ La PWA guarda caché de datos y una cola persistente de mutaciones compatibles. 
 
 - Contraseñas Argon2id y sesiones aleatorias con caducidad.
 - Los roles comerciales se validan en cada operación protegida.
-- `/api/users` exige administrador.
+- `/api/users` y `PUT /api/users/{id}` exigen `users_manage`; sólo la cuenta técnica Admin puede crear o modificar otras cuentas Admin.
 - Desktop no aplica una allowlist administrativa al router: la primaria sirve el servidor completo y la secundaria proxifica API, PWA y assets sin crear SQLite local. Los permisos se validan en cada API según el usuario autenticado.
 - Loopback por defecto; LAN solo con confirmación explícita y TLS o red de confianza.
 - No guardar secretos, bases SQLite o datos personales en capturas/logs.

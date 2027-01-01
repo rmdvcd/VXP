@@ -12,6 +12,7 @@ crate-type = ["rlib"]
 [dependencies]
 vxp-contracts = { path = "../vxp-contracts" }
 serde.workspace = true
+serde_json.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true

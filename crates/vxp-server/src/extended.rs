@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -11,11 +11,11 @@ use vxp_web_core::{
         OperationReceipt, ReportDay, ReportProduct, ReservationConsumption, SaleDetail,
         SaleMetadata, Settings, StockMovement, StockReservation, StockTransfer, Tombstone,
     },
-    model::{CoreError, Product, Role, Sale},
+    model::{Capability, CoreError, Product, Role, Sale},
 };
 
 use crate::{
-    auth::permissions_for,
+    auth::{capabilities_for, permissions_for},
     db::{
         db_revision, get_product_any_conn, get_sale_conn, list_all_products_conn, list_sales_conn,
         operation_receipt, page_bound, page_total, raw_operation_request, store_operation_receipt,
@@ -54,6 +54,10 @@ pub struct ExtendedSyncChanges {
     pub transfers: Vec<StockTransfer>,
     pub reservation_consumptions: Vec<ReservationConsumption>,
     pub sale_details: Vec<SaleDetail>,
+    #[serde(default)]
+    pub stock_movements: Vec<StockMovement>,
+    #[serde(default)]
+    pub business_records: Vec<vxp_web_core::BusinessRecord>,
     pub settings: Settings,
     pub tombstones: Vec<Tombstone>,
     pub server_time_ms: i64,
@@ -135,6 +139,40 @@ where
     store_operation_receipt(&tx, operation_key, &request, &value)?;
     tx.commit()?;
     Ok(value)
+}
+
+fn backup_business_records(conn: &Connection) -> AppResult<Vec<vxp_web_core::BusinessRecord>> {
+    let mut statement = conn.prepare(
+        "SELECT module,id,branch_id,data,revision,created_at,updated_at,deleted_at FROM business_records ORDER BY module,id",
+    )?;
+    let records = statement
+        .query_map([], |row| {
+            let created_at = chrono::Utc.timestamp_millis_opt(row.get::<_, i64>(5)?).single().unwrap_or_else(chrono::Utc::now);
+            let updated_at = chrono::Utc.timestamp_millis_opt(row.get::<_, i64>(6)?).single().unwrap_or_else(chrono::Utc::now);
+            let deleted_at = row.get::<_, Option<i64>>(7)?.map(|value| {
+                chrono::Utc.timestamp_millis_opt(value).single().unwrap_or_else(chrono::Utc::now)
+            });
+            Ok(vxp_web_core::BusinessRecord {
+                module: row.get(0)?,
+                id: row.get(1)?,
+                branch_id: row.get(2)?,
+                data: serde_json::from_str(&row.get::<_, String>(3)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
+                })?,
+                revision: u64::try_from(row.get::<_, i64>(4)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        4,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+                created_at,
+                updated_at,
+                deleted_at,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(records)
 }
 
 /// Migraciones aditivas: no cambian las tablas ni los recibos existentes.
@@ -846,6 +884,40 @@ impl Database {
             .into_iter()
             .filter(|contact| contact.updated_at.timestamp_millis() > since_ms)
             .collect();
+        let stock_movements = crate::business::list_movements(self, true)?
+            .into_iter()
+            .filter(|movement| {
+                // No hay updated_at en este DTO legacy: todos los activos se
+                // reenvían para que una restauración no quede invisible.
+                movement.deleted_at.is_none()
+                    || movement.created_at.timestamp_millis() > since_ms
+                    || movement.deleted_at.as_ref().is_some_and(|deleted_at| {
+                        deleted_at.timestamp_millis() > since_ms
+                    })
+            })
+            .collect::<Vec<_>>();
+        // list_records ya limita la consulta a la sucursal activa. Iterar los
+        // módulos evita leer datos ajenos sólo para descartarlos después.
+        let mut business_records: Vec<vxp_web_core::BusinessRecord> = Vec::new();
+        for module in [
+            crate::business::Module::Cuadre,
+            crate::business::Module::Contabilidad,
+            crate::business::Module::Monedas,
+            crate::business::Module::Precios,
+            crate::business::Module::FichasCosto,
+            crate::business::Module::Fiados,
+            crate::business::Module::Licencia,
+            crate::business::Module::Impresiones,
+        ] {
+            business_records.extend(crate::business::list_records(self, module, true)?);
+        }
+        business_records.retain(|record| {
+            record.created_at.timestamp_millis() > since_ms
+                || record.updated_at.timestamp_millis() > since_ms
+                || record.deleted_at.as_ref().is_some_and(|deleted_at| {
+                    deleted_at.timestamp_millis() > since_ms
+                })
+        });
         let mut tombstones = Vec::new();
         for product in list_all_products_conn(self.conn())?
             .into_iter()
@@ -870,6 +942,22 @@ impl Database {
                 entity_id: contact.id,
             });
         }
+        for movement in &stock_movements {
+            if movement.deleted_at.is_some() {
+                tombstones.push(Tombstone {
+                    entity_type: "stock_movement".into(),
+                    entity_id: movement.id.clone(),
+                });
+            }
+        }
+        for record in &business_records {
+            if record.deleted_at.is_some() {
+                tombstones.push(Tombstone {
+                    entity_type: format!("business:{}", record.module),
+                    entity_id: record.id.clone(),
+                });
+            }
+        }
         Ok(ExtendedSyncChanges {
             products,
             sales,
@@ -879,6 +967,8 @@ impl Database {
             transfers: self.list_transfers()?,
             reservation_consumptions: self.list_reservation_consumptions()?,
             sale_details,
+            stock_movements,
+            business_records,
             settings: self.get_settings()?,
             tombstones,
             server_time_ms: Utc::now().timestamp_millis(),
@@ -900,9 +990,54 @@ impl Database {
                 "La versión del respaldo no es compatible".into(),
             ));
         }
-        let previous_json = serde_json::to_string(&backup_all(self.conn())?).map_err(|error| {
+        let (actor_role, can_manage_users) = {
+            let actor = self
+                .find_user_by_id(&actor_id)?
+                .ok_or(AppError::Unauthorized)?;
+            if !actor.active {
+                return Err(AppError::Unauthorized);
+            }
+            let role = Role::parse(&actor.role)
+                .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+            let can_manage_users = actor.has_capability(Capability::UsersManage)?;
+            (role, can_manage_users)
+        };
+        if !backup.users.is_empty() && (actor_role != Role::Admin || !can_manage_users) {
+            return Err(AppError::Forbidden);
+        }
+        let previous_backup = backup_all(self.conn())?;
+        let previous_json = serde_json::to_string(&previous_backup).map_err(|error| {
             AppError::Internal(format!("No se pudo preparar el respaldo previo: {error}"))
         })?;
+        // Si el respaldo no importa cuentas, todas las cuentas actuales se
+        // conservan. Si importa cuentas, sólo la sesión del actuante puede
+        // conservarse cuando su propia cuenta está omitida. Guardamos las
+        // asignaciones y las sucursales necesarias antes de reemplazar el
+        // contenido comercial; no se reintroducen sucursales ajenas a esas
+        // cuentas ni se amplía el ámbito de las cuentas importadas.
+        let preserved_user_ids: BTreeSet<String> = if backup.users.is_empty() {
+            previous_backup
+                .users
+                .iter()
+                .map(|user| user.id.clone())
+                .collect()
+        } else if backup.users.iter().any(|user| user.id.as_str() == actor_id) {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([actor_id.to_owned()])
+        };
+        let preserved_assignments = previous_backup
+            .users
+            .iter()
+            .filter(|user| preserved_user_ids.contains(&user.id))
+            .flat_map(|user| {
+                let user_id = user.id.clone();
+                user.branch_ids
+                    .iter()
+                    .map(move |branch_id| (user_id.clone(), branch_id.clone()))
+            })
+            .collect::<Vec<_>>();
+        let preserved_branches = previous_backup.branches.clone();
         write_operation(
             self,
             "POST",
@@ -925,7 +1060,8 @@ impl Database {
                     tx.execute("DELETE FROM users WHERE id<>?1", params![actor_id])?;
                 }
                 tx.execute_batch(
-                    "DELETE FROM reservation_sale_consumptions;
+                    "DELETE FROM business_records;
+                     DELETE FROM reservation_sale_consumptions;
                      DELETE FROM stock_reservations;
                      DELETE FROM stock_transfers;
                      DELETE FROM stock_movements;
@@ -954,6 +1090,49 @@ impl Database {
                     "INSERT OR IGNORE INTO branches(id,name,active,created_at) VALUES('main','Sucursal principal',1,0)",
                     [],
                 )?;
+                // Una cuenta omitida conserva su acceso multi-sucursal incluso
+                // cuando el respaldo comercial no incluye esa sucursal. Las
+                // definiciones del respaldo tienen precedencia por `id`.
+                for branch in &preserved_branches {
+                    let required = preserved_assignments.iter().any(|(user_id, branch_id)| {
+                        preserved_user_ids.contains(user_id) && branch_id == &branch.id
+                    });
+                    if !required {
+                        continue;
+                    }
+                    tx.execute(
+                        "INSERT OR IGNORE INTO branches(id,name,active,created_at) VALUES(?1,?2,?3,?4)",
+                        params![
+                            branch.id,
+                            branch.name,
+                            if branch.active { 1 } else { 0 },
+                            branch.created_at.timestamp_millis()
+                        ],
+                    )?;
+                }
+
+                // Los registros operativos referencia sucursales: se insertan
+                // después de crear las sucursales del respaldo.
+                for record in &backup.business_records {
+                    let module = crate::business::Module::parse(&record.module)
+                        .ok_or_else(|| AppError::Validation("Módulo operativo no válido en el respaldo".into()))?;
+                    let normalized = crate::business::normalize_data(module, record.data.clone())?;
+                    let data = serde_json::to_string(&normalized)
+                        .map_err(|error| AppError::Validation(format!("Registro de respaldo inválido: {error}")))?;
+                    tx.execute(
+                        "INSERT INTO business_records(module,id,branch_id,data,revision,created_at,updated_at,deleted_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![
+                            module.as_str(),
+                            record.id,
+                            record.branch_id,
+                            data,
+                            db_revision(record.revision)?,
+                            record.created_at.timestamp_millis(),
+                            record.updated_at.timestamp_millis(),
+                            record.deleted_at.as_ref().map(|value| value.timestamp_millis())
+                        ],
+                    )?;
+                }
 
                 for product in &backup.products {
                     tx.execute(
@@ -1011,10 +1190,11 @@ impl Database {
                 }
                 for movement in &backup.stock_movements {
                     tx.execute(
-                        "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at)
-                         VALUES(?1,?2,?3,?4,?5,?6)",
+                        "INSERT INTO stock_movements(id,product_id,branch_id,quantity_delta,reason,created_at,deleted_at)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7)",
                         params![movement.id, movement.product_id, movement.branch_id,
-                            movement.quantity_delta, movement.reason, movement.created_at.timestamp_millis()],
+                            movement.quantity_delta, movement.reason, movement.created_at.timestamp_millis(),
+                            movement.deleted_at.map(|value| value.timestamp_millis())],
                     )?;
                 }
                 for reservation in &backup.reservations {
@@ -1087,18 +1267,31 @@ impl Database {
                         let role = Role::parse(&user.role).ok_or_else(|| {
                             AppError::Validation("Rol no válido en el respaldo".into())
                         })?;
-                        if let Some(raw) = user.permission_overrides.as_deref() {
-                            permissions_for(role, Some(raw))?;
-                        }
+                        let normalized_overrides = match user.permission_overrides.as_deref() {
+                            Some(raw) => {
+                                permissions_for(role, Some(raw))?;
+                                capabilities_for(role, Some(raw))?;
+                                if role == Role::Admin {
+                                    // La restauración de usuarios ya exige Admin;
+                                    // conserva su override explícito.
+                                    Some(raw.to_owned())
+                                } else {
+                                    // Un respaldo no debe reintroducir valores
+                                    // reservados latentes en cuentas no Admin.
+                                    Some(crate::auth::normalize_override_for_storage(raw, false)?)
+                                }
+                            }
+                            None => None,
+                        };
                         tx.execute(
                             "INSERT INTO users(id,username,password_hash,role,active,created_at,permission_overrides)
                              VALUES(?1,?2,?3,?4,?5,?6,?7)
                              ON CONFLICT(id) DO UPDATE SET username=excluded.username,password_hash=excluded.password_hash,
                              role=excluded.role,active=excluded.active,created_at=excluded.created_at,
                              permission_overrides=excluded.permission_overrides",
-                            params![user.id, user.username, user.password_hash, user.role,
+                            params![user.id, user.username, user.password_hash, role.as_str(),
                                 if user.active { 1 } else { 0 }, user.created_at.timestamp_millis(),
-                                user.permission_overrides],
+                                normalized_overrides],
                         )?;
                         tx.execute(
                             "DELETE FROM user_branch_assignments WHERE user_id=?1",
@@ -1111,6 +1304,42 @@ impl Database {
                             )?;
                         }
                     }
+                }
+                // Restaurar las asignaciones de las cuentas omitidas después
+                // de importar las cuentas nuevas evita que el `ON DELETE
+                // CASCADE` o el reemplazo de sucursales las borre. Una cuenta
+                // importada ya recibió exclusivamente `branch_ids` del backup.
+                for (user_id, branch_id) in &preserved_assignments {
+                    if !preserved_user_ids.contains(user_id) {
+                        continue;
+                    }
+                    let user_exists: Option<i64> = tx
+                        .query_row(
+                            "SELECT 1 FROM users WHERE id=?1",
+                            params![user_id],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    let branch_exists: Option<i64> = tx
+                        .query_row(
+                            "SELECT 1 FROM branches WHERE id=?1",
+                            params![branch_id],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    if user_exists.is_some() && branch_exists.is_some() {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO user_branch_assignments(user_id,branch_id) VALUES(?1,?2)",
+                            params![user_id, branch_id],
+                        )?;
+                    }
+                }
+                if !backup.users.is_empty()
+                    && crate::db::count_active_administrators_conn(tx)? == 0
+                {
+                    return Err(AppError::Conflict(
+                        "El respaldo debe conservar al menos un Admin activo con users_manage".into(),
+                    ));
                 }
                 // Una restauración legacy o un usuario omitido reciben la
                 // sucursal principal solo si no tienen asignaciones propias.
@@ -1154,6 +1383,30 @@ impl Database {
     pub fn backup(&self) -> AppResult<Backup> {
         backup_all(self.conn())
     }
+
+    /// Exporta el alcance autorizado de una sesión. Las cuentas y sus hashes
+    /// sólo pertenecen a una exportación Admin con `users_manage`; un Jefe con
+    /// `backup_create` recibe datos comerciales sin ampliar el ámbito de
+    /// usuarios. Los recibos pueden contener cuerpos de solicitud y se omiten
+    /// junto con las cuentas en esa proyección.
+    pub fn backup_for_actor(&self, actor_id: &str) -> AppResult<Backup> {
+        let actor = self
+            .find_user_by_id(actor_id)?
+            .ok_or(AppError::Unauthorized)?;
+        if !actor.active {
+            return Err(AppError::Unauthorized);
+        }
+        let role = Role::parse(&actor.role)
+            .ok_or_else(|| AppError::Internal("Rol desconocido".into()))?;
+        let include_accounts = role == Role::Admin
+            && actor.has_capability(Capability::UsersManage)?;
+        let mut backup = backup_all(self.conn())?;
+        if !include_accounts {
+            backup.users.clear();
+            backup.operation_receipts.clear();
+        }
+        Ok(backup)
+    }
 }
 
 fn all_sale_details(conn: &Connection) -> AppResult<Vec<SaleDetail>> {
@@ -1194,7 +1447,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut statement = conn.prepare(
-        "SELECT id,product_id,branch_id,quantity_delta,reason,created_at FROM stock_movements ORDER BY created_at,id",
+        "SELECT id,product_id,branch_id,quantity_delta,reason,created_at,deleted_at FROM stock_movements ORDER BY created_at,id",
     )?;
     let stock_movements = statement
         .query_map([], |row| {
@@ -1205,6 +1458,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
                 quantity_delta: row.get(3)?,
                 reason: row.get(4)?,
                 created_at: timestamp(row.get(5)?),
+                deleted_at: row.get::<_, Option<i64>>(6)?.map(timestamp),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1340,6 +1594,7 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
         sales: all_sale_details(conn)?,
         customers: all_customers(conn)?,
         settings,
+        business_records: backup_business_records(conn)?,
         branches,
         stock_movements,
         reservations,
@@ -1349,4 +1604,166 @@ fn backup_all(conn: &Connection) -> AppResult<Backup> {
         audit_events,
         operation_receipts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database_with_accounts() -> Database {
+        let db = Database::in_memory().unwrap();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO users(id,username,password_hash,role,active,created_at,permission_overrides) VALUES
+                 ('admin','admin','hash-admin','admin',1,1,NULL),
+                 ('employee','employee','hash-employee','vendedor',1,1,NULL),
+                 ('jefe','jefe','hash-jefe','jefe',1,1,NULL);
+                 INSERT INTO branches(id,name,active,created_at) VALUES('branch-2','Secundaria',1,1);
+                 INSERT INTO user_branch_assignments(user_id,branch_id) VALUES
+                 ('admin','main'),('admin','branch-2'),
+                 ('employee','main'),('employee','branch-2'),('jefe','main');
+                 INSERT INTO sessions(token_hash,user_id,expires_at) VALUES
+                 ('admin-session','admin',4102444800000),
+                 ('employee-session','employee',4102444800000),
+                 ('jefe-session','jefe',4102444800000);",
+            )
+            .unwrap();
+        db
+    }
+
+    fn sorted_branch_ids(db: &Database, user_id: &str) -> Vec<String> {
+        let mut ids = db.branch_ids_for_user(user_id).unwrap();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn backup_projection_limits_accounts_and_hashes_to_admin() {
+        let db = database_with_accounts();
+        let admin = db.backup_for_actor("admin").unwrap();
+        assert_eq!(admin.users.len(), 3);
+        let admin_user = admin.users.iter().find(|user| user.id == "admin").unwrap();
+        assert!(!admin_user.password_hash.is_empty());
+        let mut admin_branch_ids = admin_user.branch_ids.clone();
+        admin_branch_ids.sort();
+        assert_eq!(
+            admin_branch_ids,
+            vec!["branch-2".to_owned(), "main".to_owned()]
+        );
+
+        let jefe = db.backup_for_actor("jefe").unwrap();
+        assert!(jefe.users.is_empty());
+        assert!(jefe.operation_receipts.is_empty());
+        assert!(!serde_json::to_string(&jefe).unwrap().contains("password_hash"));
+    }
+
+    #[test]
+    fn commercial_restore_preserves_accounts_branches_and_assignments() {
+        let mut db = database_with_accounts();
+        let mut backup = db.backup().unwrap();
+        backup.users.clear();
+        backup.branches.retain(|branch| branch.id == "main");
+        db.restore_backup(backup, None, &serde_json::json!({}), "admin")
+            .unwrap();
+
+        assert_eq!(
+            sorted_branch_ids(&db, "admin"),
+            vec!["branch-2".to_owned(), "main".to_owned()]
+        );
+        assert_eq!(
+            sorted_branch_ids(&db, "employee"),
+            vec!["branch-2".to_owned(), "main".to_owned()]
+        );
+        assert!(db.find_user_by_id("jefe").unwrap().is_some());
+        let branch_exists: i64 = db
+            .conn()
+            .query_row("SELECT 1 FROM branches WHERE id='branch-2'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(branch_exists, 1);
+        let sessions: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sessions, 3);
+        let history: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM backup_history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(history, 1);
+    }
+
+    #[test]
+    fn user_import_preserves_only_the_actor_when_he_is_omitted() {
+        let mut db = database_with_accounts();
+        let mut backup = db.backup().unwrap();
+        backup.branches.retain(|branch| branch.id == "main");
+        backup.users = vec![BackupUser {
+            id: "new-admin".into(),
+            username: "new-admin".into(),
+            password_hash: "hash-new-admin".into(),
+            role: "admin".into(),
+            active: true,
+            created_at: Utc::now(),
+            branch_ids: vec!["main".into()],
+            permission_overrides: None,
+        }];
+        db.restore_backup(backup, None, &serde_json::json!({}), "admin")
+            .unwrap();
+
+        assert!(db.find_user_by_id("employee").unwrap().is_none());
+        assert_eq!(
+            sorted_branch_ids(&db, "admin"),
+            vec!["branch-2".to_owned(), "main".to_owned()]
+        );
+        assert_eq!(sorted_branch_ids(&db, "new-admin"), vec!["main".to_owned()]);
+        assert!(db.find_user_by_id("new-admin").unwrap().is_some());
+        let actor_session: Option<i64> = db
+            .conn()
+            .query_row(
+                "SELECT 1 FROM sessions WHERE user_id='admin'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(actor_session.is_some());
+        let other_sessions: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE user_id<>'admin'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(other_sessions, 0);
+    }
+
+    #[test]
+    fn user_import_rolls_back_when_it_removes_the_last_admin() {
+        let mut db = database_with_accounts();
+        let mut backup = db.backup().unwrap();
+        backup.users = vec![BackupUser {
+            id: "admin".into(),
+            username: "admin".into(),
+            password_hash: "hash-admin".into(),
+            role: "jefe".into(),
+            active: true,
+            created_at: Utc::now(),
+            branch_ids: vec!["main".into()],
+            permission_overrides: None,
+        }];
+        let result = db.restore_backup(backup, None, &serde_json::json!({}), "admin");
+        assert!(matches!(result, Err(AppError::Conflict(_))));
+        assert!(db.find_user_by_id("admin").unwrap().unwrap().active);
+        let sessions: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sessions, 3);
+        let history: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM backup_history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(history, 0);
+    }
 }

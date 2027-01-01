@@ -154,6 +154,43 @@ function normalizeTransfer(transfer, legacy, label) {
   normalizeField(transfer, 'quantity', 'quantity_milesimas', {}, legacy, label);
 }
 
+const BUSINESS_MODULE_ALIASES = new Map([
+  ['cuadre', 'cuadre'], ['caja', 'cuadre'],
+  ['contabilidad', 'contabilidad'], ['contable', 'contabilidad'],
+  ['monedas', 'monedas'], ['tasas-cambio', 'monedas'], ['tasas_de_cambio', 'monedas'],
+  ['precios', 'precios'], ['historial-precios', 'precios'], ['historial_de_precios', 'precios'],
+  ['fichas-costo', 'fichas-costo'], ['fichas_costo', 'fichas-costo'], ['costo', 'fichas-costo'], ['ipv', 'fichas-costo'],
+  ['fiados', 'fiados'], ['fiado', 'fiados'], ['cuentas-por-cobrar', 'fiados'],
+  ['licencia', 'licencia'], ['license', 'licencia'],
+  ['impresiones', 'impresiones'], ['impresion', 'impresiones'], ['prints', 'impresiones']
+]);
+
+function normalizeBusinessRecord(record, label) {
+  for (const field of ['module', 'id', 'branch_id']) {
+    if (typeof record[field] !== 'string' || !record[field].trim()) {
+      fail(`${label}.${field} debe ser una cadena no vacía`);
+    }
+  }
+  const module = BUSINESS_MODULE_ALIASES.get(record.module.trim().toLowerCase());
+  if (!module) fail(`${label}.module no compatible`);
+  record.module = module;
+  if (!Number.isSafeInteger(record.revision) || record.revision < 0) {
+    fail(`${label}.revision debe ser un entero no negativo`);
+  }
+  for (const field of ['created_at', 'updated_at']) {
+    if (typeof record[field] !== 'string' || !Number.isFinite(Date.parse(record[field]))) {
+      fail(`${label}.${field} debe ser una fecha ISO`);
+    }
+  }
+  if (record.deleted_at !== undefined && record.deleted_at !== null &&
+      (typeof record.deleted_at !== 'string' || !Number.isFinite(Date.parse(record.deleted_at)))) {
+    fail(`${label}.deleted_at debe ser una fecha ISO o null`);
+  }
+  if (!record.data || typeof record.data !== 'object' || Array.isArray(record.data)) {
+    fail(`${label}.data debe ser un objeto JSON`);
+  }
+}
+
 /**
  * Devuelve una copia normalizada a v3. No muta el respaldo recibido.
  * v1/v2 se convierten de unidades a milésimas; v3 solo acepta su forma actual.
@@ -171,6 +208,7 @@ export function normalizeBackup(backup) {
   normalizeArray(normalized, 'reservations', legacy, 'backup', (reservation, label) => normalizeReservation(reservation, legacy, label));
   normalizeArray(normalized, 'reservation_consumptions', legacy, 'backup', (consumption, label) => normalizeConsumption(consumption, legacy, label));
   normalizeArray(normalized, 'transfers', legacy, 'backup', (transfer, legacyLabel) => normalizeTransfer(transfer, legacy, legacyLabel));
+  normalizeArray(normalized, 'business_records', legacy, 'backup', normalizeBusinessRecord);
 
   normalized.format_version = BACKUP_FORMAT_VERSION;
   return normalized;

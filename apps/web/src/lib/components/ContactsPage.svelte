@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { createContact, deleteContact, listContacts, updateContact, type ContactKind } from '#lib/api.ts';
-  import { canManageCatalog } from '#lib/authz.ts';
+  import { canManageCustomers } from '#lib/authz.ts';
   import { errorMessage, formatDate } from '#lib/format.ts';
   import { user } from '#lib/session.ts';
   import type { Contact, ContactInput } from '#lib/types.ts';
@@ -34,7 +34,7 @@
 
   let title = 'Clientes';
   let singular = 'cliente';
-  let canWrite = $derived(canManageCatalog($user));
+  let canWrite = $derived(canManageCustomers($user));
   let visibleContacts = $derived([...contacts].sort((a, b) => sortAscending ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)));
 
   function toggleSort(): void { sortAscending = !sortAscending; }

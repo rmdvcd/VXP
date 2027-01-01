@@ -1804,11 +1804,13 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(status["needs_setup"], true);
+        assert_eq!(status["needs_setup"], false);
+        assert_eq!(status["needs_owner_setup"], true);
 
+        // Una base nueva ya contiene el Admin técnico; Jefe se configura aparte.
         let auth: Value = client
-            .post(format!("{}/api/auth/setup", primary.window_url))
-            .json(&json!({"username": "admin", "password": "ClavePrueba-2026!"}))
+            .post(format!("{}/api/auth/login", primary.window_url))
+            .json(&json!({"username": "admin", "password": "910409"}))
             .send()
             .await
             .unwrap()
@@ -1816,9 +1818,26 @@ mod tests {
             .await
             .unwrap();
         let token = auth["token"].as_str().unwrap();
+        let owner: Value = client
+            .post(format!("{}/api/auth/owner-setup", primary.window_url))
+            .json(&json!({
+                "admin_username": "admin",
+                "admin_password": "910409",
+                "username": "jefe-desktop",
+                "password": "123456",
+                "password_confirmation": "123456"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(owner["user"]["role"], "jefe");
+        let jefe_token = owner["token"].as_str().unwrap();
         let created: Value = client
             .post(format!("{}/api/products", primary.window_url))
-            .bearer_auth(token)
+            .bearer_auth(jefe_token)
             .json(&json!({
                 "sku": "DESKTOP-1",
                 "name": "Producto desktop",
