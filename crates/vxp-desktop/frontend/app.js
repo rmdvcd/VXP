@@ -38,7 +38,7 @@ function setStatus(message, tone = 'info') {
   const element = $('status');
   element.className = `status-message ${tone}`;
   element.replaceChildren();
-  const iconName = tone === 'error' ? 'error' : tone === 'success' ? 'confirmar' : 'informacion';
+  const iconName = tone === 'error' ? 'error' : tone === 'warning' ? 'advertencia' : tone === 'success' ? 'confirmar' : 'informacion';
   prependIcon(element, iconName, 16);
   element.append(document.createTextNode(message));
 }
@@ -116,12 +116,7 @@ function renderSummary() {
       : activeValue(connection, 'allow_lan')
         ? 'Acceso desde LAN habilitado.'
         : 'Acceso local de forma predeterminada.';
-  $('users-status').textContent = active ? 'Disponible en el panel' : 'Requiere una conexión activa';
-  $('users-detail').textContent = active
-    ? `La conexión #${active.id} está activa. Abre Usuarios para consultar el estado y la gestión con sus permisos existentes.`
-    : 'Inicia o selecciona una conexión activa para abrir el panel de Usuarios.';
-
-  for (const id of ['open-settings', 'open-users-short', 'open-panel', 'open-settings-selected', 'open-users-management']) {
+  for (const id of ['open-pwa', 'open-pwa-selected']) {
     $(id).disabled = !active;
   }
   $('save-config').disabled = !connection;
@@ -213,9 +208,9 @@ function renderConnectionList() {
     actions.className = 'button-row connection-actions';
     addAction(
       actions,
-      'Cambiar de panel',
+      'Abrir PWA',
       'button primary compact',
-      () => run(() => openConnection(connection.id, 'panel')),
+      () => run(() => openConnection(connection.id)),
       !connection.active,
       'inicio',
     );
@@ -230,7 +225,7 @@ function renderConnectionList() {
         $('config-listen').focus();
       }),
       false,
-      'ajustes',
+      'servicios',
     );
     if (connection.active) {
       addAction(
@@ -367,20 +362,19 @@ async function selectConnection(id) {
   renderSnapshot(snapshot);
 }
 
-async function openConnection(id, section) {
+async function openConnection(id) {
   const connection = state.connections.find((item) => item.id === id);
   if (!connection?.active) throw new Error('La conexión no está activa.');
-  await invoke('desktop_open_connection', { id, section });
+  await invoke('desktop_open_connection', { id });
   state.selected = id;
   renderAll();
-  const label = section === 'settings' ? 'Ajustes' : section === 'users' ? 'Usuarios' : 'Panel';
-  setStatus(`${label} de la conexión #${id} abierto.`, 'success');
+  setStatus(`PWA de la conexión #${id} abierta en el navegador del sistema.`, 'success');
 }
 
-async function openSelected(section) {
+async function openSelected() {
   const connection = activeConnection();
   if (!connection) throw new Error('Inicia o selecciona una conexión activa.');
-  await openConnection(connection.id, section);
+  await openConnection(connection.id);
 }
 
 async function run(action) {
@@ -428,7 +422,7 @@ function setSection(section) {
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
-  for (const name of ['server', 'connections', 'users', 'console']) {
+  for (const name of ['server', 'connections', 'console']) {
     $(`section-${name}`).hidden = name !== section;
   }
   stopLogPolling();
@@ -453,9 +447,13 @@ function bindEvents() {
     event.preventDefault();
     run(async () => {
       const config = configFromForm('start');
-      await invoke('desktop_start_connection', { config });
+      const result = await invoke('desktop_start_connection', { config });
       await refreshConnections();
-      setStatus('Servidor iniciado. El panel se abrió y la conexión ya está disponible para gestionar.', 'success');
+      if (result?.browser_error) {
+        setStatus(`Servidor iniciado, pero no se pudo abrir la PWA: ${result.browser_error}`, 'warning');
+      } else {
+        setStatus('Servidor iniciado. La PWA se abrió en el navegador del sistema.', 'success');
+      }
       setSection('connections');
     });
   });
@@ -485,11 +483,8 @@ function bindEvents() {
       setStatus(`Conexión #${id} seleccionada.`, 'success');
     }
   }));
-  $('open-settings').addEventListener('click', () => run(() => openSelected('settings')));
-  $('open-settings-selected').addEventListener('click', () => run(() => openSelected('settings')));
-  $('open-users-short').addEventListener('click', () => run(() => openSelected('users')));
-  $('open-users-management').addEventListener('click', () => run(() => openSelected('users')));
-  $('open-panel').addEventListener('click', () => run(() => openSelected('panel')));
+  $('open-pwa').addEventListener('click', () => run(openSelected));
+  $('open-pwa-selected').addEventListener('click', () => run(openSelected));
   $('restart-connection').addEventListener('click', () => run(async () => {
     const id = Number($('config-id').value);
     if (id <= 0) throw new Error('Selecciona una conexión para reiniciarla.');

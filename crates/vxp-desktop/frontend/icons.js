@@ -1,5 +1,5 @@
 // Generado por mobile/tools/generar_superficies.py desde iconos.json. No editar a mano.
-// El launcher usa los mismos glifos y aliases que el componente Svelte.
+// Glifos semánticos del launcher; no son el icono de aplicación/launcher.
 (() => {
   const paths = {
   "advertencia": "M12 3 2.5 20h19ZM12 9v5M12 17.5h0.01",

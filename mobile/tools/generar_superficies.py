@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Genera los iconos y tokens compartidos para Web/PWA y Desktop.
+"""Genera glifos semánticos y tokens compartidos para Web/PWA y Desktop.
 
 Las fuentes canónicas son `mobile/shared/design/iconos.json` y
-`mobile/shared/design/tokens.json`. Los archivos generated no se editan a mano:
-este script deriva el componente Svelte, el launcher de Desktop y las dos
-secciones CSS marcadas con `VXP DESIGN TOKENS`.
+`mobile/shared/design/tokens.json`. El icono maestro de aplicación/launcher se
+documenta aparte en `packages/design/README.md`: estos glifos no lo sustituyen.
+Los archivos generated no se editan a mano: este script deriva el componente
+Svelte, los glifos del launcher de Desktop y las secciones CSS marcadas con
+`VXP DESIGN TOKENS`.
 """
 
 from __future__ import annotations
@@ -106,7 +108,7 @@ def renderizar_desktop(iconos: dict[str, dict], meta: dict) -> str:
     paths = {nombre: icono["cuerpo"] for nombre, icono in sorted(iconos.items())}
     aliases = _validar_aliases(iconos)
     return f"""// Generado por mobile/tools/generar_superficies.py desde iconos.json. No editar a mano.
-// El launcher usa los mismos glifos y aliases que el componente Svelte.
+// Glifos semánticos del launcher; no son el icono de aplicación/launcher.
 (() => {{
   const paths = {_json(paths)};
   const aliases = {_json(aliases)};

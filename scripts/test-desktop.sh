@@ -132,8 +132,8 @@ await Promise.all([
 ]);
 
 for (const base of [primary, secondary]) {
-  // Desktop launches the same complete web application as the PWA. No
-  // marker, HTML rewrite or route allowlist is part of this contract.
+  // Desktop launches only its server launcher; the same PWA is served for the
+  // external browser. No marker, HTML rewrite or route allowlist is part of this contract.
   const appPage = await request(base, '/');
   expectStatus(appPage, 200, `página común de ${base}`);
   assert(appPage.text.length > 0, `página común vacía en ${base}`);
@@ -249,6 +249,10 @@ const users = await request(secondary, '/api/users', { token: adminToken });
 expectStatus(users, 200, 'usuarios mediante secundaria');
 assert(Array.isArray(users.data), 'la respuesta de usuarios no es un array');
 assert(users.data.some((user) => user.username === 'operador-desktop'), 'la secundaria no vio el usuario creado');
+const jefeUsers = await request(secondary, '/api/users?limit=50&offset=0', { token: jefeToken });
+expectStatus(jefeUsers, 200, 'lista de usuarios para Jefe');
+assert(!jefeUsers.data.some((user) => user.username === 'admin'), 'Jefe recibió la cuenta bootstrap admin');
+assert(jefeUsers.data.some((user) => user.username === 'admin-sin-panel'), 'Jefe perdió otra cuenta Admin');
 const pagedUsers = await request(secondary, '/api/users?limit=1&offset=0', { token: adminToken });
 expectStatus(pagedUsers, 200, 'paginación de usuarios mediante secundaria');
 assert(pagedUsers.data.length === 1, 'la paginación de la secundaria no devolvió una página');
@@ -264,7 +268,7 @@ const evidence = {
   executable: process.env.VXP_DESKTOP_BIN || 'vxp-desktop',
   portable: true,
   platform: 'linux',
-  scope: 'Servidor completo para Desktop, PWA y clientes móviles',
+  scope: 'Launcher del servidor; PWA externa para Desktop y APIs para clientes móviles',
   primary: { url: primary, health: 'ok', webUi: 'ok', commercialRoutesAvailable: true },
   secondary: {
     url: secondary,

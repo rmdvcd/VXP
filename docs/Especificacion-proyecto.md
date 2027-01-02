@@ -5,7 +5,7 @@
 
 ## 1. Producto y objetivos
 
-VXP gestiona productos, existencias, ventas y reportes desde su PWA instalable. Desktop para Windows y Linux es el launcher del servidor del sistema, con administración de usuarios, conexiones, permisos y ajustes disponibles en la misma aplicación. Las PWA y las apps móviles se conectan a ese servidor y conservan sus API comerciales. El servidor Rust con SQLite conserva los datos autoritativos y la PWA conserva operaciones pendientes durante una falta de conexión.
+VXP gestiona productos, existencias, ventas y reportes desde su PWA instalable. Desktop para Windows y Linux es únicamente el launcher del servidor del sistema; su ventana nativa administra conexiones y la PWA principal se abre en el navegador del sistema. Las PWA y las apps móviles se conectan a ese servidor y conservan sus API comerciales. El servidor Rust con SQLite conserva los datos autoritativos y la PWA conserva operaciones pendientes durante una falta de conexión.
 
 Objetivos:
 
@@ -25,14 +25,14 @@ Objetivos:
 | `supervisor`, `economico`, `contador`, `auditor`, `almacenero`, `vendedor` | Capacidades comerciales según la matriz de roles. |
 | `manager`, `operator`, `reader` | Roles legacy conservados para sesiones y respaldos existentes. |
 
-La autenticación pertenece a una sesión de usuario. La base nueva crea `admin/910409` y el primer uso crea una cuenta Jefe separada; Admin no se convierte en Jefe. En Desktop, `primary`/`secondary` describe la función de conexión: la primaria ejecuta API y SQLite; la secundaria se conecta a la primaria. No son roles comerciales ni tokens de dispositivo. Las capacidades y los permisos legacy se aplican por el servidor a Desktop, la PWA y los clientes móviles; no existe una superficie Desktop que exija un permiso distinto ni que excluya auditoría o respaldos.
+La autenticación pertenece a una sesión de usuario. La base nueva crea `admin/910409` y el primer uso crea una cuenta Jefe separada; Admin no se convierte en Jefe. En Desktop, `primary`/`secondary` describe la función de conexión: la primaria ejecuta API y SQLite; la secundaria se conecta a la primaria. No son roles comerciales ni tokens de dispositivo. Las capacidades y los permisos legacy se aplican por el servidor a la PWA y los clientes móviles; el launcher conserva su permiso local para gestionar servidores, sin una superficie comercial Desktop que exija permisos distintos ni que excluya auditoría o respaldos de las APIs.
 
 ## 3. Superficies
 
 | Superficie | Contenido |
 |---|---|
 | PWA | `apps/web`: SvelteKit estática, responsive e instalable. |
-| Desktop Windows/Linux | `crates/vxp-desktop`: launcher del servidor completo, misma interfaz web, primaria con SQLite, secundaria conectada al primario, icono tray; EXE sin consola en Windows y AppImage en Linux. |
+| Desktop Windows/Linux | `crates/vxp-desktop`: launcher del servidor con una sola WebView local, primaria con SQLite, secundaria conectada al primario, PWA externa en el navegador y icono tray; EXE sin consola en Windows y AppImage en Linux. |
 | Núcleo | `crates/vxp-core`: modelo, validaciones y sincronización de dominio. |
 | Servidor | `crates/vxp-server`: Axum, API REST y SQLite. |
 | VXP-M | `mobile/android`, `mobile/ios` y `mobile/rust`: Android/iOS, UniFFI y recursos generados. |
@@ -78,7 +78,7 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 ## 8. Criterios de aceptación
 
 - [x] La workspace Rust contiene `vxp-core`, `vxp-server` y el destino multiplataforma `vxp-desktop`.
-- [x] La interfaz comercial es la PWA SvelteKit en `apps/web`; Desktop abre esa misma compilación y lanza el servidor completo.
+- [x] La interfaz comercial es la PWA SvelteKit en `apps/web`; Desktop conserva el launcher del servidor y abre la PWA principal en el navegador del sistema.
 - [x] La base web y el envoltorio Desktop se conservan; VXP-M se incorporó como extensión móvil separada.
 - [x] Tauri admite los envoltorios Desktop de Windows y Linux; VXP-M usa UniFFI aislado en `mobile/` y no Appetize.
 - [x] Las rutas de emparejamiento web se retiraron; el flujo QR heredado de VXP-M queda aislado y pendiente de validación nativa.
@@ -89,7 +89,7 @@ Cobertura mínima web: 70 % en las métricas configuradas. Las pruebas web, Rust
 - [x] Servidor Rust/SQLite ejecutado en Windows con base temporal, seed demo de dos años (`applied=True`, 14 productos, 1648 ventas), PWA mismo origen y 5 proxies Node demo contra la API autenticada; no sustituye la validación del EXE.
 - [x] EXE portable release actual compilado en Windows y ejecutado con una primaria y cinco secundarias (`artifacts/desktop-smoke.json`); smoke de autenticación compartida, producto compartido, PWA, ausencia de SQLite local y venta idempotente sin duplicar stock. El icono y la bandeja requieren revisión manual.
 - [ ] AppImage actual compilado en Linux y smoke test de primaria/secundaria: pendiente de ejecutar en un host con Rust y dependencias GUI.
-- [ ] Icono tray, menú **Abrir panel, Conexiones, Ajustes y Salir** y cierre a tray verificados visualmente en Windows y Linux: pendientes de validación nativa.
+- [ ] Icono tray, menú **Abrir PWA en el navegador, Abrir launcher y Salir** y cierre a tray verificados visualmente en Windows y Linux: pendientes de validación nativa.
 - [ ] Revisión manual de accesibilidad posterior a la limpieza y a la revisión visual del árbol actual.
 - [x] Contrato de permisos y defaults de rol compartido entre `vxpm-core` y `crates/vxp-core`, conservando la frontera UniFFI.
 - [ ] Equivalencia verificada de todos los modelos y datos entre el FFI de VXP-M y `crates/vxp-core`, con migraciones y contratos documentados.

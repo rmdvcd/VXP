@@ -1,8 +1,8 @@
-# Permisos de la ventana local de Conexión. Las ventanas PWA no reciben esta capability.
+# Permisos de la única ventana local del launcher. La PWA externa no recibe esta capability.
 
 [[permission]]
 identifier = "allow-desktop-start"
-description = "Permite gestionar servidores, conexiones, ventanas y registros desde la pantalla local de Conexión."
+description = "Permite gestionar servidores, conexiones y registros desde el launcher local."
 
 [permission.commands]
 allow = [
@@ -21,7 +21,7 @@ deny = []
 
 [[permission]]
 identifier = "deny-desktop-start"
-description = "Deniega los comandos de gestión de la pantalla local de Conexión."
+description = "Deniega los comandos de gestión del launcher local."
 
 [permission.commands]
 allow = []

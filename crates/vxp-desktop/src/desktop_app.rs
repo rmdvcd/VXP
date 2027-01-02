@@ -298,15 +298,13 @@ where
 
 struct ServerIdentity {
     id: u64,
-    window_label: String,
     logs: ServerLogs,
     global_logs: ServerLogs,
 }
 
 struct RunningServer {
     id: u64,
-    window_url: String,
-    window_label: String,
+    pwa_url: String,
     role: Role,
     config: DesktopConfig,
     active_config: DesktopConfig,
@@ -351,7 +349,6 @@ struct ConnectionInfo {
     role: Role,
     role_label: &'static str,
     url: String,
-    window_label: String,
     active: bool,
     logs: ServerLogs,
     config: DesktopConfig,
@@ -364,8 +361,7 @@ impl ConnectionInfo {
             id: server.id,
             role: server.role,
             role_label: server.role.label(),
-            url: server.window_url.clone(),
-            window_label: server.window_label.clone(),
+            url: server.pwa_url.clone(),
             active: server.is_active(),
             logs: server.logs.clone(),
             config: server.config.clone(),
@@ -482,7 +478,7 @@ fn validate_config(config: &DesktopConfig) -> Result<SocketAddr, String> {
     Ok(address)
 }
 
-fn local_window_url(address: SocketAddr) -> String {
+fn local_pwa_url(address: SocketAddr) -> String {
     let ip = if address.ip().is_unspecified() {
         IpAddr::V4(Ipv4Addr::LOCALHOST)
     } else {
@@ -491,10 +487,45 @@ fn local_window_url(address: SocketAddr) -> String {
     format!("http://{}", SocketAddr::new(ip, address.port()))
 }
 
-/// Desktop abre la misma aplicación que usan la PWA y las apps móviles.
-/// El servidor no diferencia las API por el origen de la ventana.
-fn desktop_window_url(base_url: &str) -> String {
-    base_url.to_owned()
+/// La PWA comercial se abre como una pestaña del navegador del sistema. La
+/// ventana nativa de Desktop se reserva exclusivamente para este launcher.
+fn system_browser_url(base_url: &str) -> Result<String, String> {
+    let url = Url::parse(base_url).map_err(|error| format!("URL de la PWA no válida: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("La PWA debe abrirse desde una URL HTTP/HTTPS de raíz sin credenciales".into());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+fn open_system_browser(base_url: &str) -> Result<(), String> {
+    let url = system_browser_url(base_url)?;
+    // No se pasa la URL a un shell: se conserva como un único argumento y se
+    // valida su esquema antes de solicitar al sistema que la abra.
+    #[cfg(windows)]
+    let result = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url.as_str()])
+        .spawn();
+    #[cfg(target_os = "linux")]
+    let result = std::process::Command::new("xdg-open")
+        .arg(url.as_str())
+        .spawn();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let result = Err::<std::process::Child, String>(
+        "El navegador del sistema no está disponible en esta plataforma".into(),
+    );
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = url;
+
+    result
+        .map(|_| ())
+        .map_err(|error| format!("No se pudo abrir la PWA en el navegador del sistema: {error}"))
 }
 
 fn content_type(name: &str) -> &'static str {
@@ -736,20 +767,19 @@ fn spawn_server(
     listener: tokio::net::TcpListener,
     application: Router,
     role: Role,
-    window_url: String,
+    pwa_url: String,
     config: DesktopConfig,
     identity: ServerIdentity,
 ) -> RunningServer {
     let ServerIdentity {
         id,
-        window_label,
         logs,
         global_logs,
     } = identity;
     logs.push_both(
         &global_logs,
         LogLevel::Info,
-        format!("Servidor {} iniciado en {}", role.label(), window_url),
+        format!("Servidor {} iniciado en {}", role.label(), pwa_url),
     );
     let task_logs = logs.clone();
     let task_global_logs = global_logs.clone();
@@ -768,8 +798,7 @@ fn spawn_server(
     });
     RunningServer {
         id,
-        window_url,
-        window_label,
+        pwa_url,
         role,
         active_config: config.clone(),
         config,
@@ -783,15 +812,13 @@ fn spawn_server(
 #[cfg(test)]
 async fn start_server(config: DesktopConfig) -> Result<RunningServer, String> {
     let id = allocate_connection_id();
-    let window_label = format!("connection-{id}");
     let logs = ServerLogs::default();
-    start_server_with_identity(config, id, window_label, logs.clone(), logs).await
+    start_server_with_identity(config, id, logs.clone(), logs).await
 }
 
 async fn start_server_with_identity(
     config: DesktopConfig,
     id: u64,
-    window_label: String,
     logs: ServerLogs,
     global_logs: ServerLogs,
 ) -> Result<RunningServer, String> {
@@ -807,7 +834,7 @@ async fn start_server_with_identity(
     let local_address = listener
         .local_addr()
         .map_err(|error| format!("No se pudo obtener la dirección local: {error}"))?;
-    let window_url = local_window_url(local_address);
+    let pwa_url = local_pwa_url(local_address);
     let connection_config = config.clone();
 
     match config.role {
@@ -825,11 +852,10 @@ async fn start_server_with_identity(
                 listener,
                 application,
                 Role::Primary,
-                window_url,
+                pwa_url,
                 connection_config,
                 ServerIdentity {
                     id,
-                    window_label,
                     logs,
                     global_logs,
                 },
@@ -864,11 +890,10 @@ async fn start_server_with_identity(
                 listener,
                 application,
                 Role::Secondary,
-                window_url,
+                pwa_url,
                 connection_config,
                 ServerIdentity {
                     id,
-                    window_label,
                     logs,
                     global_logs,
                 },
@@ -994,7 +1019,7 @@ fn select_connection(state: &DesktopState, id: Option<u64>) -> Result<(), String
     Ok(())
 }
 
-fn focus_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+fn focus_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
     window
         .unminimize()
         .and_then(|_| window.show())
@@ -1002,16 +1027,18 @@ fn focus_window(window: &tauri::WebviewWindow) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn build_setup_window(app: &tauri::AppHandle) -> Result<(), String> {
+/// Única ventana WebView de Desktop: el launcher de servidores. La PWA nunca
+/// se carga aquí; se abre en el navegador del sistema desde las acciones de PWA.
+fn build_launcher_window(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("connections") {
-        return focus_window(&window);
+        return focus_launcher(&window);
     }
     tauri::WebviewWindowBuilder::new(
         app,
         "connections",
         tauri::WebviewUrl::App("index.html".into()),
     )
-    .title("VXP · Conexión")
+    .title("VXP · Launcher del servidor")
     .inner_size(1040.0, 820.0)
     .min_inner_size(760.0, 600.0)
     .build()
@@ -1019,56 +1046,9 @@ fn build_setup_window(app: &tauri::AppHandle) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-fn connection_window_url(connection: &ConnectionInfo, section: &str) -> Result<String, String> {
-    let base_url = desktop_window_url(&connection.url);
-    match section {
-        "panel" => Ok(base_url),
-        "settings" => Ok(format!("{base_url}/ajustes")),
-        "users" => Ok(format!("{base_url}/usuarios")),
-        _ => Err("Sección de ventana no válida".to_owned()),
-    }
-}
-
-fn build_connection_window(
-    app: &tauri::AppHandle,
-    connection: &ConnectionInfo,
-    section: &str,
-) -> Result<(), String> {
-    let window_url = connection_window_url(connection, section)?;
-    let url: Url = window_url
-        .parse()
-        .map_err(|error| format!("URL de la ventana no válida: {error}"))?;
-    let label = if section == "panel" {
-        connection.window_label.clone()
-    } else {
-        format!("{}-{section}", connection.window_label)
-    };
-    if let Some(window) = app.get_webview_window(&label) {
-        window.navigate(url).map_err(|error| error.to_string())?;
-        return focus_window(&window);
-    }
-    let section_label = match section {
-        "panel" => "Panel",
-        "settings" => "Ajustes",
-        "users" => "Usuarios",
-        _ => return Err("Sección de ventana no válida".to_owned()),
-    };
-    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
-        .title(format!(
-            "VXP · {} · {}",
-            connection.role_label, section_label
-        ))
-        .inner_size(1100.0, 760.0)
-        .min_inner_size(720.0, 560.0)
-        .build()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
-/// Las acciones del menú del sistema conservan su comportamiento anterior:
-/// abren el panel o Ajustes de la conexión de trabajo. Si la selección está
-/// detenida, se usa otra conexión activa; si no hay ninguna, se abre Conexión.
-fn open_selected_connection_window(app: &tauri::AppHandle, section: &str) -> Result<(), String> {
+/// Selecciona la conexión activa para la acción del launcher. Si la selección
+/// está detenida, usa otra conexión activa; si no hay ninguna, muestra el launcher.
+fn open_selected_pwa(app: &tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<DesktopState>();
     let (servers, selected) = connections_snapshot(state.inner())?;
     let connection = selected
@@ -1080,17 +1060,13 @@ fn open_selected_connection_window(app: &tauri::AppHandle, section: &str) -> Res
         })
         .or_else(|| servers.iter().rev().find(|server| server.active).cloned());
     match connection {
-        Some(connection) => build_connection_window(app, &connection, section),
-        None => build_setup_window(app),
+        Some(connection) => open_system_browser(&connection.url),
+        None => build_launcher_window(app),
     }
 }
 
-fn open_active_panel(app: &tauri::AppHandle) -> Result<(), String> {
-    open_selected_connection_window(app, "panel")
-}
-
-fn open_active_settings(app: &tauri::AppHandle) -> Result<(), String> {
-    open_selected_connection_window(app, "settings")
+fn open_active_pwa(app: &tauri::AppHandle) -> Result<(), String> {
+    open_selected_pwa(app)
 }
 
 fn friendly_start_error(role: Role, error: &str) -> String {
@@ -1120,10 +1096,8 @@ async fn start_tracked_server(
 ) -> Result<ConnectionInfo, String> {
     let _operation = state.operation.lock().await;
     let id = allocate_connection_id();
-    let window_label = format!("connection-{id}");
     let logs = ServerLogs::default();
-    let running =
-        start_server_with_identity(config, id, window_label, logs, state.logs.clone()).await?;
+    let running = start_server_with_identity(config, id, logs, state.logs.clone()).await?;
     let connection = ConnectionInfo::from_server(&running);
     state
         .servers
@@ -1134,20 +1108,12 @@ async fn start_tracked_server(
     Ok(connection)
 }
 
-async fn open_started_connection(
-    app: tauri::AppHandle,
-    connection: ConnectionInfo,
-) -> Result<(), String> {
-    let action_app = app.clone();
-    run_ui(app, move || {
-        build_connection_window(&action_app, &connection, "panel")
-    })
-    .await
+fn open_started_connection(connection: &ConnectionInfo) -> Result<(), String> {
+    open_system_browser(&connection.url)
 }
 
 #[tauri::command]
 async fn desktop_start(
-    app: tauri::AppHandle,
     state: TauriState<'_, DesktopState>,
     role: String,
     server_url: Option<String>,
@@ -1162,14 +1128,18 @@ async fn desktop_start(
     let connection = start_tracked_server(state.inner(), config)
         .await
         .map_err(|error| start_error(state.inner(), requested_role, error))?;
-    let window_url = desktop_window_url(&connection.url);
-    open_started_connection(app, connection).await?;
-    Ok(window_url)
+    let browser_url = system_browser_url(&connection.url)?;
+    if let Err(error) = open_started_connection(&connection) {
+        state.logs.push(
+            LogLevel::Warning,
+            format!("Servidor iniciado, pero no se pudo abrir la PWA: {error}"),
+        );
+    }
+    Ok(browser_url)
 }
 
 #[tauri::command]
 async fn desktop_start_connection(
-    app: tauri::AppHandle,
     state: TauriState<'_, DesktopState>,
     config: Value,
 ) -> Result<Value, String> {
@@ -1178,8 +1148,14 @@ async fn desktop_start_connection(
     let connection = start_tracked_server(state.inner(), config)
         .await
         .map_err(|error| start_error(state.inner(), requested_role, error))?;
-    let result = connection.to_json();
-    open_started_connection(app, connection).await?;
+    let mut result = connection.to_json();
+    if let Err(error) = open_started_connection(&connection) {
+        state.logs.push(
+            LogLevel::Warning,
+            format!("Servidor iniciado, pero no se pudo abrir la PWA: {error}"),
+        );
+        result["browser_error"] = json!(error);
+    }
     Ok(result)
 }
 
@@ -1246,26 +1222,13 @@ fn desktop_server_logs(
 }
 
 #[tauri::command]
-async fn desktop_open_connection(
-    app: tauri::AppHandle,
-    state: TauriState<'_, DesktopState>,
-    id: u64,
-    section: String,
-) -> Result<(), String> {
-    let section = section.to_ascii_lowercase();
-    if !matches!(section.as_str(), "panel" | "settings" | "users") {
-        return Err("Sección de ventana no válida".to_owned());
-    }
+fn desktop_open_connection(state: TauriState<'_, DesktopState>, id: u64) -> Result<(), String> {
     let connection = connection_by_id(state.inner(), id)
         .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
     if !connection.active {
-        return Err("Inicia o reinicia la conexión antes de abrir su panel".to_owned());
+        return Err("Inicia o reinicia la conexión antes de abrir la PWA".to_owned());
     }
-    let action_app = app.clone();
-    run_ui(app, move || {
-        build_connection_window(&action_app, &connection, &section)
-    })
-    .await?;
+    open_system_browser(&connection.url)?;
     select_connection(state.inner(), Some(id))
 }
 
@@ -1305,7 +1268,7 @@ async fn desktop_restart_connection(
     id: u64,
 ) -> Result<Value, String> {
     let _operation = state.operation.lock().await;
-    let (config, logs, window_label, task, role) = {
+    let (config, logs, task, role) = {
         let mut servers = state
             .servers
             .lock()
@@ -1316,15 +1279,14 @@ async fn desktop_restart_connection(
             .ok_or_else(|| "La conexión indicada ya no existe".to_owned())?;
         let config = server.config.clone();
         let logs = server.logs.clone();
-        let window_label = server.window_label.clone();
         let role = config.role;
         let task = server.stop();
-        (config, logs, window_label, task, role)
+        (config, logs, task, role)
     };
     if let Some(task) = task {
         let _ = task.await;
     }
-    let running = start_server_with_identity(config, id, window_label, logs, state.logs.clone())
+    let running = start_server_with_identity(config, id, logs, state.logs.clone())
         .await
         .map_err(|error| start_error(state.inner(), role, error))?;
     let connection = ConnectionInfo::from_server(&running);
@@ -1406,19 +1368,16 @@ fn spawn_tray_action(app: &tauri::AppHandle, action: fn(&tauri::AppHandle) -> Re
 }
 
 fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let open_panel = MenuItemBuilder::with_id("open-panel", "Abrir panel")
-        .handler(|item, _event| spawn_tray_action(item.app_handle(), open_active_panel))
+    let open_pwa = MenuItemBuilder::with_id("open-pwa", "Abrir PWA en el navegador")
+        .handler(|item, _event| spawn_tray_action(item.app_handle(), open_active_pwa))
         .build(app)?;
-    let connections = MenuItemBuilder::with_id("connections", "Abrir Conexión")
-        .handler(|item, _event| spawn_tray_action(item.app_handle(), build_setup_window))
-        .build(app)?;
-    let settings = MenuItemBuilder::with_id("settings", "Ajustes")
-        .handler(|item, _event| spawn_tray_action(item.app_handle(), open_active_settings))
+    let launcher = MenuItemBuilder::with_id("launcher", "Abrir launcher")
+        .handler(|item, _event| spawn_tray_action(item.app_handle(), build_launcher_window))
         .build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Salir")
         .handler(|item, _event| item.app_handle().exit(0))
         .build(app)?;
-    let menu = Menu::with_items(app, &[&open_panel, &connections, &settings, &quit])?;
+    let menu = Menu::with_items(app, &[&open_pwa, &launcher, &quit])?;
     // El macro embebe los píxeles RGBA del PNG en el binario. Funciona igual
     // en Windows y Linux y no necesita un icono externo al ejecutable.
     let icon = tauri::include_image!("icons/icon.png");
@@ -1438,7 +1397,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                spawn_tray_action(tray.app_handle(), open_active_panel);
+                spawn_tray_action(tray.app_handle(), open_active_pwa);
             }
         })
         .build(app)?;
@@ -1476,8 +1435,8 @@ pub fn main() {
             let app_handle = app.handle().clone();
             match startup {
                 Ok(Some(config)) => {
-                    // Mostra siempre la interfaz mientras se prepara la conexión.
-                    if let Err(error) = build_setup_window(&app_handle) {
+                    // Muestra siempre el launcher mientras se prepara la conexión.
+                    if let Err(error) = build_launcher_window(&app_handle) {
                         eprintln!("VXP: {error}");
                     }
                     let requested_role = config.role;
@@ -1486,9 +1445,13 @@ pub fn main() {
                         let state = startup_app.state::<DesktopState>();
                         match start_tracked_server(state.inner(), config).await {
                             Ok(connection) => {
-                                if let Err(error) =
-                                    open_started_connection(startup_app.clone(), connection).await
-                                {
+                                if let Err(error) = open_started_connection(&connection) {
+                                    state.logs.push(
+                                        LogLevel::Warning,
+                                        format!(
+                                            "Servidor iniciado, pero no se pudo abrir la PWA: {error}"
+                                        ),
+                                    );
                                     eprintln!("VXP: {error}");
                                 }
                             }
@@ -1496,7 +1459,7 @@ pub fn main() {
                                 let _ = start_error(state.inner(), requested_role, error);
                                 let action_app = startup_app.clone();
                                 if let Err(ui_error) = run_ui(startup_app.clone(), move || {
-                                    build_setup_window(&action_app)
+                                    build_launcher_window(&action_app)
                                 })
                                 .await
                                 {
@@ -1507,13 +1470,13 @@ pub fn main() {
                     });
                 }
                 Ok(None) => {
-                    if let Err(error) = build_setup_window(&app_handle) {
+                    if let Err(error) = build_launcher_window(&app_handle) {
                         eprintln!("VXP: {error}");
                     }
                 }
                 Err(error) => {
                     eprintln!("VXP: {error}");
-                    let _ = build_setup_window(&app_handle);
+                    let _ = build_launcher_window(&app_handle);
                 }
             }
             Ok(())
@@ -1619,13 +1582,12 @@ mod tests {
     }
 
     #[test]
-    fn connection_json_excludes_rust_window_identity_and_keeps_logs() {
+    fn connection_json_excludes_rust_server_identity_and_keeps_logs() {
         let logs = ServerLogs::default();
         logs.push(LogLevel::Error, "error del servidor de prueba");
         let mut server = RunningServer {
             id: 42,
-            window_url: "http://127.0.0.1:18787".into(),
-            window_label: "connection-42".into(),
+            pwa_url: "http://127.0.0.1:18787".into(),
             role: Role::Primary,
             config: DesktopConfig::default(),
             active_config: DesktopConfig::default(),
@@ -1640,7 +1602,8 @@ mod tests {
         assert_eq!(value["active"].as_bool(), Some(false));
         assert_eq!(value["listen"], "127.0.0.1:9999");
         assert_eq!(value["active_listen"], "127.0.0.1:0");
-        assert!(value.get("window_label").is_none());
+        assert_eq!(value["url"], "http://127.0.0.1:18787");
+        assert!(value.get("pwa_url").is_none());
         assert!(!value.to_string().contains("connection-42"));
 
         let entries = logs.snapshot();
@@ -1677,9 +1640,13 @@ mod tests {
         assert!(is_api_path("/api/products"));
         assert!(!is_api_path("/productos"));
         assert_eq!(
-            desktop_window_url("http://127.0.0.1:1234"),
+            system_browser_url("http://127.0.0.1:1234").unwrap(),
             "http://127.0.0.1:1234"
         );
+        assert!(system_browser_url("file:///tmp/vxp.db").is_err());
+        assert!(system_browser_url("https://user:secret@example.com").is_err());
+        assert!(system_browser_url("https://example.com/ajustes").is_err());
+        assert!(system_browser_url("https://example.com/?next=/usuarios").is_err());
     }
 
     #[test]
@@ -1747,7 +1714,7 @@ mod tests {
         .unwrap();
 
         let response = reqwest::Client::new()
-            .post(format!("{}/echo", secondary.window_url))
+            .post(format!("{}/echo", secondary.pwa_url))
             .header(header::AUTHORIZATION, "Bearer token")
             .header(header::CONNECTION, "X-Vxp-Internal")
             .header("X-Vxp-Internal", "remove")
@@ -1787,7 +1754,7 @@ mod tests {
         .unwrap();
         let secondary = start_server(DesktopConfig {
             role: Role::Secondary,
-            server_url: Some(primary.window_url.clone()),
+            server_url: Some(primary.pwa_url.clone()),
             data_dir: Some(secondary_data.clone()),
             ..DesktopConfig::default()
         })
@@ -1796,7 +1763,7 @@ mod tests {
         let client = reqwest::Client::new();
 
         let status: Value = client
-            .get(format!("{}/api/auth/status", secondary.window_url))
+            .get(format!("{}/api/auth/status", secondary.pwa_url))
             .send()
             .await
             .unwrap()
@@ -1808,7 +1775,7 @@ mod tests {
 
         // Una base nueva ya contiene el Admin técnico; Jefe se configura aparte.
         let auth: Value = client
-            .post(format!("{}/api/auth/login", primary.window_url))
+            .post(format!("{}/api/auth/login", primary.pwa_url))
             .json(&json!({"username": "admin", "password": "910409"}))
             .send()
             .await
@@ -1818,7 +1785,7 @@ mod tests {
             .unwrap();
         let token = auth["token"].as_str().unwrap();
         let owner: Value = client
-            .post(format!("{}/api/auth/owner-setup", primary.window_url))
+            .post(format!("{}/api/auth/owner-setup", primary.pwa_url))
             .json(&json!({
                 "admin_username": "admin",
                 "admin_password": "910409",
@@ -1835,7 +1802,7 @@ mod tests {
         assert_eq!(owner["user"]["role"], "jefe");
         let jefe_token = owner["token"].as_str().unwrap();
         let created: Value = client
-            .post(format!("{}/api/products", primary.window_url))
+            .post(format!("{}/api/products", primary.pwa_url))
             .bearer_auth(jefe_token)
             .json(&json!({
                 "sku": "DESKTOP-1",
@@ -1852,7 +1819,7 @@ mod tests {
             .unwrap();
         assert_eq!(created["sku"], "DESKTOP-1");
 
-        for base_url in [&primary.window_url, &secondary.window_url] {
+        for base_url in [&primary.pwa_url, &secondary.pwa_url] {
             let products: Value = client
                 .get(format!("{base_url}/api/products"))
                 .bearer_auth(token)
@@ -1903,7 +1870,7 @@ mod tests {
         // el contrato de 64 MiB de la API. Debe llegar a la primaria y devolver
         // su 404, no un 413 generado localmente por la secundaria.
         let response = client
-            .post(format!("{}/api/no-existe", secondary.window_url))
+            .post(format!("{}/api/no-existe", secondary.pwa_url))
             .header(header::CONTENT_TYPE, "application/json")
             .body(vec![b'x'; 2 * 1024 * 1024 + 1])
             .send()
