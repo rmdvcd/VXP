@@ -2578,7 +2578,7 @@ mod tests {
             .create_user("empleado", "hash-empleado".into(), "vendedor")
             .unwrap();
         let branch = db.create_branch("Sucursal comercial").unwrap();
-        db.set_user_branches(&admin.id, &jefe.id, &[branch.id.clone()])
+        db.set_user_branches(&admin.id, &jefe.id, std::slice::from_ref(&branch.id))
             .unwrap();
         db.set_user_branches(&admin.id, &employee.id, &[branch.id])
             .unwrap();

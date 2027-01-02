@@ -65,7 +65,10 @@
       summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null;
       products = productsResult.status === 'fulfilled' ? productsResult.value : [];
       advanced = advancedResult.status === 'fulfilled' ? advancedResult.value : null;
-      const saleItems = salesResult.status === 'fulfilled' ? salesResult.value : [];
+      const saleItems = (salesResult.status === 'fulfilled' ? salesResult.value : []).filter((sale) => {
+        const createdAt = Date.parse(sale.created_at);
+        return Number.isFinite(createdAt) && createdAt >= range.from && createdAt <= range.to;
+      });
       const details = await Promise.all(saleItems.map(async (sale): Promise<DashboardSale | null> => {
         try { return await getSaleDetail(sale.id) as DashboardSale; }
         catch { return null; }

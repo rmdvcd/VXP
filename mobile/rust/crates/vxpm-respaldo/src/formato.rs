@@ -25,7 +25,7 @@ use vxpm_crypto::{
 use zeroize::Zeroizing;
 
 /// Firma mágica obligatoria al inicio de todo archivo `.vxpm` (`BKP-01`).
-pub const MAGIC_RESPALDO: &[u8; 9] = b"VXPM";
+pub const MAGIC_RESPALDO: &[u8; 9] = b"VXPM\0\0\0\0\0";
 
 /// Versión actual del formato `.vxpm` (`BKP-01`).
 pub const VERSION_FORMATO_RESPALDO: u16 = 1;

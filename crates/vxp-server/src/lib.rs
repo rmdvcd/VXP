@@ -25,7 +25,8 @@ use std::{
 
 use auth::AuthRateLimiter;
 use axum::{
-    http::{header, HeaderValue, Method},
+    http::{header, HeaderValue, Method, StatusCode, Uri},
+    response::IntoResponse,
     Router,
 };
 use db::Database;
@@ -35,7 +36,7 @@ use tower_http::{cors::CorsLayer, timeout::TimeoutLayer};
 #[cfg(feature = "tls")]
 use axum_server::tls_rustls::RustlsConfig;
 #[cfg(feature = "static-web")]
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -138,8 +139,26 @@ pub fn app(state: AppState) -> Router {
             // Compatibilidad con directorios generados antes del fallback SPA.
             PathBuf::from(&web_dist).join("index.html")
         };
-        let application = application
-            .fallback_service(ServeDir::new(web_dist).not_found_service(ServeFile::new(fallback)));
+        let fallback_path = fallback.clone();
+        let fallback_service =
+            ServeDir::new(web_dist).fallback(axum::routing::any(move |uri: Uri| {
+                let fallback = fallback_path.clone();
+                async move {
+                    if std::path::Path::new(uri.path()).extension().is_some() {
+                        return (StatusCode::NOT_FOUND, "Recurso no encontrado").into_response();
+                    }
+                    match tokio::fs::read(&fallback).await {
+                        Ok(bytes) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], bytes)
+                            .into_response(),
+                        Err(_) => (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "La PWA compilada no est� disponible",
+                        )
+                            .into_response(),
+                    }
+                }
+            }));
+        let application = application.fallback_service(fallback_service);
         with_common_layers(application)
     }
     #[cfg(not(feature = "static-web"))]

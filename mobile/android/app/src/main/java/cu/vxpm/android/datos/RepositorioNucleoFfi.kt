@@ -1,4 +1,4 @@
-// FFI-01, FFI-02, FFI-03, FFI-05, FFI-06 — Adaptador fino hacia `cu.vxpm.core.VXPMCore` (UniFFI).
+// FFI-01, FFI-02, FFI-03, FFI-05, FFI-06 — Adaptador fino hacia `cu.vxpm.core.VxpmCore` (UniFFI).
 package cu.vxpm.android.datos
 
 import cu.vxpm.core.AbrirTurnoEntrada
@@ -31,9 +31,9 @@ import cu.vxpm.core.LineaVentaEntrada
 import cu.vxpm.core.LocalActivoDto
 import cu.vxpm.core.LocalDto
 import cu.vxpm.core.MetodoPagoDto
-import cu.vxpm.core.VXPMCore
+import cu.vxpm.core.VxpmCore
 import cu.vxpm.core.AplicarSubTokenEntrada
-import cu.vxpm.core.VXPMException
+import cu.vxpm.core.VxpmException
 import cu.vxpm.core.ModoTransporteDto
 import cu.vxpm.core.ModoUsoDto
 import cu.vxpm.core.PerfilDto
@@ -62,7 +62,7 @@ import cu.vxpm.core.generarClaveBdHex
 import cu.vxpm.core.verificarPanicSafety as ffiVerificarPanicSafety
 
 class RepositorioNucleoFfi(
-    private val core: VXPMCore,
+    private val core: VxpmCore,
 ) : PuenteNucleo {
     companion object {
         fun abrir(
@@ -73,7 +73,7 @@ class RepositorioNucleoFfi(
             modoUso: ModoUsoUi = ModoUsoUi.MONO_USUARIO,
             localAsignadoId: String? = null,
         ): RepositorioNucleoFfi = ejecutarSync {
-            val core = VXPMCore(
+            val core = VxpmCore(
                 ConfigCoreDto(
                     rutaBd = rutaBd,
                     claveBdHex = claveBdHex,
@@ -533,7 +533,7 @@ class RepositorioNucleoFfi(
     }
 
     override fun close() {
-        // UniFFI Kotlin: cerrar() ejecuta VXPMCore.close() en Rust; close()
+        // UniFFI Kotlin: cerrar() ejecuta VxpmCore.close() en Rust; close()
         // libera el handle del objeto. El orden evita usar un handle ya destruido.
         runCatching { core.cerrar() }
         runCatching { core.close() }
@@ -542,21 +542,21 @@ class RepositorioNucleoFfi(
 
 private inline fun <T> ejecutarSync(bloque: () -> T): T = try {
     bloque()
-} catch (err: VXPMException) {
+} catch (err: VxpmException) {
     throw ExcepcionNucleoUi(err.aErrorUi())
 }
 
 private suspend inline fun <T> ejecutar(crossinline bloque: suspend () -> T): T = try {
     bloque()
-} catch (err: VXPMException) {
+} catch (err: VxpmException) {
     throw ExcepcionNucleoUi(err.aErrorUi())
 }
 
-private fun VXPMException.aErrorUi(): ErrorUi = when (this) {
-    is VXPMException.Validacion -> ErrorUi(code, "validacion", mensaje, reintentable)
-    is VXPMException.Negocio -> ErrorUi(code, "negocio", mensaje, reintentable)
-    is VXPMException.Seguridad -> ErrorUi(code, "seguridad", mensaje, reintentable)
-    is VXPMException.Infraestructura -> ErrorUi(code, "infraestructura", mensaje, reintentable)
+private fun VxpmException.aErrorUi(): ErrorUi = when (this) {
+    is VxpmException.Validacion -> ErrorUi(code, "validacion", mensaje, reintentable)
+    is VxpmException.Negocio -> ErrorUi(code, "negocio", mensaje, reintentable)
+    is VxpmException.Seguridad -> ErrorUi(code, "seguridad", mensaje, reintentable)
+    is VxpmException.Infraestructura -> ErrorUi(code, "infraestructura", mensaje, reintentable)
 }
 
 private fun RolUi.aDto() = if (this == RolUi.PRINCIPAL) RolDto.PRINCIPAL else RolDto.SECUNDARIA

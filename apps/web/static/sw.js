@@ -1,7 +1,8 @@
-const CACHE_NAME = 'vxp-static-v4';
+const CACHE_NAME = 'vxp-static-v5';
 const APP_SHELL = [
   '/index.html',
   '/spa.html',
+  '/theme-init.js',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/icon-192.png',
