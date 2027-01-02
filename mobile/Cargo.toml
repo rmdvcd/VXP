@@ -39,7 +39,7 @@ vxpm-ffi = { path = "rust/crates/vxpm-ffi" }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "std"] }
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
-getrandom = "0.2.15"
+getrandom = "0.4.4"
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher", "serialize"] }
 serde = { version = "1.0.219", features = ["derive"] }
