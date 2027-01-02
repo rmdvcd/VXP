@@ -319,7 +319,10 @@ function userWithinActorScope(actor, target) {
     targetBranches.every((branchId) => actorBranches.includes(branchId));
 }
 function visibleUsersFor(actor) {
-  return users.filter((target) => target.role === 'admin' || userWithinActorScope(actor, target));
+  return users.filter((target) =>
+    (actor.role === 'admin' || target.username !== DEFAULT_ADMIN_USERNAME) &&
+    (target.role === 'admin' || userWithinActorScope(actor, target))
+  );
 }
 function activeBranch(request, user) {
   const requested = String(request.headers['x-branch-id'] || '').trim();

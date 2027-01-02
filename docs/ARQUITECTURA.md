@@ -4,11 +4,11 @@
 
 ## 1. Decisiones
 
-1. `apps/web` es una única interfaz responsive e instalable. Desktop de Windows y Linux la abre como launcher del servidor del sistema; la PWA y las apps móviles consumen las mismas rutas y API.
+1. `apps/web` es una única interfaz responsive e instalable. Desktop de Windows y Linux conserva el launcher del servidor del sistema y abre la PWA principal en el navegador del sistema; la PWA y las apps móviles consumen las mismas rutas y API.
 2. `crates/vxp-core` contiene el dominio Rust sin dependencias de Axum o de la interfaz web.
 3. `crates/vxp-server` expone la API REST y, con la feature `static-web`, sirve la PWA compilada.
 4. SQLite en `vxp-server` es la única base autoritativa. La instancia primaria de Desktop reutiliza ese servidor; la secundaria no crea una base independiente.
-5. `crates/vxp-desktop` es un envoltorio Tauri para Windows y Linux que lanza el servidor y ofrece ventanas, conexiones y tray. La extensión VXP-M no importa ese envoltorio ni Web-Desktop desde la fuente móvil.
+5. `crates/vxp-desktop` es un envoltorio Tauri para Windows y Linux que lanza el servidor y ofrece un launcher de conexiones y tray. Su única WebView es el launcher; no crea ventanas para Panel, Ajustes o Usuarios. La extensión VXP-M no importa ese envoltorio ni Web-Desktop desde la fuente móvil.
 6. VXP-M tiene un workspace Rust independiente en `mobile/`; el servicio y el transporte relay están deshabilitados, y no hay VPS, base de datos en la nube ni sincronización obligatoria por Internet en VXP.
 
 ## 2. Flujo
@@ -54,11 +54,11 @@ El workspace móvil conserva el código como `PROPRIETARY`; la autorización de 
 
 ### Desktop portable de Windows y Linux
 
-`vxp-desktop` está configurado para generar un `.exe` en Windows y un AppImage en Linux con la interfaz web embebida; en Windows usa `windows_subsystem = "windows"` en release para no abrir consola. Sin argumentos muestra la selección de conexión. En modo primario, el proceso sirve la aplicación web completa y la API con SQLite en loopback; en modo secundario, proxifica todas las peticiones —API, PWA y assets— a la URL del primario y no abre SQLite local.
+`vxp-desktop` está configurado para generar un `.exe` en Windows y un AppImage en Linux con la interfaz del launcher embebida; en Windows usa `windows_subsystem = "windows"` en release para no abrir consola. Sin argumentos muestra el launcher de conexiones. En modo primario, el proceso sirve la PWA completa y la API con SQLite en loopback; en modo secundario, proxifica todas las peticiones —API, PWA y assets— a la URL del primario y no abre SQLite local. La PWA principal se abre en el navegador del sistema, no en una WebView comercial.
 
-En Windows, el icono de la barra de tareas abre un menú al clic derecho con **Abrir panel, Conexiones, Ajustes y Salir**, y el clic izquierdo abre el panel activo. Tauri 2.13 no permite configurar los botones del menú en Linux: allí el menú contextual nativo usa el clic derecho, mientras que el evento de clic izquierdo solo está disponible con la feature `linux-ksni`, que no se activa automáticamente. El comportamiento visual de Linux queda pendiente de validación. **Conexiones** reutiliza la pantalla nativa de primaria/secundaria; **Abrir panel** y **Ajustes** reutilizan la URL del servidor activo. Cerrar la ventana principal la envía al tray; **Salir** termina el proceso.
+En Windows, el icono de la barra de tareas abre un menú al clic derecho con **Abrir PWA en el navegador, Abrir launcher y Salir**, y el clic izquierdo abre la PWA activa en el navegador. Tauri 2.13 no permite configurar los botones del menú en Linux: allí el menú contextual nativo usa el clic derecho, mientras que el evento de clic izquierdo solo está disponible con la feature `linux-ksni`, que no se activa automáticamente. El comportamiento visual de Linux queda pendiente de validación. **Abrir launcher** reutiliza la pantalla nativa de primaria/secundaria; **Abrir PWA** utiliza la URL raíz del servidor activo. Cerrar el launcher la envía al tray; **Salir** termina el proceso.
 
-Desktop no define una superficie administrativa aislada ni una allowlist. El editor de usuarios administra capacidades granulares y conserva la proyección legacy; `users_manage` protege la gestión de empleados y las capacidades comerciales protegen sus módulos, tanto en la PWA como en Desktop y en los clientes móviles. `Admin` es la cuenta técnica del desarrollador y `Jefe` la del dueño: sólo Admin gestiona cuentas Admin y delegar `cash_reopen`/`license_delete`; Jefe y los empleados conservan el aislamiento por sucursal. La primaria autentica cada operación contra su base SQLite; la secundaria no tiene SQLite propio y simplemente proxifica al primario. `/ventas`, `/productos`, `/reportes`, `/api/sync/changes`, `/api/audit`, `/api/backup` y los demás recursos disponibles responden según el contrato del servidor, no con un `403` específico de Desktop. El service worker, el manifest y el fallback SPA se sirven sin modificar el HTML.
+Desktop no define una superficie administrativa comercial ni una allowlist: sólo administra el launcher y delega la PWA al navegador. El editor de usuarios de la PWA administra capacidades granulares y conserva la proyección legacy; `users_manage` protege la gestión de empleados y las capacidades comerciales protegen sus módulos en la PWA y los clientes móviles. `Admin` es la cuenta técnica del desarrollador y `Jefe` la del dueño: sólo Admin gestiona cuentas Admin y delegar `cash_reopen`/`license_delete`; Jefe y los empleados conservan el aislamiento por sucursal. La lista de usuarios oculta únicamente la cuenta técnica bootstrap `admin` para actores no Admin, también al paginar; Admin conserva su gestión y los permisos no cambian. La primaria autentica cada operación contra su base SQLite; la secundaria no tiene SQLite propio y simplemente proxifica al primario. `/ventas`, `/productos`, `/reportes`, `/api/sync/changes`, `/api/audit`, `/api/backup` y los demás recursos disponibles responden según el contrato del servidor, no con un `403` específico de Desktop. El service worker, el manifest y el fallback SPA se sirven sin modificar el HTML.
 
 La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN únicamente con `--allow-lan` y una red de confianza o TLS. `VXP_DATA_DIR` tiene prioridad para el directorio de datos; sin esa variable, Windows usa `%APPDATA%\VXP` o `%LOCALAPPDATA%\VXP`, y Linux/Unix usa `$XDG_DATA_HOME/vxp` o `~/.local/share/vxp`. `--data-dir` permite elegir otra ubicación; la secundaria no abre SQLite local.
 
@@ -87,14 +87,14 @@ La interfaz secundaria solo acepta loopback. La primaria puede exponerse en LAN 
 - Caché local y cola persistente para mutaciones compatibles.
 - Reenvío ordenado al recuperar red; un conflicto detiene la cola.
 - Exportaciones offline desde la caché cuando existen datos.
-- Interfaz responsive y PWA instalable; Desktop de Windows y Linux abre esta misma compilación y el servidor completo.
+- Interfaz responsive y PWA instalable; Desktop de Windows y Linux conserva el launcher y abre esta PWA en el navegador del sistema.
 - La PWA conserva el service worker, la caché y la sincronización de sus operaciones compatibles; Desktop no aplica restricciones comerciales diferentes.
 
 ### `vxp-desktop`
 
-- Embebe `apps/web/build` en el binario y sirve los assets desde loopback.
-- Crea el icono tray y el menú **Abrir panel, Conexiones, Ajustes y Salir** con Tauri `2.13.1`.
-- Primaria: abre SQLite y expone la API completa y la aplicación web autoritativas.
+- Embebe la interfaz del launcher en el binario; el servidor sirve los assets de la PWA desde loopback para su apertura externa.
+- Crea el icono tray y el menú **Abrir PWA en el navegador, Abrir launcher y Salir** con Tauri `2.13.1`.
+- Primaria: abre SQLite y expone la API completa y la PWA autoritativas.
 - Secundaria: proxy local de todas las peticiones al primario, sin SQLite ni una segunda allowlist.
 - En Windows no abre consola en release y genera el `.exe` portable; en Linux el flujo de CI genera un AppImage.
 

@@ -896,7 +896,8 @@ impl Database {
 
     /// Lista los usuarios gestionables por un actuante. Admin ve la instalación
     /// completa; un Jefe sólo recibe empleados cuyo ámbito activo está contenido
-    /// en el suyo. Las cuentas Admin permanecen como metadatos de protección, pero
+    /// en el suyo. Las demás cuentas Admin permanecen como metadatos de protección,
+    /// pero la cuenta técnica bootstrap `admin` se omite para actores no Admin y
     /// la actualización las rechaza para cualquier actor que no sea Admin.
     pub fn list_users_for_actor(&self, actor_id: &str) -> AppResult<Vec<UserRecord>> {
         let actor = find_user_by_id_conn(&self.conn, actor_id)?.ok_or(AppError::Unauthorized)?;
@@ -913,6 +914,12 @@ impl Database {
         }
         let mut visible = Vec::new();
         for user in self.list_users()? {
+            // La cuenta técnica de fábrica permanece oculta para los actores
+            // comerciales. Un Admin conserva la instalación completa para su
+            // gestión; las demás cuentas Admin no cambian de visibilidad.
+            if user.username == crate::auth::BOOTSTRAP_ADMIN_USERNAME {
+                continue;
+            }
             let role = Role::parse(&user.role)
                 .ok_or_else(|| AppError::Internal("Rol del usuario desconocido".into()))?;
             if role == Role::Admin
@@ -2555,6 +2562,44 @@ mod tests {
                 None,
             )
             .is_ok());
+    }
+
+    #[test]
+    fn bootstrap_admin_is_hidden_only_from_non_admin_actors() {
+        let mut db = Database::in_memory().unwrap();
+        let admin = db
+            .create_user("admin", "hash-admin".into(), "admin")
+            .unwrap();
+        let other_admin = db
+            .create_user("admin-secundario", "hash-other".into(), "admin")
+            .unwrap();
+        let jefe = db.create_user("jefe", "hash-jefe".into(), "jefe").unwrap();
+        let employee = db
+            .create_user("empleado", "hash-empleado".into(), "vendedor")
+            .unwrap();
+        let branch = db.create_branch("Sucursal comercial").unwrap();
+        db.set_user_branches(&admin.id, &jefe.id, &[branch.id.clone()])
+            .unwrap();
+        db.set_user_branches(&admin.id, &employee.id, &[branch.id])
+            .unwrap();
+
+        let visible = db.list_users_for_actor(&jefe.id).unwrap();
+        assert!(!visible
+            .iter()
+            .any(|user| user.username == crate::auth::BOOTSTRAP_ADMIN_USERNAME));
+        assert!(visible.iter().any(|user| user.id == other_admin.id));
+        assert!(visible.iter().any(|user| user.id == employee.id));
+
+        let (page, total) = db.list_users_page_for_actor(&jefe.id, 50, 0).unwrap();
+        assert_eq!(total, visible.len());
+        assert!(!page
+            .iter()
+            .any(|user| user.username == crate::auth::BOOTSTRAP_ADMIN_USERNAME));
+
+        let admin_view = db.list_users_for_actor(&admin.id).unwrap();
+        assert!(admin_view
+            .iter()
+            .any(|user| user.username == crate::auth::BOOTSTRAP_ADMIN_USERNAME));
     }
 
     #[test]

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VXP · Conexión</title>
+    <title>VXP · Launcher del servidor</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
@@ -11,22 +11,19 @@
       <header class="app-header">
         <div class="brand-mark" aria-hidden="true">VXP</div>
         <div class="header-copy">
-          <p class="eyebrow">ESCRITORIO</p>
-          <h1>Conexión</h1>
-          <p>Servidores, conexiones y actividad de VXP en este equipo.</p>
+          <p class="eyebrow">ESCRITORIO · LAUNCHER</p>
+          <h1>Launcher del servidor</h1>
+          <p>Inicia, configura y supervisa los servidores de VXP en este equipo.</p>
         </div>
         <span id="active-count" class="count-pill">0 activas</span>
       </header>
 
-      <nav class="section-tabs" aria-label="Secciones de Conexión" role="tablist">
+      <nav class="section-tabs" aria-label="Secciones del launcher" role="tablist">
         <button id="tab-server" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="section-server" data-section="server" data-icon="servicios">
           Estado del servidor
         </button>
-        <button id="tab-connections" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-connections" data-section="connections" data-icon="inventario">
-          Conexiones activas
-        </button>
-        <button id="tab-users" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-users" data-section="users" data-icon="empleados">
-          Usuarios
+        <button id="tab-connections" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-connections" data-section="connections" data-icon="conexion">
+          Conexiones
         </button>
         <button id="tab-console" class="tab" type="button" role="tab" aria-selected="false" aria-controls="section-console" data-section="console" data-icon="registros">
           Consola <span>(Servidor)</span>
@@ -38,7 +35,7 @@
       <section id="section-server" class="section" role="tabpanel" aria-labelledby="tab-server">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">RESUMEN / DASHBOARD</p>
+            <p class="eyebrow">RESUMEN / SERVIDOR</p>
             <h2>Estado del servidor</h2>
             <p>Consulta el estado y prepara una nueva conexión.</p>
           </div>
@@ -93,15 +90,14 @@
             <button id="start-button" class="button primary" type="submit" data-icon="sincronizar">Iniciar servidor</button>
           </form>
 
-          <div class="card existing-panel-card">
+          <div class="card pwa-card">
             <div class="card-heading">
-              <h3>Ajustes y panel existente</h3>
-              <span class="step-label">PWA integrada</span>
+              <h3>Abrir la PWA</h3>
+              <span class="step-label">Navegador del sistema</span>
             </div>
-            <p>Abre las funciones ya disponibles en la aplicación, sin cambiar sus permisos.</p>
-            <button id="open-settings" class="button secondary" type="button" data-icon="ajustes">Abrir Ajustes <span>/ajustes</span></button>
-            <button id="open-users-short" class="button secondary" type="button" data-icon="empleados">Abrir Usuarios <span>/usuarios</span></button>
-            <p class="hint">Los paneles se abren en ventanas separadas; esta pantalla permanece disponible para gestionar las conexiones.</p>
+            <p>Abre la instancia comercial en tu navegador, no en una ventana de Desktop.</p>
+            <button id="open-pwa" class="button primary" type="button" data-icon="inicio">Abrir PWA</button>
+            <p class="hint">El launcher sólo administra servidores; los permisos de la PWA se conservan en el servidor.</p>
           </div>
         </div>
       </section>
@@ -109,9 +105,9 @@
       <section id="section-connections" class="section" role="tabpanel" aria-labelledby="tab-connections" hidden>
         <div class="section-heading">
           <div>
-            <p class="eyebrow">DASHBOARD / GESTIÓN</p>
-            <h2>Conexiones activas</h2>
-            <p>Lista, cambia de panel, configura o detén cada servidor.</p>
+            <p class="eyebrow">SERVIDOR / GESTIÓN</p>
+            <h2>Conexiones</h2>
+            <p>Abre la PWA, configura o detén cada servidor.</p>
           </div>
           <button id="refresh-connections" class="button secondary compact" type="button" data-icon="sincronizar">Actualizar</button>
         </div>
@@ -130,7 +126,7 @@
             <input id="config-id" type="hidden" />
             <div class="card-heading">
               <h3>Configurar conexión</h3>
-              <span class="step-label">Gestión</span>
+              <span class="step-label">Servidor</span>
             </div>
             <p class="hint">Guarda los cambios y usa Reiniciar y aplicar para hacerlos efectivos.</p>
             <label class="field">
@@ -163,35 +159,9 @@
               <h3>Acciones de la conexión</h3>
               <span class="step-label">Servidor activo</span>
             </div>
-            <button id="open-panel" class="button primary" type="button" data-icon="inicio">Cambiar de panel</button>
-            <button id="open-settings-selected" class="button secondary" type="button" data-icon="ajustes">Abrir Ajustes</button>
+            <button id="open-pwa-selected" class="button primary" type="button" data-icon="inicio">Abrir PWA en el navegador</button>
             <button id="stop-connection" class="button danger" type="button" data-icon="pausa">Detener conexión</button>
             <p class="hint">Detener conserva la conexión en la lista y sus registros para que puedas reinspeccionarla o reiniciarla.</p>
-          </div>
-        </div>
-      </section>
-
-      <section id="section-users" class="section" role="tabpanel" aria-labelledby="tab-users" hidden>
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">ESTADO / GESTIÓN</p>
-            <h2>Usuarios</h2>
-            <p>Consulta el estado y accede a la gestión ya existente en la PWA.</p>
-          </div>
-        </div>
-        <div class="two-column">
-          <article class="card status-card">
-            <span class="stat-label">Estado de Usuarios</span>
-            <strong id="users-status">Requiere una conexión activa</strong>
-            <p id="users-detail">La información de usuarios y sus permisos se consulta en el panel existente.</p>
-          </article>
-          <div class="card">
-            <div class="card-heading">
-              <h3>Gestión de Usuarios</h3>
-              <span class="step-label">/usuarios</span>
-            </div>
-            <p>Abre el panel existente para ver el estado, administrar usuarios y conservar sus permisos.</p>
-            <button id="open-users-management" class="button primary" type="button" data-icon="empleados">Abrir gestión de Usuarios</button>
           </div>
         </div>
       </section>

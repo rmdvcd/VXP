@@ -131,6 +131,32 @@ test('restaurar sin cuentas conserva asignaciones y limita la exportación de Je
   assert.equal((await call('GET', '/api/me', undefined, jefe)).status, 200);
 });
 
+test('la lista oculta sólo el Admin bootstrap para actores no Admin', async (t) => {
+  const call = await startDemo(t);
+  const adminSession = await setupAdmin(call);
+  const admin = adminSession.token;
+  const otherAdmin = await call('POST', '/api/users', {
+    username: 'admin-secundario', password: '123456', role: 'admin'
+  }, admin);
+  assert.equal(otherAdmin.status, 201, JSON.stringify(otherAdmin));
+  const owner = await call('POST', '/api/auth/owner-setup', {
+    admin_username: 'admin', admin_password: '910409', username: 'jefe-test',
+    password: '123456', password_confirmation: '123456'
+  });
+  assert.equal(owner.status, 201, JSON.stringify(owner));
+  const jefe = owner.data.token;
+
+  const visible = await call('GET', '/api/users?limit=50&offset=0', undefined, jefe);
+  assert.equal(visible.status, 200, JSON.stringify(visible));
+  assert.equal(visible.data.some((user) => user.username === 'admin'), false);
+  assert.equal(visible.data.some((user) => user.username === 'admin-secundario'), true);
+  assert.equal(visible.data.some((user) => user.username === 'jefe-test'), true);
+
+  const developer = await call('GET', '/api/users', undefined, admin);
+  assert.equal(developer.status, 200, JSON.stringify(developer));
+  assert.equal(developer.data.some((user) => user.username === 'admin'), true);
+});
+
 test('sync conserva movimientos activos y limita registros operativos por capacidad', async (t) => {
   const call = await startDemo(t);
   const adminSession = await setupAdmin(call);

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -123,6 +125,81 @@ class TestVerificador(unittest.TestCase):
             self.assertEqual(regenerar_movil.main(["--verificar"]), 1)
         self.assertIn("python3 tools/regenerar_movil.py desde mobile/", salida.getvalue())
         self.assertIn("python3 mobile/tools/regenerar_movil.py desde la raíz", salida.getvalue())
+
+
+class TestIconosYLauncher(unittest.TestCase):
+    """Contratos estáticos de identidad visual y de la única WebView local."""
+
+    @staticmethod
+    def _png_incrustado(ruta: Path) -> bytes:
+        texto = ruta.read_text(encoding="utf-8")
+        coincidencia = re.search(r"data:image/png;base64,([^\"]+)", texto)
+        if coincidencia is None:
+            raise AssertionError(f"{ruta} no incrusta un PNG")
+        return base64.b64decode(coincidencia.group(1))
+
+    def test_pwa_y_desktop_reutilizan_los_iconos_moviles(self) -> None:
+        android = RAIZ / "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+        web_192 = ROOT / "apps/web/static/icon-192.png"
+        self.assertEqual(web_192.read_bytes(), android.read_bytes())
+
+        master = ROOT / "packages/design/vxp-icon.png"
+        for recurso in (
+            ROOT / "apps/web/static/icon-512.png",
+            ROOT / "crates/vxp-desktop/icons/icon.png",
+        ):
+            self.assertEqual(recurso.read_bytes(), master.read_bytes())
+
+        for svg in (
+            ROOT / "apps/web/static/favicon.svg",
+            ROOT / "packages/design/vxp-icon.svg",
+        ):
+            self.assertEqual(self._png_incrustado(svg), android.read_bytes())
+
+        manifest = json.loads(
+            (ROOT / "apps/web/static/manifest.webmanifest").read_text(encoding="utf-8")
+        )
+        self.assertTrue(
+            {"/icon-192.png", "/icon-512.png", "/favicon.svg"}.issubset(
+                {icon["src"] for icon in manifest["icons"]}
+            )
+        )
+        shell = (ROOT / "apps/web/src/lib/components/AppShell.svelte").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('<img src="/favicon.svg"', shell)
+
+    def test_desktop_solo_construye_la_webview_del_launcher(self) -> None:
+        rust = (ROOT / "crates/vxp-desktop/src/desktop_app.rs").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(rust.count("WebviewWindowBuilder::new("), 1)
+        self.assertIn('WebviewUrl::App("index.html".into())', rust)
+        self.assertNotIn("WebviewUrl::External", rust)
+        self.assertIn('Command::new("rundll32")', rust)
+        self.assertIn('Command::new("xdg-open")', rust)
+
+        frontend = (ROOT / "crates/vxp-desktop/frontend/index.html").read_text(
+            encoding="utf-8"
+        )
+        for control in (
+            'id="open-panel"',
+            'id="open-settings"',
+            'id="section-users"',
+            'data-section="users"',
+        ):
+            self.assertNotIn(control, frontend)
+
+    def test_catalogo_semantico_no_sustituye_al_icono_de_aplicacion(self) -> None:
+        catalogo = json.loads(
+            (RAIZ / "shared/design/iconos.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(catalogo["meta"]["viewBox"], 24)
+        documentacion = (ROOT / "packages/design/README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("El set semántico", documentacion)
+        self.assertIn("no es el icono maestro", documentacion)
 
 
 class TestDesarrolloWindows(unittest.TestCase):

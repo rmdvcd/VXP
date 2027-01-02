@@ -164,7 +164,7 @@ try {
         throw "La primaria no creó el producto comercial de prueba"
     }
 
-    # Desktop launches the complete server used by the PWA and mobile apps.
+    # Desktop launches only its server launcher; the PWA remains external.
     $createdUser = Invoke-RestMethod -Method Post -Uri "$primaryUrl/api/users" `
         -Headers $jefeHeaders -ContentType "application/json" `
         -Body (@{
@@ -270,6 +270,13 @@ try {
         $users = @(Invoke-RestMethod -Uri "$secondaryUrl/api/users" -Headers $headers)
         if (@($users | Where-Object { $_.username -eq "operador-desktop" }).Count -ne 1) {
             throw "La secundaria $port no vio el usuario creado en la primaria"
+        }
+        $jefeUsers = @(Invoke-RestMethod -Uri "$secondaryUrl/api/users?limit=50&offset=0" -Headers $jefeHeaders)
+        if (@($jefeUsers | Where-Object { $_.username -eq "admin" }).Count -ne 0) {
+            throw "La secundaria $port expuso la cuenta bootstrap admin a Jefe"
+        }
+        if (@($jefeUsers | Where-Object { $_.username -eq "admin-sin-panel" }).Count -ne 1) {
+            throw "La secundaria $port retiró otra cuenta Admin de la lista de Jefe"
         }
         $pagedUsers = Invoke-WebRequest -Uri "$secondaryUrl/api/users?limit=1&offset=0" -Headers $headers -UseBasicParsing -TimeoutSec 5
         if ($pagedUsers.StatusCode -ne 200 -or $pagedUsers.Headers['X-Limit'] -ne '1' -or $pagedUsers.Headers['X-Offset'] -ne '0' -or -not $pagedUsers.Headers['X-Total-Count']) {
